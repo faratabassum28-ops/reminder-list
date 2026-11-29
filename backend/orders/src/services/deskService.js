@@ -105,6 +105,7 @@ async function act(user, orderId, action, input = {}) {
   const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId });
   const out = brief(await applyTransition(doc, t));
   tagShopify(orderId, action); // not awaited: Shopify being slow must never slow the team down
+  if (action === 'cancel') cancelInShipway(orderId); // likewise not awaited
   return out;
 }
 
@@ -150,6 +151,25 @@ async function tagShopify(orderId, action) {
   } catch (e) {
     console.warn(`[desk] Shopify tag ${tag} for #${orderId} failed:`, e.message);
     await log('shopify_tag_failed', `Tag “${tag}” NOT added in Shopify: ${e.message}`);
+  }
+}
+// The team cancelled an order (the \"team-cancelled\" action): cancel it in Shipway too, straight away, so no AWB or pickup is made for it.
+// Orders the team booked with Shiprocket are left alone (they are Shiprocket's to cancel). Never blocks or fails the team's action:
+// the result is written to the order's history. Off with SHIPWAY_CANCEL_ON_TEAM_CANCEL=0.
+async function cancelInShipway(orderId) {
+  const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
+  try {
+    const cfg = require('../config'); const client = require('./shipwayClient');
+    if (!cfg.shipway.cancelOnTeamCancel || !(client.isConfigured() || client.isMock())) return;
+    const d = await DeskOrder.findOne({ orderId }).select('dq').lean();
+    if (d && PR.providerOf(d) !== 'shipway' && d.dq && d.dq.provider) return; // booked with another service
+    const r = await client.cancelOrder(orderId);
+    if (r.cancelled) await log('shipway_cancel', 'Order cancelled in Shipway too');
+    else if (r.notFound) await log('shipway_cancel_skipped', 'Not cancelled in Shipway: the order is not in Shipway');
+    else await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${r.message}`);
+  } catch (e) {
+    console.warn(`[desk] Shipway cancel for #${orderId} failed:`, e.message);
+    await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${e.message}`);
   }
 }
 const brief = (d) => ({ orderId: d.orderId, stage: d.stage, fuNo: d.fuNo, status: D.statusLabel(d), dueAt: d.dueAt || null });
@@ -620,6 +640,7 @@ async function dispatchCancel(user, orderId, { reason, note }) {
   t.set['dq.hold'] = null; // a cancelled order is not "on hold" any more
   const out = brief(await applyTransition(doc, t, { assign: false }));
   tagShopify(orderId, 'cancel');
+  cancelInShipway(orderId);
   return out;
 }
 

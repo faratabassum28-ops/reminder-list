@@ -1092,3 +1092,9 @@
 
 .oa-scope .dq-board.two {grid-template-columns: repeat(2, minmax(0, 1fr));}
 @media (max-width: 800px) {.oa-scope .dq-board.two {grid-template-columns: 1fr;}}
+
+/* Select several orders (Packing slip and Create manifest) */
+.oa-scope .dq-selbar {display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; margin: 8px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);}
+.oa-scope .dq-selbar .dq-tick {display: inline-flex; gap: 8px; align-items: center; cursor: pointer;}
+.oa-scope .dq-selbar input[type="checkbox"], .oa-scope .sd-id > input.dq-pick[type="checkbox"] {width: 18px; height: 18px; cursor: pointer; flex: none;}
+.oa-scope .sd-card.selected {outline: 2px solid var(--accent); outline-offset: -2px;}

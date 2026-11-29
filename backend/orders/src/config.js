@@ -36,6 +36,10 @@ module.exports = {
     orderIdFormat: ['number', 'hash', 'auto'].includes((env.SHIPWAY_ORDER_ID_FORMAT || '').toLowerCase()) ? env.SHIPWAY_ORDER_ID_FORMAT.toLowerCase() : 'auto',
     // Path (after /api/) of Shipway's create-manifest call. Match it to the Shipway docs for your account.
     manifestPath: (env.SHIPWAY_MANIFEST_PATH || 'Createmanifest').trim().replace(/^\/+|\/+$/g, ''),
+    // Path (after /api/) of Shipway's cancel-order call, used when the team cancels an order here. Match it to the Shipway docs for your account.
+    cancelPath: (env.SHIPWAY_CANCEL_PATH || 'Cancel_Order').trim().replace(/^\/+|\/+$/g, ''),
+    // 0 switches off cancelling in Shipway when the team cancels an order here (default: on).
+    cancelOnTeamCancel: env.SHIPWAY_CANCEL_ON_TEAM_CANCEL !== '0',
     // How often to refresh tracking status (0 = only by button).
     syncIntervalMin: env.SHIPWAY_SYNC_INTERVAL_MIN === undefined || env.SHIPWAY_SYNC_INTERVAL_MIN === '' ? 10 : Math.max(0, Number(env.SHIPWAY_SYNC_INTERVAL_MIN) || 0),
   },

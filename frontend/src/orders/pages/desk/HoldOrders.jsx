@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { duration, fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { ProviderBadge } from '../../providers.jsx';
+import { PROVIDERS, ProviderBadge, providerLabel, providerStyle } from '../../providers.jsx';
 import { Empty, OrderDrawer, PayTag, notifyDesk, useClock, useDebounced, useLabels } from './shared.jsx';
 import { CancelSheet, ResumeSheet, STEP_KEYS } from './DispatchBoard.jsx';
 
@@ -68,14 +68,22 @@ export default function HoldOrders() {
   const [toast, show] = useToast();
   const [open, setOpen] = useState(null);
   const [calling, setCalling] = useState(null); const [resuming, setResuming] = useState(null); const [cancelling, setCancelling] = useState(null);
-  const held = ((data && data.hold) || []).filter((o) => o.dq && o.dq.hold);
+  const [view, setView] = useState(''); // '' = every service | a service key | 'none' = held before a service was chosen
+  const heldAll = ((data && data.hold) || []).filter((o) => o.dq && o.dq.hold);
+  const svcOf = (o) => o.dq.provider || 'none';
+  const byService = Object.fromEntries([...PROVIDERS, 'none'].map((k) => [k, heldAll.filter((o) => svcOf(o) === k).length]));
+  const held = view ? heldAll.filter((o) => svcOf(o) === view) : heldAll;
   const cols = [['FU1', held.filter((o) => o.dq.hold.fu !== 2)], ['FU2', held.filter((o) => o.dq.hold.fu === 2)]];
+  const tabs = [['', 'All', heldAll.length], ...PROVIDERS.map((p) => [p, providerLabel(p), byService[p]]), ...(byService.none ? [['none', 'No service yet', byService.none]] : [])];
   const done = (setter) => () => { setter(null); reload(); };
 
   return (
     <section>
       <p className="sd-hint">Held orders have no packing deadline. Call the customer, then press Call done: the order moves from {fu('FU1')} to {fu('FU2')}. Resume sends it back to its dispatch step.</p>
-      <div className="filters"><input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" /><span className="grow" />{data && <span className="muted">{held.length} on hold</span>}</div>
+      {data && <div className="prov-filter" role="group" aria-label="Show which service">
+        {tabs.map(([key, label, n]) => <button key={key || 'all'} className={view === key ? 'on' : ''} style={key && key !== 'none' ? providerStyle(key) : undefined} aria-pressed={view === key} onClick={() => setView(key)}>{label}<b>{n}</b></button>)}
+      </div>}
+      <div className="filters"><input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" /><span className="grow" />{data && <span className="muted">{held.length} on hold{view ? ` · ${heldAll.length} in all` : ''}</span>}</div>
       <Loading error={error} loading={loading && !data}>
         {data && (
           <div className="dq-board two">
