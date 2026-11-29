@@ -99,7 +99,7 @@ function PackedBar({ pl, items, filter, setFilter, onCheck, checking, canCheck }
   );
 }
 
-function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, onDone, onHold, onCancel, onSwitch, onFetch, onType, onOpen, assign }) {
+function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel, onDone, onHold, onCancel, onSwitch, onFetch, onType, onOpen, assign }) {
   const { L } = useLabels();
   const late = o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset;
   const manifestCol = col.key === 'manifest'; const packedCol = col.key === 'packed'; const handoverCol = col.key === 'handover';
@@ -109,9 +109,10 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, onDo
   const other = otherService(prov || 'shipway');
   const mid = o.dq.manifest && o.dq.manifest.id;
   return (
-    <article className={`sd-card dispatch dq-card ${late ? 'late' : ''} ${prov ? `prov-${prov}` : ''}`} style={prov ? providerStyle(prov) : undefined} aria-label={`${o.orderName}, ${title}${prov ? `, ${pl}` : ''}`}>
+    <article className={`sd-card dispatch dq-card ${late ? 'late' : ''} ${sel && sel.checked ? 'selected' : ''} ${prov ? `prov-${prov}` : ''}`} style={prov ? providerStyle(prov) : undefined} aria-label={`${o.orderName}, ${title}${prov ? `, ${pl}` : ''}`}>
       <header>
         <div className="sd-id">
+          {sel && <input type="checkbox" className="dq-pick" checked={sel.checked} onChange={sel.onToggle} aria-label={`Select ${o.orderName}`} />}
           <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
           <PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}<ProviderBadge provider={prov} />
         </div>
@@ -295,7 +296,7 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
           <button className="btn ghost" disabled={saving} onClick={() => fetchAwb(res.provider)}>↻ Fetch from {pl} again</button>
         </>}
         {has && <p className="muted">The order is now in {L('stepManifest')}.</p>}
-        <button className={`btn big ${has ? 'good' : 'ghost'}`} disabled={working || saving} onClick={onGoNext}>{working ? 'Please wait…' : has ? `Go to ${L('stepManifest')}` : `Skip for now · go to ${L('stepManifest')}`}</button>
+        {has && <button className="btn big good" onClick={onGoNext}>{`Go to ${L('stepManifest')}`}</button>}
         <button className="btn ghost" disabled={working || saving} onClick={onDone}>Stay here</button>
       </Sheet>
     );
@@ -313,6 +314,82 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
         ))}
       </div>
     </Sheet>
+  );
+}
+
+// Several orders at once: choose the service once, every selected order gets its slip marked done, then the AWB is fetched for each from that service.
+// An order whose service has no AWB yet is still saved: its AWB is typed or fetched later on its card in Create manifest.
+function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
+  const { L } = useLabels();
+  const [prog, setProg] = useState(null); // { provider, finished, rows: [{ id, name, phase: 'wait' | 'run' | 'ok' | 'none' | 'fail', awb, courier, msg }] }
+  const patch = (i, v) => setProg((p) => ({ ...p, rows: p.rows.map((r, k) => (k === i ? { ...r, ...v } : r)) }));
+  const run = async (provider) => {
+    setProg({ provider, finished: false, rows: orders.map((o) => ({ id: o.orderId, name: o.orderName, phase: 'wait' })) });
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i];
+      patch(i, { phase: 'run' });
+      try { await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider }); }
+      catch (e) { patch(i, { phase: 'fail', msg: e.message }); continue; }
+      try { const r = await api.get(`/desk/dispatch/${o.orderId}/awb`); patch(i, r.awb ? { phase: 'ok', awb: r.awb, courier: r.courier || '' } : { phase: 'none' }); }
+      catch (e) { patch(i, { phase: 'none', msg: e.message }); }
+    }
+    setProg((p) => ({ ...p, finished: true }));
+    notifyDesk();
+  };
+  if (prog) {
+    const pl = providerLabel(prog.provider); const n = (ph) => prog.rows.filter((r) => r.phase === ph).length;
+    const moved = n('ok') + n('none');
+    return (
+      <Sheet title={`${orders.length} orders · ${pl}`} onClose={onDone}>
+        <p aria-live="polite"><b>{prog.finished ? 'Done' : 'Working…'}</b> · {n('ok')} with AWB{n('none') ? ` · ${n('none')} waiting for an AWB` : ''}{n('fail') ? ` · ${n('fail')} failed` : ''}</p>
+        <ul className="dq-list" aria-label="Progress">
+          {prog.rows.map((r) => (
+            <li key={r.id}>
+              <b>{r.name}</b>
+              <span>
+                {r.phase === 'wait' && 'Waiting…'}
+                {r.phase === 'run' && <><span className="dq-spin" aria-hidden="true" /> Saving…</>}
+                {r.phase === 'ok' && `✓ AWB ${r.awb}${r.courier ? ` · ${r.courier}` : ''}`}
+                {r.phase === 'none' && `⏳ No AWB from ${pl} yet. Fetch or type it in ${L('stepManifest')}.`}
+                {r.phase === 'fail' && `⚠ ${r.msg}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {prog.finished && moved > 0 && <p className="muted">{moved} {moved === 1 ? 'order is' : 'orders are'} now in {L('stepManifest')}.</p>}
+        {prog.finished && moved > 0 && <button className="btn big good" onClick={onGoNext}>Go to {L('stepManifest')}</button>}
+        <button className="btn ghost" disabled={!prog.finished} onClick={onDone}>{prog.finished ? 'Stay here' : 'Please wait…'}</button>
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title={`${L('stepSlip')} done · ${orders.length} orders`} onClose={onClose}>
+      <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>{o.name || 'No name'} · {inr(o.total)}</span></li>)}</ul>
+      <p className="sd-q">Which service is shipping these {orders.length} orders? <Info>One choice for all of them. The AWB is fetched from that service for each order. An order with no AWB yet still moves on: you fetch or type its AWB at Create manifest.</Info></p>
+      <div className="prov-pick" role="group" aria-label="Shipping service">
+        {PROVIDERS.map((p) => (
+          <button key={p} className={p} style={providerStyle(p)} onClick={() => run(p)}>
+            <b>{providerLabel(p)}</b>
+            <small>{providerMeta(p).hint}</small>
+          </button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+// "Select all" and the action for the orders ticked on a step. Shown above the cards.
+function SelectBar({ total, count, onAll, onClear, actionLabel, onAction, hint }) {
+  if (!total) return null;
+  const all = count === total;
+  return (
+    <div className="dq-selbar" role="group" aria-label="Select several orders">
+      <label className="dq-tick"><input type="checkbox" checked={all} ref={(el) => { if (el) el.indeterminate = count > 0 && !all; }} onChange={all ? onClear : onAll} aria-label="Select all orders" /> <b>{count ? `${count} selected` : 'Select all'}</b><span className="muted"> of {total}</span></label>
+      <span className="grow" style={{ flex: 1 }} />
+      {hint && !count && <small className="muted">{hint}</small>}
+      {count > 0 && <button className="btn ghost" onClick={onClear}>Clear</button>}
+      <button className="btn good" disabled={!count} onClick={onAction}>{count ? `${actionLabel} (${count})` : actionLabel}</button>
+    </div>
   );
 }
 
@@ -390,11 +467,15 @@ function HandoverSheet({ orders, manifest, conf, show, onClose, onDone }) {
 }
 
 // Create manifest: pick a courier, one tap creates the manifest in Shipway for every packed order of that courier.
-function ManifestSheet({ provider, couriers, names, show, onClose, onDone }) {
+function ManifestSheet({ provider, couriers, names, preset, show, onClose, onDone }) {
   const pl = providerLabel(provider);
-  const [courier, setCourier] = useState(couriers.length === 1 ? couriers[0].courier : '');
+  // Orders ticked on the board come in as `preset`. If they all share one courier, that courier and those orders are chosen already.
+  const presetSet = new Set(preset || []);
+  const presetCouriers = presetSet.size ? couriers.filter((c) => c.orders.some((o) => presetSet.has(o.orderId))) : [];
+  const start = presetCouriers.length === 1 ? presetCouriers[0] : (couriers.length === 1 && !presetSet.size ? couriers[0] : null);
+  const [courier, setCourier] = useState(start ? start.courier : '');
   const pick = couriers.find((c) => c.courier === courier);
-  const [ticked, setTicked] = useState(() => new Set(couriers.length === 1 ? couriers[0].orders.map((o) => o.orderId) : []));
+  const [ticked, setTicked] = useState(() => new Set(!start ? [] : presetSet.size ? start.orders.filter((o) => presetSet.has(o.orderId)).map((o) => o.orderId) : start.orders.map((o) => o.orderId)));
   const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
   const choose = (c) => { setCourier(c.courier); setTicked(new Set(c.orders.map((o) => o.orderId))); }; // everything starts ticked; untick what is not packed
   const flip = (id) => setTicked((t) => { const n = new Set(t); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -428,6 +509,7 @@ function ManifestSheet({ provider, couriers, names, show, onClose, onDone }) {
   return (
     <Sheet title={`Create ${pl} manifest`} onClose={onClose}>
       <p className="muted"><ProviderBadge provider={provider} /> <Info label="How it works">Pick the courier, then tick the orders for this manifest. Unticked orders stay waiting and are not sent to {pl}. {pl} may still refuse some; those are left out and the reason is shown on the card.</Info></p>
+      {presetCouriers.length > 1 && <div className="banner warn">The orders you selected are on different couriers. One manifest is made per courier: pick a courier, then tick the orders.</div>}
       {!couriers.length && <div className="banner warn">No {pl} orders with an AWB and a courier name are waiting. Fetch or type the AWB on each card first.</div>}
       <p className="sd-q">Which courier?</p>
       <div className="reasons" role="radiogroup" aria-label="Courier">
@@ -532,6 +614,7 @@ export default function DispatchBoard() {
   const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState(null); const [making, setMaking] = useState(null); // making = a service key | null
   const [holding, setHolding] = useState(null); const [resuming, setResuming] = useState(null); const [cancelling, setCancelling] = useState(null);
   const [picked, setPicked] = useState([]); const [selM, setSelM] = useState(''); const [busyId, setBusyId] = useState(null);
+  const [selSlip, setSelSlip] = useState([]); const [selMan, setSelMan] = useState([]); const [bulkSlip, setBulkSlip] = useState(false); // orders ticked at Packing slip / Create manifest
   const [fetching, setFetching] = useState(() => new Set());
   const [shipFilters, setShipFilters] = useState({}); // the filter of each service's Create manifest list is independent
   const [checking, setChecking] = useState('');
@@ -551,6 +634,14 @@ export default function DispatchBoard() {
   const allLoose = data && data.handover ? PROVIDERS.flatMap((p) => sideOf(p).loose) : [];
   const allGroups = data && data.handover ? PROVIDERS.flatMap((p) => (data.handover[p] && data.handover[p].manifests) || []) : [];
   useEffect(() => { setPicked((p) => p.filter((id) => allLoose.some((o) => o.orderId === id))); setSelM((m) => (m && allGroups.some((g) => g.manifestId === m) ? m : '')); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keep only ticks that still exist (an order that moved on or was cancelled drops out by itself).
+  useEffect(() => {
+    if (!data) return;
+    const slipIds = new Set(data.columns.slip.map((o) => o.orderId)); const manIds = new Set(data.columns.manifest.map((o) => o.orderId));
+    setSelSlip((v) => (v.every((id) => slipIds.has(id)) ? v : v.filter((id) => slipIds.has(id))));
+    setSelMan((v) => (v.every((id) => manIds.has(id)) ? v : v.filter((id) => manIds.has(id))));
+  }, [data]);
+  const toggleIn = (setter) => (id) => setter((v) => (v.includes(id) ? v.filter((x) => x !== id) : [...v, id]));
   const pick = (id) => { setSelM(''); setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id])); };
   const selectManifest = (id) => { setPicked([]); setSelM(id); };
 
@@ -596,7 +687,7 @@ export default function DispatchBoard() {
     try { await api.post(`/desk/dispatch/${o.orderId}/provider`, { provider: to }); notifyDesk(); show(`${o.orderName} now ships through ${providerLabel(to)}.`); reload(); }
     catch (e) { show(e.message, 'err'); if (e.status === 409) reload(); } finally { setBusyId(null); }
   };
-  const finish = (setter) => () => { setter(null); setHandingManifest(null); setPicked([]); setSelM(''); reload(); };
+  const finish = (setter) => () => { setter(null); setHandingManifest(null); setPicked([]); setSelM(''); setSelSlip([]); setSelMan([]); reload(); };
   const held = data ? data.hold || [] : [];
 
   const lateN = (arr) => arr.filter((o) => o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset).length;
@@ -628,6 +719,8 @@ export default function DispatchBoard() {
     const side = data.handover ? data.handover[pv] : null;
     const couriers = (side && side.couriers) || [];
     const canMake = actor && couriers.length > 0;
+    const eligible = list.filter((o) => awbOf(o) && awbCourierOf(o)); // only an order with an AWB and a courier name can go on a manifest
+    const mineSel = selMan.filter((id) => eligible.some((o) => o.orderId === id));
     return (
       <section key={pv} className="dq-pboard" style={providerStyle(pv)} aria-label={`${pl} orders waiting for a manifest`}>
         <div className="dq-pboard-head">
@@ -640,7 +733,10 @@ export default function DispatchBoard() {
         {all.length > 0 && <PackedBar pl={pl} items={all} filter={filt} setFilter={(v) => setShipFilters((f) => ({ ...f, [pv]: v }))} onCheck={() => runCheck(pv)} checking={checking === pv} canCheck={actor} />}
         {list.length === 0
           ? <Empty title={filt ? 'No orders in this filter' : `No ${pl} orders here`}>{filt ? 'Pick another filter above, or press “All”.' : q ? 'No orders match this search.' : `Orders whose slip was marked ${pl} appear here.`}</Empty>
-          : <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true }))}</div>}
+          : <>
+            {actor && <SelectBar total={eligible.length} count={mineSel.length} onAll={() => setSelMan((v) => [...new Set([...v, ...eligible.map((o) => o.orderId)])])} onClear={() => setSelMan((v) => v.filter((id) => !eligible.some((o) => o.orderId === id)))} actionLabel={`Create ${pl} manifest`} onAction={() => setMaking(pv)} hint="Tick the orders for one manifest. Orders still without an AWB cannot be ticked." />}
+            <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
+          </>}
       </section>
     );
   };
@@ -722,7 +818,10 @@ export default function DispatchBoard() {
             {stageHead(COLS[0], { count: data.columns.slip.length, overdue: c.overdueBy.slip, hint: COLS[0].hint(L), workItems: data.columns.slip })}
             {data.columns.slip.length === 0
               ? <Empty title="Nothing here">{q ? 'No orders match this search.' : 'Confirmed orders appear here the moment someone taps Confirmed.'}</Empty>
-              : <div className="dq-grid">{data.columns.slip.map((o) => cardFor(o, COLS[0]))}</div>}
+              : <>
+                {actor && <SelectBar total={data.columns.slip.length} count={selSlip.length} onAll={() => setSelSlip(data.columns.slip.map((o) => o.orderId))} onClear={() => setSelSlip([])} actionLabel="Mark slip done" onAction={() => setBulkSlip(true)} hint="Tick several orders to choose the service once for all of them." />}
+                <div className="dq-grid">{data.columns.slip.map((o) => cardFor(o, COLS[0], actor ? { sel: { checked: selSlip.includes(o.orderId), onToggle: () => toggleIn(setSelSlip)(o.orderId) } } : {}))}</div>
+              </>}
           </div>
         )}
         {data && stage !== 'slip' && (
@@ -740,9 +839,10 @@ export default function DispatchBoard() {
       {resuming && <ResumeSheet order={resuming} show={show} onClose={() => setResuming(null)} onDone={finish(setResuming)} />}
       {cancelling && <CancelSheet order={cancelling} reasons={(data && data.cancelReasons) || []} show={show} onClose={() => setCancelling(null)} onDone={finish(setCancelling)} />}
       {slipping && <ProviderSheet order={slipping} show={show} onClose={() => setSlipping(null)} onDone={finish(setSlipping)} onGoNext={() => { setStage('manifest'); setView(''); finish(setSlipping)(); }} />}
+      {bulkSlip && <BulkSlipSheet orders={data.columns.slip.filter((o) => selSlip.includes(o.orderId))} onClose={() => setBulkSlip(false)} onDone={() => { setBulkSlip(false); finish(() => {})(); }} onGoNext={() => { setStage('manifest'); setView(''); setBulkSlip(false); finish(() => {})(); }} />}
       {typing && <AwbSheet order={typing} show={show} onClose={() => setTyping(null)} onDone={finish(setTyping)} />}
       {packing && <PackedSheet order={packing} show={show} onClose={() => setPacking(null)} onDone={finish(setPacking)} />}
-      {making && <ManifestSheet provider={making} couriers={(data.handover && data.handover[making] && data.handover[making].couriers) || []} names={Object.fromEntries(manifestAll.map((o) => [o.orderId, o.orderName]))} show={show} onClose={() => setMaking(null)} onDone={() => { setMaking(null); reload(); }} />}
+      {making && <ManifestSheet provider={making} preset={selMan} couriers={(data.handover && data.handover[making] && data.handover[making].couriers) || []} names={Object.fromEntries(manifestAll.map((o) => [o.orderId, o.orderName]))} show={show} onClose={() => setMaking(null)} onDone={() => { setMaking(null); setSelMan([]); reload(); }} />}
       {handing && <HandoverSheet orders={handing} manifest={handingManifest} conf={conf} show={show} onClose={() => { setHanding(null); setHandingManifest(null); }} onDone={finish(setHanding)} />}
       {open && <OrderDrawer orderId={open} onClose={() => setOpen(null)} />}
       {toast}

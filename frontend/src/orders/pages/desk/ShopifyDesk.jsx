@@ -23,7 +23,7 @@ function tabsFor(user, c, L) {
     ['pending', L('tabPending'), c && n(c.pending.total), ['admin', 'confirmation'], c && c.pending.due],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
     ['hold', 'On hold', c && c.dispatchSteps && n(c.dispatchSteps.hold), ['admin', 'packing']],
-    ['transit', L('tabTransit'), null, ALL],
+    ['transit', L('tabTransit'), c && n(c.dispatched), ALL],
     ['partial', L('tabPartial'), c && n(c.partial), ['admin', 'confirmation']],
     ['cancelled', L('tabCancelled'), c && n(c.cancelled), ['admin', 'confirmation']],
     ['settings', L('tabSettings'), null, ['admin']],

@@ -126,7 +126,26 @@ async function createManifest({ orders, courier }) {
   // once: creating a manifest is not safe to repeat, so this call is never retried automatically
   return post(cfg.shipway.manifestPath, { order_ids: ids, orders: ids, carrier: courier || '', courier: courier || '' }, { once: true });
 }
+// Cancel an order in Shipway. Tries each order-id format this account may use (see idsFor) until Shipway accepts one.
+// -> { cancelled: true, id, message } | { cancelled: false, notFound: true, message } | { cancelled: false, message }.
+// Throws ShipwayError for login, network and server problems. Never retried automatically (once).
+const NOT_FOUND = /(not\s*found|no\s*(such\s*)?order|invalid\s*order|does\s*not\s*exist)/i;
+const ALREADY = /(already\s*cancel|cancelled\s*already|is\s*cancel)/i;
+async function cancelOrder(orderId) {
+  if (isMock()) return { cancelled: true, id: String(orderId), message: 'Cancelled (demo)' };
+  let message = '';
+  for (const id of idsFor(orderId)) {
+    const d = await post(cfg.shipway.cancelPath, { order_id: id, orderid: id, order_ids: [id] }, { once: true });
+    const text = String(d.msg || d.message || d.error || d.status || '');
+    const ok = String(d.status).toLowerCase() === 'success' || /success/i.test(text) || (d.success === true);
+    if (isAuthFailure(d)) throw authError(d);
+    if (ok || ALREADY.test(text)) { remember(id); return { cancelled: true, id, message: text || 'Cancelled' }; }
+    message = text || 'Shipway did not cancel the order';
+    if (!NOT_FOUND.test(text)) break; // a real refusal: another id format will not change it
+  }
+  return NOT_FOUND.test(message) ? { cancelled: false, notFound: true, message } : { cancelled: false, message };
+}
 // The order id exactly as Shipway holds it: the format that matched before if known, else the first format this account uses.
 const shipwayIdFor = (orderId, known) => clean(known) || idsFor(orderId)[0];
 
-module.exports = { ShipwayError, isConfigured, isLegacy, post, authenticate, getOrderShipmentDetails, createManifest, isMock, shipwayIdFor, _reset: () => { preferred = null; } };
+module.exports = { ShipwayError, isConfigured, isLegacy, post, authenticate, getOrderShipmentDetails, createManifest, cancelOrder, isMock, shipwayIdFor, _reset: () => { preferred = null; } };
