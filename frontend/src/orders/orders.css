@@ -1128,3 +1128,103 @@
 @media (min-width: 761px) and (max-width: 1100px) {
   .oa-scope .dq-card .dq-actions .btn {font-size: 11px;}
 }
+
+/* =====================================================================
+   Dispatch Queue polish: calmer, simpler, easier to scan.
+   Only visual: no markup or behaviour changes. Safe to delete this block to go back.
+   ===================================================================== */
+
+/* ---- 1. The four steps: ONE slim bar instead of four big boxes ---- */
+.oa-scope .dq-steps {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0 0 14px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04);}
+.oa-scope .dq-steps .dq-arrow {display: none;}
+.oa-scope .dq-steps .dq-step {flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; box-shadow: none; transition: background .15s, color .15s;}
+.oa-scope .dq-steps .dq-step:hover {background: var(--line-2); border: 0;}
+.oa-scope .dq-steps .dq-step.on {background: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(31, 92, 74, .28); border: 0;}
+.oa-scope .dq-steps .dq-num {width: 26px; height: 26px; font-size: 13px; font-weight: 800; background: var(--line-2); color: var(--ink-2);}
+.oa-scope .dq-steps .dq-step.on .dq-num {background: rgba(255, 255, 255, .22); color: #fff;}
+.oa-scope .dq-steps .dq-steptext {flex: 0 1 auto;}
+.oa-scope .dq-steps .dq-steptext b {font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.oa-scope .dq-steps .dq-step .sd-count {background: var(--line-2); color: var(--ink-2);}
+.oa-scope .dq-steps .dq-step.on .sd-count {background: rgba(255, 255, 255, .24); color: #fff;}
+.oa-scope .dq-steps .dq-step .sd-count.hot {background: var(--bad); color: #fff;}
+
+/* ---- 2. Search + summary on one quiet line ---- */
+.oa-scope .sd > section > .filters {display: flex; align-items: center; gap: 10px 14px; margin: 0 0 12px;}
+.oa-scope .sd > section > .filters input[type="search"] {flex: 0 1 340px; min-width: 200px; border-radius: 12px; background: var(--surface);}
+.oa-scope .sd > section > .filters > .muted {font-size: 12.5px;}
+
+/* ---- 3. Step title: plain heading, no grey panel ---- */
+.oa-scope .dq-stage .dq-stagehead {background: transparent; border: 0; padding: 2px 2px 0; border-radius: 0;}
+.oa-scope .dq-stage .dq-stagehead .dq-title h2 {font-size: 19px; font-weight: 800;}
+.oa-scope .dq-stage .dq-stagehead .sd-count {font-size: 12px;}
+
+/* ---- 4. "Select all" bar: light, same width as the cards ---- */
+.oa-scope .dq-selbar {border: 0; background: var(--accent-soft); border-radius: 12px; padding: 8px 12px; margin: 2px 0 4px;}
+.oa-scope .dq-selbar .btn.good {border-radius: 99px; padding: 6px 16px; font-weight: 700;}
+
+/* ---- 5. Order cards: clean white tiles, one clear action ---- */
+.oa-scope .dq-card.sd-card {border: 1px solid var(--line); border-left-width: 1px; border-radius: 16px; padding: 12px 14px; gap: 6px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .04); transition: box-shadow .15s, border-color .15s; position: relative; overflow: hidden;}
+.oa-scope .dq-card.sd-card::before {content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--pc, var(--accent)); opacity: .85;}
+.oa-scope .dq-card.sd-card:hover {box-shadow: 0 6px 18px rgba(16, 24, 40, .09); border-color: color-mix(in srgb, var(--line) 60%, var(--ink-3));}
+.oa-scope .dq-card.sd-card.late {background: var(--surface); border-color: color-mix(in srgb, var(--bad) 35%, var(--line));}
+.oa-scope .dq-card.sd-card.late::before {background: var(--bad); opacity: 1;}
+.oa-scope .dq-card.sd-card.selected {border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); outline: 0;}
+.oa-scope .dq-card header {flex-wrap: wrap; gap: 6px 10px;}
+.oa-scope .dq-card .sd-who {font-size: 14.5px; white-space: normal; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap;}
+.oa-scope .dq-card .sd-who b {font-weight: 700;}
+.oa-scope .dq-card .sd-line {align-items: center; gap: 10px;}
+.oa-scope .dq-card .sd-amt {font-size: 15px; font-weight: 800; color: var(--ink);}
+.oa-scope .dq-card .sd-items {color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto;}
+.oa-scope .dq-card .sd-due {font-size: 11.5px; font-weight: 700; padding: 2px 9px;}
+.oa-scope .dq-card .sd-due.wait {background: var(--accent-soft); color: var(--accent);}
+.oa-scope .dq-card .sd-due.late {background: color-mix(in srgb, var(--bad) 12%, var(--surface)); color: var(--bad);}
+.oa-scope .dq-card .sd-pay {border-radius: 99px; padding: 1px 8px;}
+
+/* assignee + DONE on one line; DONE is the only loud button on the card */
+.oa-scope .dq-card .dq-row {padding-top: 4px; gap: 8px;}
+.oa-scope .dq-card .dq-row .dq-done {min-height: 34px; padding: 6px 22px; border-radius: 99px; font-size: 12.5px; font-weight: 800; letter-spacing: .06em; box-shadow: 0 1px 2px rgba(0, 0, 0, .12);}
+.oa-scope .dq-card .sd-assign {background: var(--line-2); border: 0; font-size: 12px; padding: 3px 8px;}
+
+/* Hold / Cancel: quiet text buttons instead of two wide boxes */
+.oa-scope .dq-card .dq-actions {border-top: 1px solid var(--line-2); padding-top: 6px; margin-top: 4px; gap: 2px; justify-content: flex-start;}
+.oa-scope .dq-card .dq-actions .btn {flex: 0 0 auto; border: 0; background: transparent; box-shadow: none; padding: 3px 10px; min-height: 26px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--ink-3);}
+.oa-scope .dq-card .dq-actions .btn:hover:not(:disabled) {background: var(--line-2); color: var(--ink);}
+.oa-scope .dq-card .dq-actions .dq-hold:hover:not(:disabled) {color: #8a5a0c; background: #fdf3e7;}
+.oa-scope .dq-card .dq-actions .dq-cancel:hover:not(:disabled) {color: var(--bad); background: #fbeceb;}
+.oa-scope .dq-card .dq-actions .dq-use {margin-left: auto;}
+
+/* AWB / courier lines: soft, rounded */
+.oa-scope .dq-card .ship-line {border-radius: 10px; padding: 6px 10px; font-size: 12px;}
+.oa-scope .dq-card .ship-line.ok {background: color-mix(in srgb, var(--good) 9%, var(--surface)); border-color: transparent;}
+.oa-scope .dq-card .ship-line.wait {background: #fdf6e8; border-color: transparent;}
+.oa-scope .dq-card .ship-line.bad {background: #fbeceb; border-color: transparent;}
+.oa-scope .dq-card .sd-foot {font-size: 12px;}
+
+/* ---- 6. Service sections (Shipway / Shiprocket) ---- */
+.oa-scope .dq-boards {gap: 14px;}
+.oa-scope .dq-pboard {border-radius: 18px; border: 1px solid var(--line); border-top: 4px solid var(--pc, var(--ink-3)); padding: 14px; gap: 10px; box-shadow: 0 1px 2px rgba(16, 24, 40, .03);}
+.oa-scope .dq-pboard-head {align-items: center; gap: 8px 12px;}
+.oa-scope .dq-pboard-head h3 {font-size: 17px;}
+.oa-scope .dq-pboard-head .btn.good {border-radius: 99px; padding: 7px 16px; font-weight: 700;}
+.oa-scope .dq-ptabs {gap: 6px;}
+.oa-scope .dq-ptab {border-radius: 99px; padding: 5px 14px;}
+
+/* ---- Phones ---- */
+@media (max-width: 760px) {
+  .oa-scope .dq-steps {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;}
+  .oa-scope .dq-steps .dq-step {justify-content: space-between; padding: 9px 10px; gap: 6px;}
+  .oa-scope .dq-steps .dq-num {display: none;}
+  .oa-scope .dq-steps .dq-steptext {flex: 1 1 auto; min-width: 0;}
+  .oa-scope .dq-steps .dq-steptext b {font-size: 12.5px; line-height: 1.2; white-space: normal; overflow: visible; text-overflow: clip;}
+  .oa-scope .sd > section > .filters input[type="search"] {flex: 1 1 100%;}
+  .oa-scope .dq-card.sd-card {padding: 11px 12px; border-radius: 14px;}
+  .oa-scope .dq-stage .dq-stagehead .dq-title h2 {font-size: 17px;}
+}
+
+/* ---- Dark theme ---- */
+.oa-scope[data-oa-theme="dark"] .dq-selbar {background: color-mix(in srgb, var(--accent) 18%, var(--surface));}
+.oa-scope[data-oa-theme="dark"] .dq-card .ship-line.wait {background: #3a2f17;}
+.oa-scope[data-oa-theme="dark"] .dq-card .ship-line.bad {background: #3d2220;}
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-hold:hover:not(:disabled) {background: #3a2f17; color: #f0cb90;}
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-cancel:hover:not(:disabled) {background: #3d2220;}
+
