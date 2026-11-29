@@ -258,13 +258,62 @@ test('an admin viewer still sees everyone', () => {
   assert.ok(r.people.length > 1); assert.equal(r.scope.mine, false);
 });
 
-test('admins are never scored: their own tasks are not counted for them or for the team', () => {
+test('admins who work the queue are scored like everyone else', () => {
   const dq = { slip: { at: at(19, 9), byName: 'Boss', byId: 'u9', late: false, dueAt: at(19, 12) } };
   const open = [{ orderId: 5, stage: 'dispatch', dq: { step: 'packed', stepAt: at(19, 8) }, assignee: { id: 'u9', name: 'Boss' } }];
   const r = T.build({ range: { start: at(19, 0), end: at(20, 0) }, prev: null, users, desk: T.fromDesk([doc(1, at(18, 8), [], dq)]), flow: T.fromFlow([], []), totals: new Map(), open, now: at(19, 12, 30) });
   const boss = r.people.find((p) => p.name === 'Boss');
-  assert.equal(boss ? boss.tasks.due : 0, 0);
-  assert.equal(r.team.tasks.onTime, 0);                 // the slip Boss did on time is not in the team score
-  assert.equal(r.team.tasks.missed, 1);                 // the overdue order Boss holds counts against the team, not hidden
-  assert.equal(r.team.tasks.unassignedMissed, 1);
+  assert.equal(boss.tasks.onTime, 1);                   // the slip done on time
+  assert.equal(boss.tasks.missed, 1);                   // the overdue order Boss holds
+  assert.equal(boss.tasks.due, 2);
+  assert.equal(r.team.tasks.onTime, 1); assert.equal(r.team.tasks.missed, 1);
+  assert.equal(r.team.tasks.unassignedMissed, 0);
+});
+
+test('each person gets their tasks split by the area they were due in', () => {
+  const r = run([
+    doc(1, at(18, 1), [entry('Asha', 'u1', 'dnp', at(18, 2), { fu: 'FU1' }), entry('Asha', 'u1', 'confirm', at(18, 9), { fu: 'FU2' })]),
+  ], { open: [{ orderId: 7, stage: 'confirm', fuNo: 1, dueAt: at(18, 3), assignee: { id: 'u1', name: 'Asha' }, orderAt: at(18, 1) }] });
+  const a = person(r, 'Asha').tasks;
+  const by = Object.fromEntries(a.areas.map((x) => [x.key, x]));
+  assert.equal(by.FU1.onTime, 1);                       // the first call, answered in time
+  assert.equal(by.FU1.missed, 1);                       // an FU1 she still holds, overdue
+  assert.equal(by.FU1.due, 2);
+  assert.equal(by.FU1.score, 50);
+  assert.equal(a.areas.reduce((n, x) => n + x.due, 0), a.due);   // the areas add up to the person's total
+});
+
+test('a call due after 7 PM is judged against 9 AM next day, like the queue', () => {
+  // order at 7:30 PM: the queue opens FU1 at 9 AM next day, so a call at 10 AM is on time, not 14 hours late
+  const r = T.build({ range: { start: at(19, 0), end: at(20, 0) }, prev: null, users, desk: T.fromDesk([doc(1, at(18, 19, 30), [entry('Asha', 'u1', 'confirm', at(19, 10))])]), flow: T.fromFlow([], []), totals: new Map(), open: [], now: at(19, 12) });
+  const a = person(r, 'Asha').tasks;
+  assert.equal(a.onTime, 1); assert.equal(a.late, 0);
+});
+
+test('departments rank people inside the Confirmation and Dispatch teams by score', () => {
+  const day = { start: at(19, 0), end: at(20, 0) };
+  const dq = (who, id, late) => ({ slip: { at: at(19, 9), byName: who, byId: id, late, dueAt: at(19, 12) } });
+  const docs = [
+    doc(1, at(19, 1), [entry('Asha', 'u1', 'confirm', at(19, 2))]),                    // Asha: FU1 on time
+    doc(2, at(19, 1), [entry('Asha', 'u1', 'confirm', at(19, 2))]),                    // Asha: FU1 on time
+    doc(3, at(19, 1), [entry('Boss', 'u9', 'confirm', at(19, 2))]),                    // Boss (admin) on time
+    doc(4, at(19, 1), [entry('Boss', 'u9', 'confirm', at(19, 9))]),                    // Boss late
+    doc(5, at(18, 8), [], dq('Ravi', 'u2', false)),                                    // Ravi: packing slip on time
+  ];
+  const r = T.build({ range: day, prev: null, users, desk: T.fromDesk(docs), flow: T.fromFlow([], []), totals: new Map(), open: [], now: at(19, 12) });
+  const conf = r.departments.find((d) => d.key === 'confirmation');
+  const disp = r.departments.find((d) => d.key === 'dispatch');
+  assert.deepEqual(conf.members.filter((m) => m.due > 0).map((m) => [m.name, m.score, m.rank]), [['Asha', 100, 1], ['Boss', 75, 2]]);
+  assert.equal(conf.team.due, 4); assert.equal(conf.team.onTime, 3); assert.equal(conf.team.late, 1);
+  assert.equal(disp.team.due, 1); assert.equal(disp.members.find((m) => m.name === 'Ravi').rank, 1);
+  assert.ok(!disp.members.some((m) => m.name === 'Asha' && m.due > 0));        // a confirmation person has nothing in the dispatch team
+  assert.ok(conf.members.find((m) => m.name === 'Boss').areas.every((a) => a.key.startsWith('FU') || a.key.startsWith('Day')));
+});
+
+test('a restricted viewer sees their own department numbers but no ranking', () => {
+  const docs = [doc(1, at(18, 1), [entry('Asha', 'u1', 'confirm', at(18, 2))])];
+  const r = run(docs, { viewer: { id: 'u1', name: 'Asha', role: 'confirmation' } });
+  const conf = r.departments.find((d) => d.key === 'confirmation');
+  assert.deepEqual(conf.members.map((m) => m.name), ['Asha']);
+  assert.equal(conf.members[0].rank, null);
 });

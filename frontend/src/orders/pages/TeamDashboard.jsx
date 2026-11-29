@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useApi } from '../api.js';
-import { DeltaChip, Loading } from '../components.jsx';
-import { duration, fmtTime, fmtWhen, hasRole, isAdmin, rolesOf, roleSummary, useAutoRefresh } from '../flowUi.js';
-import { inr, int, pct } from '../format.js';
+import { Loading } from '../components.jsx';
+import { fmtTime, isAdmin, rolesOf, useAutoRefresh } from '../flowUi.js';
+import { int, pct } from '../format.js';
 import { useStaff } from '../staff.jsx';
 import { scoped } from '../brand.js';
 
@@ -56,60 +55,12 @@ const HUES = ['#2a7f8e', '#6a55b3', '#c4661f', '#3b4a96', '#1c7c6c', '#a0507a', 
 const hueOf = (s) => HUES[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % HUES.length];
 const Avatar = ({ p }) => <span className="tp-av" style={{ background: hueOf(p.id) }} aria-hidden="true">{initials(p.name)}</span>;
 const ROLE_SHORT = { confirmation: 'Confirmation', packing: 'Dispatch', admin: 'Admin' };
-// p: a person row. Someone on both teams shows "Confirmation + Dispatch".
 const Role = ({ p }) => { const rs = rolesOf(p); return rs.length ? <span className={`tp-role ${rs[0]}`}>{rs.map((r) => ROLE_SHORT[r]).join(' + ')}</span> : <span className="tp-role none">Former member</span>; };
-const ms = (v) => (v == null ? '—' : duration(v));
 
-function Kpi({ label, value, sub, chip, tone, hint }) {
-  return <div className={`sd-kpi tp-kpi ${tone || ''}`} title={hint}><div className="l"><span>{label}</span>{chip}</div><b>{value}</b><small>{sub || ' '}</small></div>;
+function Kpi({ label, value, sub, tone, hint }) {
+  return <div className={`sd-kpi tp-kpi ${tone || ''}`} title={hint}><div className="l"><span>{label}</span></div><b>{value}</b><small>{sub || ' '}</small></div>;
 }
 
-function Spark({ values, color = '#1c7c6c', w = 96, h = 26 }) {
-  const max = Math.max(1, ...values);
-  if (!values.some(Boolean)) return <span className="muted" style={{ fontSize: 12 }}>no activity</span>;
-  const step = values.length > 1 ? (w - 4) / (values.length - 1) : 0;
-  const pts = values.map((v, i) => `${(2 + i * step).toFixed(1)},${(h - 2 - (v / max) * (h - 4)).toFixed(1)}`).join(' ');
-  return <svg width={w} height={h} role="img" aria-label="Activity over the period"><polyline points={pts} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" /></svg>;
-}
-
-const Delta = ({ cur, prev, up = 'good' }) => (prev == null ? null : <DeltaChip type="count" cur={cur} prev={prev} up={up} />);
-
-// ---------------------------------------------------------------- one person, expanded
-function PersonDetail({ p, trend, bucket }) {
-  const data = trend.map((t, i) => ({ label: t.label, n: p.series[i] || 0 }));
-  const cells = [
-    ['Confirmed', p.confirmed], ['Partial paid', p.partial], ['Cancelled', p.cancelled], ['No answer', p.dnp],
-    ['Packing slips', p.slip], ['Packed', p.packed], ['Handed to courier', p.handover], ['Late steps', p.late],
-  ];
-  return (
-    <div className="tp-detail">
-      <div className="tp-facts"><span>Tasks due <b>{p.tasks.due}</b></span><span>On time <b>{p.tasks.onTime}</b></span><span>Late <b>{p.tasks.late}</b></span><span>Missed <b>{p.tasks.missed}</b></span><span>Score <b>{p.tasks.score == null ? '—' : `${p.tasks.score}/100`}</b></span></div>
-      <div className="tp-cells">{cells.map(([l, v]) => <div key={l}><b>{int(v)}</b><span>{l}</span></div>)}</div>
-      <div className="tp-facts">
-        <span>Order value won <b>{inr(p.valueWon)}</b></span>
-        <span>Partial money received <b>{inr(p.collected)}</b></span>
-        <span>Active on <b>{p.activeDays}</b> {p.activeDays === 1 ? 'day' : 'days'}</span>
-        <span>First action <b>{p.firstAt ? fmtWhen(p.firstAt) : '—'}</b></span>
-        <span>Last action <b>{p.lastAt ? fmtWhen(p.lastAt) : '—'}</b></span>
-        <span>Holding now <b>{p.open.assigned}</b> open orders{p.open.overdue ? <> · <b className="bad-text">{p.open.overdue} overdue</b></> : ''}</span>
-      </div>
-      <div className="tp-minichart" aria-label={`Actions per ${bucket}`}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
-            <CartesianGrid vertical={false} stroke="#e4e7e1" />
-            <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} minTickGap={14} />
-            <YAxis allowDecimals={false} fontSize={11} tickLine={false} axisLine={false} width={34} />
-            <Tooltip cursor={{ fill: 'rgba(0,0,0,.04)' }} formatter={(v) => [v, 'Actions']} />
-            <Bar dataKey="n" fill={hueOf(p.id)} radius={[3, 3, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
-  );
-}
-
-
-// ---------------------------------------------------------------- task scorecard: assigned, due, on time
 const GRADE = { excellent: 'Excellent', good: 'Good', fair: 'Needs improvement', poor: 'Poor', none: 'No tasks due' };
 const Grade = ({ g }) => <span className={`tp-grade ${g}`}>{GRADE[g] || GRADE.none}</span>;
 function ScoreBar({ score, grade }) {
@@ -121,55 +72,75 @@ function ScoreBar({ score, grade }) {
   );
 }
 
-function Scorecard({ data, compareLabel, mine }) {
-  const tt = data.team.tasks; const tp = data.team.tasksPrev;
-  const rows = data.people.filter((p) => !isAdmin(p) && (p.tasks.due > 0 || p.tasks.assigned > 0 || p.tasks.toDo > 0 || p.active))
-    .sort((a, b) => (b.tasks.score ?? -1) - (a.tasks.score ?? -1) || b.tasks.due - a.tasks.due || a.name.localeCompare(b.name));
-  return (
-    <>
-      <h2 className="sd-h2">{mine ? 'Your task scorecard: are you doing your work on time?' : 'Task scorecard: are they doing their work on time?'}</h2>
-      <p className="cap">Every follow-up call (FU1–FU3, Day 1–3) and every dispatch step (packing slip, packed, handover) has a deadline. A task counts here when its deadline falls in the period you picked.</p>
-      <div className="sd-kpis tp-kpis">
-        <Kpi label={mine ? 'Your score' : 'Score'} value={tt.score == null ? '—' : `${tt.score}/100`} sub={<Grade g={tt.grade} />} tone={tt.grade === 'excellent' || tt.grade === 'good' ? 'good' : tt.grade === 'none' ? '' : 'bad'} chip={tp && tp.score != null && tt.score != null ? <DeltaChip type="count" cur={tt.score} prev={tp.score} up="good" /> : null} hint={`Done on time earns 1 point, done late half a point, not done 0. ${compareLabel}`} />
-        <Kpi label="Tasks due" value={int(tt.due)} sub={`${int(tt.assigned)} assigned to people in this period`} tone="" chip={tp && <Delta cur={tt.due} prev={tp.due} />} hint="Tasks whose deadline fell in this period" />
-        <Kpi label="Done on time" value={int(tt.onTime)} sub={tt.due ? `${pct(tt.onTimeRate.v, 0)} of tasks due` : 'Nothing was due'} tone="good" chip={tp && tp.due > 0 ? <DeltaChip type="pct" cur={tt.onTimeRate} prev={tp.onTimeRate} up="good" /> : null} hint="Finished before the task turned overdue (2 hours after its deadline for calls)" />
-        <Kpi label="Done late" value={int(tt.late)} sub="finished after it turned overdue" tone="warn" hint="Completed, but after the deadline and grace time" />
-        <Kpi label="Missed" value={int(tt.missed)} sub={tt.unassignedMissed ? `${int(tt.unassignedMissed)} held by nobody` : 'still not done and overdue'} tone={tt.missed ? 'bad' : 'good'} hint="Overdue and still open right now" />
-        {tt.toDo > 0 && <Kpi label="Still to do" value={int(tt.toDo)} sub="due in this period, not overdue yet" tone="violet" />}
-      </div>
+// One stacked bar: on time / late / not done / still to do, as shares of the tasks in the row.
+function Mix({ a }) {
+  const total = a.onTime + a.late + a.missed + a.toDo;
+  if (!total) return null;
+  const seg = (n, cls, label) => (n > 0 ? <i className={cls} style={{ width: `${(n / total) * 100}%` }} title={`${label}: ${n}`} /> : null);
+  return <span className="tp-mix" aria-hidden="true">{seg(a.onTime, 'on', 'On time')}{seg(a.late, 'late', 'Late')}{seg(a.missed, 'miss', 'Not done')}{seg(a.toDo, 'todo', 'Still to do')}</span>;
+}
 
-      <div className="tablewrap"><table className="sd-table tp-score-table">
-        <thead><tr><th>Person</th><th>Performance</th><th className="num">Assigned</th><th className="num">Due</th><th className="num">On time</th><th className="num">Late</th><th className="num">Missed</th><th className="num">To do</th><th className="num">Completed</th></tr></thead>
+// ---------------------------------------------------------------- one person, expanded: where their tasks are due
+function Areas({ name, areas }) {
+  const rows = areas || [];
+  if (!rows.length) return <div className="muted" style={{ padding: '10px 16px' }}>No tasks in this period.</div>;
+  return (
+    <div className="tp-areas">
+      <p className="cap" style={{ margin: '0 0 8px' }}>Where {name}&apos;s tasks are due, in the period you picked.</p>
+      <table className="sd-table">
+        <thead><tr><th>Area</th><th>Split</th><th className="num">Due</th><th className="num">Completed</th><th className="num">Late</th><th className="num">Not done</th><th className="num">Still to do</th><th className="num">Score</th></tr></thead>
         <tbody>
-          {rows.length === 0 ? <tr><td colSpan={9} className="muted">No tasks in this period.</td></tr> : rows.map((p) => (
-            <tr key={p.id}>
-              <td><span className="who"><Avatar p={p} /><span><b>{p.name}</b><Role p={p} /></span></span></td>
-              <td><ScoreBar score={p.tasks.score} grade={p.tasks.grade} /><Grade g={p.tasks.grade} /></td>
-              <td className="num">{int(p.tasks.assigned)}</td>
-              <td className="num">{int(p.tasks.due)}</td>
-              <td className="num good-text">{int(p.tasks.onTime)}</td>
-              <td className={`num ${p.tasks.late ? 'warn-text' : ''}`}>{int(p.tasks.late)}</td>
-              <td className={`num ${p.tasks.missed ? 'bad-text' : ''}`}>{int(p.tasks.missed)}</td>
-              <td className="num">{int(p.tasks.toDo)}</td>
-              <td className="num" title={p.tasks.due ? `${p.tasks.done} of ${p.tasks.due}` : ''}>{p.tasks.due ? pct(p.tasks.doneRate.v, 0) : '—'}</td>
+          {rows.map((a) => (
+            <tr key={a.key}>
+              <td><b>{a.label}</b></td>
+              <td><Mix a={a} /></td>
+              <td className="num">{int(a.due)}</td>
+              <td className="num good-text">{int(a.done)}</td>
+              <td className={`num ${a.late ? 'warn-text' : ''}`}>{int(a.late)}</td>
+              <td className={`num ${a.missed ? 'bad-text' : ''}`}>{int(a.missed)}</td>
+              <td className="num">{int(a.toDo)}</td>
+              <td className="num">{a.score == null ? '—' : `${a.score}/100`}</td>
             </tr>
           ))}
-          {rows.length > 1 && <tr className="tp-total"><td><b>Team</b></td><td><ScoreBar score={tt.score} grade={tt.grade} /></td><td className="num">{int(tt.assigned)}</td><td className="num">{int(tt.due)}</td><td className="num">{int(tt.onTime)}</td><td className="num">{int(tt.late)}</td><td className="num">{int(tt.missed)}</td><td className="num">{int(tt.toDo)}</td><td className="num">{tt.due ? pct(tt.doneRate.v, 0) : '—'}</td></tr>}
         </tbody>
-      </table></div>
-      <details className="tp-how">
-        <summary>How is the score worked out?</summary>
-        <ul>
-          <li><b>Due</b> = tasks whose deadline fell in the period. <b>Assigned</b> = orders handed to the person in the period (by auto-assign or an admin).</li>
-          <li><b>On time</b> = finished before it turned overdue. For calls that is up to 2 hours after the follow-up was due; dispatch steps use the deadline set in Settings.</li>
-          <li><b>Late</b> = finished, but after that. <b>Missed</b> = overdue and still not done. <b>To do</b> = due in the period but not overdue yet; it is not counted against anyone.</li>
-          <li><b>Score</b> = (on time + half of late) ÷ tasks due × 100. A task done on time earns 1 point, done late half a point, missed none.</li>
-          <li><b>Grades</b>: 90 and above Excellent, 75 to 89 Good, 50 to 74 Needs improvement, below 50 Poor.</li>
-          <li>Admins are not scored.</li>
-          <li>Tasks that are done belong to the person who did them. Tasks still open belong to the person they are assigned to; if nobody holds them they count against the team only.</li>
-        </ul>
-      </details>
-    </>
+      </table>
+      <p className="cap tp-legend"><span className="sw on" /> On time <span className="sw late" /> Done late <span className="sw miss" /> Not done <span className="sw todo" /> Still to do</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- one department: team score and who is ahead
+const MEDAL = { 1: 'gold', 2: 'silver', 3: 'bronze' };
+function Department({ d, mine, open, setOpen }) {
+  const t = d.team;
+  return (
+    <div className="tp-dept card">
+      <div className="tp-dept-head">
+        <h3>{d.label}</h3>
+        <span className="tp-dept-score"><ScoreBar score={t.score} grade={t.grade} /><Grade g={t.grade} /></span>
+      </div>
+      <p className="tp-dept-sub">{int(t.due)} due · {int(t.done)} completed · {int(t.late + t.missed)} late{t.missed ? ` (${int(t.missed)} not done)` : ''}</p>
+      {d.members.length === 0 ? <div className="muted" style={{ padding: '8px 0' }}>No tasks in this team for the period.</div> : (
+        <ol className="tp-rank">
+          {d.members.map((m) => {
+            const key = `${d.key}:${m.id}`; const isOpen = open === key;
+            return (
+              <li key={m.id} className={isOpen ? 'open' : ''}>
+                <button type="button" className="tp-rank-row" onClick={() => setOpen(isOpen ? null : key)} aria-expanded={isOpen}>
+                  <span className={`tp-pos ${m.rank ? MEDAL[m.rank] || '' : 'none'}`}>{mine ? '' : m.rank || '–'}</span>
+                  <span className="who"><Avatar p={m} /><b>{m.name}</b></span>
+                  <ScoreBar score={m.score} grade={m.grade} />
+                  <span className="tp-rank-n" title="Completed of due">{int(m.done)}<small> of {int(m.due)} done</small></span>
+                  <span className={`tp-rank-n ${m.late + m.missed ? 'bad-text' : ''}`}>{int(m.late + m.missed)}<small> late</small></span>
+                  <span className="chev" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>
+                </button>
+                {isOpen && <Areas name={m.name} areas={m.areas} />}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
   );
 }
 
@@ -184,174 +155,74 @@ export default function TeamDashboard() {
   useAutoRefresh(reload, 60);
   useEffect(() => { if (data) setStamp(data.now); }, [data]);
 
-  const t = data && data.team; const pv = data && data.teamPrev;
-  const maxTotal = data ? Math.max(1, ...data.people.map((p) => p.total)) : 1;
-  const calls = data ? data.people.filter((p) => p.calls > 0 || hasRole(p, 'confirmation')) : [];
-  const packers = data ? data.people.filter((p) => p.dispatchWork > 0 || hasRole(p, 'packing')) : [];
-  const showCalls = !mine || hasRole(user, 'confirmation');
-  const showDispatch = !mine || hasRole(user, 'packing');
-  const hourly = data ? data.hours.map((n, h) => ({ label: `${((h + 11) % 12) + 1}${h < 12 ? 'am' : 'pm'}`, n })) : [];
-  const compareLabel = data && data.range.prev ? `vs ${data.range.prev.start === data.range.prev.end ? data.range.prev.start : `${data.range.prev.start} to ${data.range.prev.end}`}` : '';
+  const tt = data && data.team.tasks;
+  // Everyone who has tasks. Team members with a login are listed even at zero so an idle person is visible; admins only when they hold or did tasks.
+  const rows = useMemo(() => (data ? data.people
+    .filter((p) => p.tasks.due > 0 || p.tasks.assigned > 0 || p.tasks.toDo > 0 || (p.active && !isAdmin(p)))
+    .sort((a, b) => (b.tasks.score ?? -1) - (a.tasks.score ?? -1) || b.tasks.due - a.tasks.due || a.name.localeCompare(b.name)) : []), [data]);
+  const lateAll = tt ? tt.late + tt.missed : 0;
 
   return (
     <>
       <FilterBar f={f} range={data && data.range} updated={stamp} onRefresh={reload} busy={loading && !!data} />
       <div className="page tp-page">
         <h1>{mine ? 'My Performance' : 'Team Performance'}</h1>
-        {mine ? <p className="lede">How you are doing: first, whether your tasks are done on time, then your work volume. Only your own numbers are shown here.</p> : <p className="lede">How the team is doing: first, whether tasks are done on time, then the work volume. Every call, confirmation, packing slip, pack and courier handover, counted on the day it was done. Includes the <Link to="/orders/shopify-desk">Shopify desk</Link> and the older sheet-based queues. Click a person to see their detail.</p>}
+        <p className="lede">{mine ? 'How your tasks are going: assigned, due, completed and late.' : <>Tasks assigned, due, completed and late for each person, with a score. Click a person to see where their tasks are due. Works from the <Link to="/orders/shopify-desk">Shopify desk</Link>.</>}</p>
         {!f.ready && <div className="banner">Pick both a “From” and a “To” date (the “To” date cannot be before “From”).</div>}
         <Loading error={error} loading={(loading && !data) || !f.ready}>
           {data && (
             <>
-              {t.total === 0 && <div className="banner">{mine ? 'You have no activity in this period yet. Pick another day.' : 'No team activity in this period yet. Pick another day, or check back once the team starts working.'}</div>}
-
-              <Scorecard data={data} compareLabel={compareLabel} mine={mine} />
-
-              <h2 className="sd-h2">Work volume</h2>
               <div className="sd-kpis tp-kpis">
-                <Kpi label="Total actions" value={int(t.total)} sub={mine ? (showCalls ? `${int(t.calls)} calls` : `${int(t.dispatchWork)} dispatch steps`) : `${int(t.calls)} calls · ${int(t.dispatchWork)} dispatch steps`} tone="" chip={pv && <Delta cur={t.total} prev={pv.total} />} hint={`All calls and dispatch steps by the team ${compareLabel}`} />
-                {showCalls && <Kpi label="Orders won" value={int(t.wins)} sub={`${inr(t.valueWon)} order value${t.partial ? ` · ${int(t.partial)} partial` : ''}`} tone="good" chip={pv && <Delta cur={t.wins} prev={pv.wins} />} hint="Confirmed plus partial-paid orders" />}
-                {showCalls && <Kpi label="Win rate" value={pct(t.winRate.v)} sub={t.winRate.d ? `${int(t.winRate.n)} of ${int(t.winRate.d)} decisions` : 'No decisions yet'} tone="good" chip={pv && <DeltaChip type="pct" cur={t.winRate} prev={pv.winRate} up="good" />} hint="Of the orders a person finally decided (confirmed, partial or cancelled), the share that were won" />}
-                {showCalls && <Kpi label="Time to decide" value={ms(t.avgDecisionMs)} sub="Order placed to first decision" tone="warn" chip={pv && pv.avgDecisionMs != null && t.avgDecisionMs != null ? <DeltaChip type="count" cur={t.avgDecisionMs} prev={pv.avgDecisionMs} up="bad" /> : null} hint="Average, for orders decided in this period" />}
-                {showDispatch && <Kpi label="Handed to courier" value={int(t.handover)} sub={`${int(t.packed)} packed · ${int(t.slip)} slips`} tone="violet" chip={pv && <Delta cur={t.handover} prev={pv.handover} />} />}
-                {showDispatch && <Kpi label="Dispatch on time" value={pct(t.onTime.v, 0)} sub={t.onTime.d ? `${int(t.onTime.n)} of ${int(t.onTime.d)} steps · ${int(t.late)} late` : 'No timed steps yet'} tone={t.late ? 'bad' : 'good'} chip={pv && <DeltaChip type="pct" cur={t.onTime} prev={pv.onTime} up="good" />} hint="Packing slip, packed and handover steps finished before their deadline" />}
-                {!mine && <Kpi label="Team active" value={`${t.active} of ${t.members}`} sub="members who did any work" hint="Active confirmation and packing team members who did at least one action" />}
+                <Kpi label={mine ? 'Your score' : 'Score'} value={tt.score == null ? '—' : `${tt.score}/100`} sub={<Grade g={tt.grade} />} tone={tt.grade === 'excellent' || tt.grade === 'good' ? 'good' : tt.grade === 'none' ? '' : 'bad'} hint="Done on time earns 1 point, done late half a point, not done 0, divided by the tasks that were due" />
+                <Kpi label="Assigned" value={int(tt.assigned)} sub="orders handed to people in this period" hint="Orders given to a person (auto-assign or by an admin) in this period" />
+                <Kpi label="Due" value={int(tt.due)} sub="deadline fell in this period" hint="Follow-up calls and dispatch steps whose deadline fell in this period" />
+                <Kpi label="Completed" value={int(tt.done)} sub={tt.due ? `${pct(tt.doneRate.v, 0)} of tasks due` : 'Nothing was due'} tone="good" hint="Tasks that were done, on time or late" />
+                <Kpi label="Late" value={int(lateAll)} sub={`${int(tt.late)} done late · ${int(tt.missed)} not done${tt.unassignedMissed ? ` (${int(tt.unassignedMissed)} held by nobody)` : ''}`} tone={lateAll ? 'bad' : 'good'} hint="Done after the deadline, plus overdue tasks that are still open" />
               </div>
 
-              {(data.attention.length > 0 || data.idle.length > 0) && (
-                <div className="tp-attn">
-                  {data.attention.length > 0 && (
-                    <div className="bad">
-                      <b>Needs attention now</b>
-                      <span>{mine ? data.attention.map((a) => `You have ${a.overdue} overdue of ${a.assigned} orders you hold`).join(' · ') : data.attention.map((a) => `${a.name}: ${a.overdue} overdue of ${a.assigned} held`).join(' · ')}</span>
-                    </div>
-                  )}
-                  {data.idle.length > 0 && t.total > 0 && (
-                    <div>
-                      <b>No activity in this period</b>
-                      <span>{data.idle.map((a) => a.name).join(', ')}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {data.highlights.length > 0 && (
-                <div className="tp-hl">
-                  {data.highlights.map((h) => (
-                    <div key={h.key} className="card">
-                      <small>{h.title}</small>
-                      <b>{h.name}</b>
-                      <span>{h.valueKind === 'ms' ? `${ms(h.value)} on average` : h.value}</span>
-                      {h.note && <em>{h.note}</em>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="two tp-charts">
-                <div>
-                  <h2 className="sd-h2" style={{ marginTop: 0 }}>Work done {data.bucket === 'hour' ? 'hour by hour' : 'day by day'}</h2>
-                  <div className="card chart"><ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data.trend} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                      <CartesianGrid vertical={false} stroke="#e4e7e1" />
-                      <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} minTickGap={14} />
-                      <YAxis allowDecimals={false} fontSize={12} tickLine={false} axisLine={false} width={36} />
-                      <Tooltip cursor={{ fill: 'rgba(0,0,0,.04)' }} />
-                      <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                      <Bar dataKey="won" name="Orders won" stackId="a" fill="#1c7c6c" />
-                      <Bar dataKey="dnp" name="No answer" stackId="a" fill="#c28a1d" />
-                      <Bar dataKey="cancelled" name="Cancelled" stackId="a" fill="#b3261e" />
-                      <Bar dataKey="dispatch" name="Dispatch steps" stackId="a" fill="#3b4a96" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer></div>
-                </div>
-                <div>
-                  <h2 className="sd-h2" style={{ marginTop: 0 }}>{mine ? 'When you work' : 'When the team works'}</h2>
-                  <div className="card chart"><ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={hourly} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                      <CartesianGrid vertical={false} stroke="#e4e7e1" />
-                      <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} interval={2} />
-                      <YAxis allowDecimals={false} fontSize={12} tickLine={false} axisLine={false} width={36} />
-                      <Tooltip cursor={{ fill: 'rgba(0,0,0,.04)' }} formatter={(v) => [v, 'Actions']} />
-                      <Bar dataKey="n" name="Actions" fill="#2a7f8e" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer></div>
-                </div>
+              <h2 className="sd-h2">{mine ? 'Your score by team' : 'Department scores'}</h2>
+              <p className="cap">{mine ? 'Your numbers in each team you work in.' : 'Each team is scored on its own tasks and ranked by score, then by tasks due. Click a person to see where their tasks are due.'}</p>
+              <div className="tp-depts">
+                {data.departments.filter((d) => !mine || d.members.length > 0).map((d) => <Department key={d.key} d={d} mine={mine} open={open} setOpen={setOpen} />)}
               </div>
 
-              <h2 className="sd-h2">{mine ? 'Your activity' : 'Everyone, ranked by work done'}</h2>
-              <p className="cap">{compareLabel ? `Arrows compare each person with ${compareLabel.replace('vs ', '')}. ` : ''}Win rate = orders won ÷ orders they finally decided. Times are in IST.</p>
-              <div className="tp-board">
-                {data.people.map((p, i) => (
-                  <div key={p.id} className={`tp-row ${open === p.id ? 'open' : ''} ${p.total === 0 ? 'zero' : ''}`}>
-                    <button className="tp-line" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
-                      <span className="rank">{mine ? '' : p.total > 0 ? i + 1 : '–'}</span>
-                      <span className="who"><Avatar p={p} /><span><b>{p.name}</b><Role p={p} /></span></span>
-                      <span className="bar" title={`${p.total} actions`}>
-                        <span className="track"><i style={{ width: `${(p.total / maxTotal) * 100}%`, background: hueOf(p.id) }} /></span>
-                        <b>{int(p.total)}</b> <small>actions</small> <Delta cur={p.total} prev={data.teamPrev ? p.prev.total : null} />
-                      </span>
-                      <span className="m" title={p.winRate.d ? `${p.winRate.n} of ${p.winRate.d}` : ''}><b>{p.winRate.d ? pct(p.winRate.v, 0) : '—'}</b><small>win rate</small></span>
-                      <span className="m"><b>{int(p.confirmed + p.partial)}</b><small>won</small></span>
-                      <span className="m"><b>{int(p.handover)}</b><small>handed over</small></span>
-                      <span className="m"><b>{ms(p.avgDecisionMs)}</b><small>to decide</small></span>
-                      <span className="spark"><Spark values={p.series} color={hueOf(p.id)} /></span>
-                      <span className="chev" aria-hidden="true">{open === p.id ? '▴' : '▾'}</span>
-                    </button>
-                    {open === p.id && <PersonDetail p={p} trend={data.trend} bucket={data.bucket} />}
-                  </div>
-                ))}
-                {data.people.length === 0 && <div className="card muted">{mine ? 'Nothing to show yet.' : <>No team members yet. Add people on the hub&apos;s <Link to="/users">Users</Link> page.</>}</div>}
-              </div>
-
-              <div className="tp-tables">
-                {showCalls && <div>
-                  <h2 className="sd-h2" style={{ marginTop: 0 }}>{mine ? 'Your calls' : 'Confirmation team'}</h2>
-                  <p className="cap">The people who call customers and decide orders.</p>
-                  <div className="tablewrap"><table className="sd-table">
-                    <thead><tr><th>Person</th><th className="num">Calls</th><th className="num">Confirmed</th><th className="num">Partial</th><th className="num">Cancelled</th><th className="num">No answer</th><th className="num">Win rate</th><th className="num">Avg decide</th><th className="num">Value won</th></tr></thead>
-                    <tbody>
-                      {calls.length === 0 ? <tr><td colSpan={9} className="muted">No calls in this period.</td></tr> : calls.map((p) => (
-                        <tr key={p.id}><td><b>{p.name}</b></td><td className="num">{int(p.calls)}</td><td className="num">{int(p.confirmed)}</td><td className="num">{int(p.partial)}</td><td className="num">{int(p.cancelled)}</td><td className="num">{int(p.dnp)}</td>
-                          <td className="num" title={p.winRate.d ? `${p.winRate.n} of ${p.winRate.d}` : ''}>{p.winRate.d ? pct(p.winRate.v, 0) : '—'}</td><td className="num">{ms(p.avgDecisionMs)}</td><td className="num">{inr(p.valueWon)}</td></tr>
-                      ))}
-                      {calls.length > 1 && <tr className="tp-total"><td><b>Team</b></td><td className="num">{int(t.calls)}</td><td className="num">{int(t.confirmed)}</td><td className="num">{int(t.partial)}</td><td className="num">{int(t.cancelled)}</td><td className="num">{int(t.dnp)}</td><td className="num">{t.winRate.d ? pct(t.winRate.v, 0) : '—'}</td><td className="num">{ms(t.avgDecisionMs)}</td><td className="num">{inr(t.valueWon)}</td></tr>}
-                    </tbody>
-                  </table></div>
-                </div>}
-                {showDispatch && <div>
-                  <h2 className="sd-h2" style={{ marginTop: 0 }}>{mine ? 'Your dispatch work' : 'Packing team'}</h2>
-                  <p className="cap">Packing slip, then packed with photo, then handed to the courier.</p>
-                  <div className="tablewrap"><table className="sd-table">
-                    <thead><tr><th>Person</th><th className="num">Slips</th><th className="num">Packed</th><th className="num">Handed over</th><th className="num">On time</th><th className="num">Late</th></tr></thead>
-                    <tbody>
-                      {packers.length === 0 ? <tr><td colSpan={6} className="muted">No dispatch work in this period.</td></tr> : packers.map((p) => (
-                        <tr key={p.id}><td><b>{p.name}</b></td><td className="num">{int(p.slip)}</td><td className="num">{int(p.packed)}</td><td className="num">{int(p.handover)}</td>
-                          <td className="num" title={p.onTime.d ? `${p.onTime.n} of ${p.onTime.d}` : ''}>{p.onTime.d ? pct(p.onTime.v, 0) : '—'}</td><td className={`num ${p.late ? 'bad-text' : ''}`}>{int(p.late)}</td></tr>
-                      ))}
-                      {packers.length > 1 && <tr className="tp-total"><td><b>Team</b></td><td className="num">{int(t.slip)}</td><td className="num">{int(t.packed)}</td><td className="num">{int(t.handover)}</td><td className="num">{t.onTime.d ? pct(t.onTime.v, 0) : '—'}</td><td className="num">{int(t.late)}</td></tr>}
-                    </tbody>
-                  </table></div>
-                </div>}
-              </div>
-
-              <h2 className="sd-h2">{mine ? 'Your work waiting right now' : 'Work waiting right now'}</h2>
-              <p className="cap">Live: not limited to the period above. {mine ? 'Orders you are holding that are still open.' : 'Orders still open and who is holding them.'}</p>
-              <div className="tp-now">
-                <div><b>{int(data.workload.open)}</b><span>{mine ? 'open orders with you' : 'open orders'}</span></div>
-                <div className={data.workload.overdue ? 'bad' : ''}><b>{int(data.workload.overdue)}</b><span>overdue</span></div>
-                {!mine && <div className={data.workload.unassigned ? 'hot' : ''}><b>{int(data.workload.unassigned)}</b><span>held by nobody</span></div>}
-              </div>
-              <div className="tablewrap" style={{ marginTop: 12 }}><table className="sd-table">
-                <thead><tr><th>Person</th><th>Team</th><th className="num">To confirm</th><th className="num">Pending</th><th className="num">To dispatch</th><th className="num">Overdue</th></tr></thead>
+              <h2 className="sd-h2">{mine ? 'All your tasks' : 'Everyone'}</h2>
+              <div className="tablewrap"><table className="sd-table tp-score-table">
+                <thead><tr><th>Person</th><th>Score</th><th className="num">Assigned</th><th className="num">Due</th><th className="num">Completed</th><th className="num">Late</th><th className="num">Not done</th><th /></tr></thead>
                 <tbody>
-                  {data.people.filter((p) => p.open.assigned > 0).length === 0
-                    ? <tr><td colSpan={6} className="muted">{mine ? 'Nothing is assigned to you right now.' : 'Nothing is assigned to anyone right now. Turn on assignment in the Shopify desk settings to share orders out.'}</td></tr>
-                    : data.people.filter((p) => p.open.assigned > 0).sort((a, b) => b.open.overdue - a.open.overdue || b.open.assigned - a.open.assigned).map((p) => (
-                      <tr key={p.id}><td><b>{p.name}</b></td><td>{roleSummary(p)}</td><td className="num">{int(p.open.confirm)}</td><td className="num">{int(p.open.pending)}</td><td className="num">{int(p.open.dispatch)}</td><td className={`num ${p.open.overdue ? 'bad-text' : ''}`}>{int(p.open.overdue)}</td></tr>
-                    ))}
+                  {rows.length === 0 ? <tr><td colSpan={8} className="muted">No tasks in this period. Pick another day, or check back once orders are assigned.</td></tr> : rows.map((p) => {
+                    const isOpen = open === `p:${p.id}`;
+                    return (
+                      <React.Fragment key={p.id}>
+                        <tr className={`tp-clickrow ${isOpen ? 'open' : ''}`} onClick={() => setOpen(isOpen ? null : `p:${p.id}`)} aria-expanded={isOpen} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(isOpen ? null : `p:${p.id}`); } }}>
+                          <td><span className="who"><Avatar p={p} /><span><b>{p.name}</b><Role p={p} /></span></span></td>
+                          <td><ScoreBar score={p.tasks.score} grade={p.tasks.grade} /><Grade g={p.tasks.grade} /></td>
+                          <td className="num">{int(p.tasks.assigned)}</td>
+                          <td className="num">{int(p.tasks.due)}</td>
+                          <td className="num good-text" title={p.tasks.due ? `${p.tasks.done} of ${p.tasks.due}` : ''}>{int(p.tasks.done)}</td>
+                          <td className={`num ${p.tasks.late ? 'warn-text' : ''}`}>{int(p.tasks.late)}</td>
+                          <td className={`num ${p.tasks.missed ? 'bad-text' : ''}`}>{int(p.tasks.missed)}</td>
+                          <td className="chev" aria-hidden="true">{isOpen ? '▴' : '▾'}</td>
+                        </tr>
+                        {isOpen && <tr className="tp-detailrow"><td colSpan={8}><Areas name={p.name} areas={p.tasks.areas} /></td></tr>}
+                      </React.Fragment>
+                    );
+                  })}
+                  {rows.length > 1 && <tr className="tp-total"><td><b>Team</b></td><td><ScoreBar score={tt.score} grade={tt.grade} /></td><td className="num">{int(tt.assigned)}</td><td className="num">{int(tt.due)}</td><td className="num">{int(tt.done)}</td><td className="num">{int(tt.late)}</td><td className="num">{int(tt.missed)}</td><td /></tr>}
                 </tbody>
               </table></div>
+
+              <details className="tp-how">
+                <summary>How is the score worked out?</summary>
+                <ul>
+                  <li><b>Due</b> = follow-up calls (FU1–FU3, Day 1–3) and dispatch steps (packing slip, manifest, packed, handover) whose deadline fell in the period.</li>
+                  <li><b>Completed</b> = done, on time or late. <b>Late</b> = done after the deadline, for calls with 2 hours of grace; dispatch steps use the deadline set in Settings. <b>Not done</b> = overdue and still open.</li>
+                  <li><b>Score</b> = (on time + half of late) ÷ tasks due × 100. Not done earns nothing. <b>Grades</b>: 90+ Excellent, 75–89 Good, 50–74 Needs improvement, below 50 Poor.</li>
+                  <li>Tasks that are done belong to the person who did them. Open tasks belong to whoever holds the order; if nobody holds it, it counts against the team only.</li>
+                  <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; packing slip, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
+                  <li>A call due after 7 PM is due at 9 AM the next day, the same as in the queue.</li>
+                </ul>
+              </details>
             </>
           )}
         </Loading>
