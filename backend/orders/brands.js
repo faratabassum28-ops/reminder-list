@@ -59,12 +59,13 @@ let instance = null;
 function atwaa() {
   if (instance) return instance;
   // Start-up settings are read while the files load, so give the copy its own for that moment only, then put the real ones back.
-  const keys = [...OWN_SETTINGS, 'ORDERS_DB_NAME', 'ORDERS_MONGO_URI'];
+  const keys = [...OWN_SETTINGS, 'ORDERS_DB_NAME', 'ORDERS_MONGO_URI', 'ORDERS_MOUNT_PATH'];
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   try {
     for (const k of OWN_SETTINGS) process.env[k] = process.env[`ATWAA_${k}`] || '';
     process.env.ORDERS_DB_NAME = process.env.ATWAA_DB_NAME || 'atwaa_orders';
     process.env.ORDERS_MONGO_URI = process.env.ATWAA_MONGO_URI || '';
+    process.env.ORDERS_MOUNT_PATH = '/api/orders-atwaa';
     const fake = new Module(path.join(ROOT, '__atwaa_loader__.js'), module);
     fake.__brand = BRAND;
     fake.filename = fake.id;

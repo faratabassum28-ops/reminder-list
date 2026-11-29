@@ -105,7 +105,7 @@ export default function DeskSettings() {
   const setName = (k, v) => setF((x) => { const names = { ...x.names }; if (v === undefined) delete names[k]; else names[k] = v; return { ...x, names }; });
   const def = data.labelDefaults;
   const rn = (k) => ({ k, def: def[k], names: f.names, setName });
-  const webhook = shop && shop.redirectUri ? shop.redirectUri.replace('/api/shopify/callback', '/api/webhook/shopify') : 'https://YOUR-SERVER/api/webhook/shopify';
+  const webhook = shop && shop.redirectUri ? shop.redirectUri.replace('/shopify/callback', '/webhook/shopify') : 'https://YOUR-SERVER/api/webhook/shopify';
   return (
     <div className="sd-body sd-settings">
       <nav className="sd-jump" aria-label="Jump to">

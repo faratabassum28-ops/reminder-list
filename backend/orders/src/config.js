@@ -1,6 +1,8 @@
 require('dotenv').config();
 const env = process.env;
 module.exports = {
+  // Where this copy of Order Analytics is mounted on the server (Atwaa Orders runs as a second copy under /api/orders-atwaa, see ../brands.js).
+  mountPath: (env.ORDERS_MOUNT_PATH || '/api/orders').replace(/\/+$/, ''),
   sheet: {
     id: env.SHEET_ID || '',
     orderTab: env.SHEET_ORDER_TAB || 'Order Sheet',

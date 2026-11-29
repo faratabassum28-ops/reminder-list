@@ -24,7 +24,7 @@ function baseUrl(req) {
   return `${proto}://${req && req.get('host')}`;
 }
 // Must be listed, exactly, under "Redirect URLs" in the app version in the Dev Dashboard.
-const redirectUri = (req) => `${baseUrl(req)}/api/orders/shopify/callback`;
+const redirectUri = (req) => `${baseUrl(req)}${cfg.mountPath}/shopify/callback`;
 
 // Shopify signs the callback: HMAC-SHA256 over the other query parameters, sorted, using the client secret.
 function hmacOk(query, secret) {
