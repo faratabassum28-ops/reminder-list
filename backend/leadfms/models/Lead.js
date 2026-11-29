@@ -51,6 +51,7 @@ const LeadSchema = new Schema(
     nameGuess: Boolean, // the name was guessed from the email — a later event with the real name replaces it
     // AiSensy: the "we just connected" WhatsApp is sent once per lead
     waWelcomeAt: Date,
+    waD1At: Date, // Day 1 call connected -> "Day 2 invitation + replay" WhatsApp: sent once per lead, tracked separately from the welcome
     waLink: String, // the sheet's "WhatsApp Link" for THIS lead (group / community link) — used as template variable {{4}}
     callStatus: String, msgSent: String, // written back to the sheet's "Call Status" / "Msg Sent" columns
     waPendingAt: { type: Date, index: true }, // a welcome is due but not delivered yet (the background job retries it for 24 h)

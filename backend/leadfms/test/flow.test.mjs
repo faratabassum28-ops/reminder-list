@@ -224,5 +224,33 @@ await t("after sending, Msg Sent + Call Status are written back to the sheet", a
 });
 await t("Workshop Start Date does not become the workshop name; WhatsApp Link is not the name", async () => { const l = await Lead.findOne({ phone10: "9666666661" }); assert.equal(l.workshop || "", ""); assert.equal(l.name, "Own Link"); });
 
+console.log("Day 1 connected -> Day 2 invitation + replay");
+{
+  const dl = await Lead.create({ key: "d1-test-1", name: "meera nair", phone: "9555555551", ts: new Date(), source: "manual", assignedTo: "Dolly" });
+  const base = await S.getCfg();
+  const D = (o) => S.setCfg({ ...base, aisensy: { ...base.aisensy, d1: { enabled: true, campaignName: "day2_invite_live", day2Date: "2026-11-25", cutoff: "16:00", recordingLink: "https://lp.example/replay", joinLink: "https://link.example/zoom", ...o } } });
+  const at = (hhmm, date = "2026-11-25") => new Date(`${date}T${hhmm}:00+05:30`);
+  await t("off by default -> nothing sent", async () => { const b = sent.length; await S.setCfg({ ...base, aisensy: { ...base.aisensy, d1: { enabled: false } } }); const x = await W.sendDay1(dl._id, { callerName: "Dolly", now: at("11:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("wrong day -> skipped and logged, flag NOT set", async () => { await D({}); const b = sent.length; const x = await W.sendDay1(dl._id, { callerName: "Dolly", now: at("11:00", "2026-11-24") }); assert.equal(x.status, "skipped"); assert.match(x.reason, /not the Day 2 date/); assert.equal(sent.length, b); assert.ok(!(await Lead.findById(dl._id)).waD1At); });
+  await t("after the cutoff -> skipped", async () => { const b = sent.length; const x = await W.sendDay1(dl._id, { callerName: "Dolly", now: at("16:05") }); assert.equal(x.status, "skipped"); assert.match(x.reason, /after 16:00/); assert.equal(sent.length, b); });
+  await t("Day 2 before cutoff -> one request, 4 params in order, own campaign", async () => {
+    const b = sent.length; const x = await W.sendDay1(dl._id, { callerName: "Dolly", now: at("11:00") });
+    assert.equal(x.status, "sent"); assert.equal(sent.length, b + 1); const r = sent[sent.length - 1];
+    assert.deepEqual(r.templateParams, ["Meera", "Dolly", "https://lp.example/replay", "https://link.example/zoom"]); assert.equal(r.campaignName, "day2_invite_live"); assert.equal(r.destination, "+919555555551");
+    assert.ok((await Lead.findById(dl._id)).waD1At);
+  });
+  await t("second Connected never sends twice", async () => { const b = sent.length; const x = await W.sendDay1(dl._id, { callerName: "Dolly", now: at("11:30") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("does not use or block the welcome flag", async () => { assert.ok(!(await Lead.findById(dl._id)).waWelcomeAt); });
+  await t("AiSensy failure -> logged, claim released so Resend works", async () => {
+    const l = await Lead.create({ key: "d1-test-2", name: "ravi", phone: "9555555552", ts: new Date(), source: "manual" });
+    mode = "500"; const x = await W.sendDay1(l._id, { callerName: "Dolly", now: at("10:00") }); mode = "ok";
+    assert.equal(x.status, "failed"); assert.ok(!(await Lead.findById(l._id)).waD1At);
+    const y = await W.sendDay1(l._id, { callerName: "Dolly", force: true }); assert.equal(y.status, "sent");
+  });
+  await t("missing link -> skipped, nothing sent", async () => { await D({ joinLink: "" }); const l = await Lead.create({ key: "d1-test-3", name: "asha", phone: "9555555553", ts: new Date(), source: "manual" }); const b = sent.length; const x = await W.sendDay1(l._id, { now: at("10:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("cleanD1 rejects bad link and enabled-without-campaign", async () => { assert.throws(() => W.cleanD1({ enabled: true }), /campaign name/); assert.throws(() => W.cleanD1({ joinLink: "nope" }), /https/); });
+  await S.setCfg(base);
+}
+
 console.log(`\n${n} checks passed`);
 process.exit(process.exitCode || 0);
