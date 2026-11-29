@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from "react-router-dom";
 import LoadingScreen from "../components/LoadingScreen.jsx";
 import PageLoader from "../components/PageLoader.jsx";
@@ -10,6 +10,7 @@ import { api, useApi } from "./api.js";
 import { StaffProvider, useStaff } from "./staff.jsx";
 import { FilterProvider } from "./filters.jsx";
 import { isAdmin, rolesOf, ROLE_LABEL } from "./flowUi.js";
+import { BRANDS, getBrand, getBrandId, setBrandId } from "./brand.js";
 import { deskHome } from "./pages/desk/deskHome.js";
 import { LabelsProvider, useLabels } from "./pages/desk/shared.jsx";
 import "./orders.css";
@@ -145,6 +146,19 @@ function SyncNote() {
 // The desk pages in the sidebar use the names the admin chose in Settings (Names & labels).
 function NavLabel({ text }) { const { L } = useLabels(); return <>{/^tab[A-Z]/.test(text) ? L(text) : text}</>; }
 
+// The two workspaces of Order Analytics, as tabs across the top. Switching reloads every screen against the other workspace.
+const BrandCtx = React.createContext({ brand: "mysoul", pick: () => {} });
+function BrandTabs() {
+  const { brand, pick } = React.useContext(BrandCtx);
+  return (
+    <div className="oa-brandbar" role="tablist" aria-label="Order Analytics workspace">
+      {BRANDS.map((b) => (
+        <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={"oa-brandtab" + (brand === b.id ? " on" : "")} onClick={() => pick(b.id)}>{b.label}</button>
+      ))}
+    </div>
+  );
+}
+
 function Shell({ user }) {
   const { logout, hasReminder, hasWorkshop, hasTickets, hasCertificates, hasEmi, hasLeadFms, hasSalesFms } = useAuth();
   const navigate = useNavigate();
@@ -166,6 +180,7 @@ function Shell({ user }) {
 
   return (
     <div className="oa-scope" data-oa-theme={theme}>
+      <BrandTabs />
       <div className={"shell" + (collapsed ? " collapsed" : "")}>
         {collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
@@ -176,7 +191,7 @@ function Shell({ user }) {
         ) : (
           <nav className="side" aria-label="Order Analytics">
             <div className="oa-sidehead">
-              <div className="brand">MySoul Orders<small>Sheet analytics</small></div>
+              <div className="brand">{getBrand().label}<small>{getBrand().sub}</small></div>
               <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Hide menu" title="Hide menu">«</button>
             </div>
             <LabelsProvider>
@@ -239,15 +254,17 @@ function Gate() {
   const { user, loading, slow, error, retry } = useStaff();
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const { brand, pick } = React.useContext(BrandCtx);
   if (loading) return <LoadingScreen app="orders" message={slow ? undefined : "Opening Order Analytics"} slow={slow} />;
   if (!user) {
     return (
       <div className="auth-loading">
         <Logo size={56} className="auth-logo" />
-        <div className="auth-loading-text">Couldn't open Order Analytics</div>
+        <div className="auth-loading-text">Couldn't open {getBrand().label}</div>
         <div className="auth-loading-hint">{error?.message || "Something went wrong."}</div>
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           <button type="button" onClick={retry}>Try again</button>
+          {brand !== BRANDS[0].id && <button type="button" onClick={() => pick(BRANDS[0].id)}>Open {BRANDS[0].label}</button>}
           <button type="button" onClick={() => { sessionStorage.removeItem("hubChosen"); navigate("/hub"); }}>Back to apps</button>
           <button type="button" onClick={logout}>Sign out</button>
         </div>
@@ -258,11 +275,25 @@ function Gate() {
 }
 
 export default function OrdersApp() {
+  const [brand, setBrand] = useState(getBrandId);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const pick = (id) => {
+    if (id === getBrandId()) return;
+    setBrandId(id); // the data layer (api.js) reads this, so it is set before anything below re-mounts
+    setBrand(id);
+    // Pages of one workspace may not exist for the other (a team-only desk page, say): start from its home.
+    if (pathname !== O) navigate(O, { replace: true });
+  };
+  const value = useMemo(() => ({ brand, pick }), [brand]); // eslint-disable-line react-hooks/exhaustive-deps
+  // key={brand}: everything below (sign-in, filters, every screen's data) starts fresh for the workspace that was picked.
   return (
-    <StaffProvider>
-      <FilterProvider>
-        <Gate />
-      </FilterProvider>
-    </StaffProvider>
+    <BrandCtx.Provider value={value}>
+      <StaffProvider key={brand}>
+        <FilterProvider key={brand}>
+          <Gate />
+        </FilterProvider>
+      </StaffProvider>
+    </BrandCtx.Provider>
   );
 }

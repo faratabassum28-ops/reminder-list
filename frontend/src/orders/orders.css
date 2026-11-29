@@ -1228,3 +1228,10 @@
 .oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-hold:hover:not(:disabled) {background: #3a2f17; color: #f0cb90;}
 .oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-cancel:hover:not(:disabled) {background: #3d2220;}
 
+
+/* Workspace tabs: MySoulOrders | Atwaa Orders */
+.oa-scope .oa-brandbar {display: flex; gap: 4px; padding: 8px 14px 0; background: var(--surface); border-bottom: 1px solid var(--line); overflow-x: auto;}
+.oa-scope .oa-brandtab {border: 1px solid transparent; border-bottom: 0; background: transparent; color: var(--ink-2); padding: 9px 18px; border-radius: 10px 10px 0 0; font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; margin-bottom: -1px;}
+.oa-scope .oa-brandtab:hover {background: var(--line-2);}
+.oa-scope .oa-brandtab.on {background: var(--paper); color: var(--accent); border-color: var(--line); box-shadow: inset 0 2px 0 var(--accent);}
+.oa-scope .shell {min-height: calc(100vh - 42px);}

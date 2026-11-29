@@ -19,6 +19,7 @@ function manifestHint(prov, message) {
   return '';
 }
 import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam } from './shared.jsx';
+import { scoped } from '../../brand.js';
 
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
 // `hint` is what to do on this step. It sits behind the little "i" next to the step title, so it takes no room on the page.
@@ -589,8 +590,8 @@ function ProviderTabs({ view, setView, counts }) {
 
 // Remember where the person was (which step, which service) so a refresh or coming back from another page lands in the same place.
 function usePersisted(key, initial, allowed) {
-  const [v, setV] = useState(() => { try { const x = localStorage.getItem(key); return x !== null && (!allowed || allowed.includes(x)) ? x : initial; } catch (e) { return initial; } });
-  const set = (x) => { setV(x); try { localStorage.setItem(key, x); } catch (e) { /* private mode: not remembered */ } };
+  const [v, setV] = useState(() => { try { const x = localStorage.getItem(scoped(key)); return x !== null && (!allowed || allowed.includes(x)) ? x : initial; } catch (e) { return initial; } });
+  const set = (x) => { setV(x); try { localStorage.setItem(scoped(key), x); } catch (e) { /* private mode: not remembered */ } };
   return [v, set];
 }
 

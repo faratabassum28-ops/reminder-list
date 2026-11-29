@@ -24,6 +24,7 @@ import workshopRoutes from "./routes/workshops.js";
 import ticketRoutes from "./routes/tickets.js";
 import slackRoutes from "./routes/slack.js";
 import orders from "./orders/index.js";
+import atwaaOrders from "./orders/brands.js";
 import certificates from "./certificates/index.js";
 import emi from "./emi/index.js";
 import leadfms from "./leadfms/index.js";
@@ -133,7 +134,7 @@ app.use("/api/slack", slackRoutes);
 // Proof screenshots arrive as (client-resized) data URLs, so allow more than the 100kb default.
 // The raw body is kept for the Shopify webhook only: its signature is computed over the exact bytes.
 // The same goes for the Razorpay payment webhooks of Lead FMS / Sales FMS (/api/lead-fms/intake, /api/sales-fms/intake).
-const RAW_BODY_PATHS = ["/api/orders/webhook/shopify", "/api/lead-fms/intake", "/api/sales-fms/intake"];
+const RAW_BODY_PATHS = ["/api/orders/webhook/shopify", "/api/orders-atwaa/webhook/shopify", "/api/lead-fms/intake", "/api/sales-fms/intake"];
 const keepRaw = (req, res, buf) => { if (RAW_BODY_PATHS.some((p) => req.originalUrl.startsWith(p))) req.rawBody = buf; };
 const jsonBody = express.json({ limit: "3mb", verify: keepRaw });
 // Lead FMS / Sales FMS post big lists (bulk assign / delete, pasted attendance), so they get the roomier limit they always had.
@@ -195,6 +196,12 @@ app.use("/api/workshops", requireAuth, requireApp("workshop"), workshopRoutes);
 // people see the desk team(s) (Confirmation / Dispatch) set on the Users page.
 app.use("/api/orders", orders.publicRouter);
 app.use("/api/orders", requireAuth, requireApp("orders"), orders.router);
+// Atwaa Orders: the same Order Analytics code as a second, separate copy (own empty database, own settings, own integrations),
+// shown as the "Atwaa Orders" tab next to "MySoulOrders". See orders/brands.js. ATWAA_ORDERS=0 switches it off.
+if (atwaaOrders.enabled()) {
+  app.use("/api/orders-atwaa", (req, res, next) => atwaaOrders.publicRouter(req, res, next));
+  app.use("/api/orders-atwaa", requireAuth, requireApp("orders"), (req, res, next) => atwaaOrders.router(req, res, next));
+}
 // Certificate Studio — the 5th app, living in ./certificates (data in cert_* collections of the hub's own database).
 // Uses the hub's login. Hub admins are Certificate Studio admins (templates, team-wide edits, change-request approvals);
 // everyone else who was given the app is a coordinator (issue + download certificates, request changes).
@@ -300,6 +307,7 @@ mongoose
     certificates.checkImages();
     syncOrdersTeam({ delayMs: 3_000 });
     if (process.env.ORDERS_SYNC !== "0") orders.start();
+    if (atwaaOrders.enabled() && process.env.ORDERS_SYNC !== "0") atwaaOrders.start(); // jobs stay off until ATWAA_SYNC=1
     // EMI Manager: mirror who may use it, then make sure its indexes exist and start its Google Sheet backup scheduler.
     // EMI_SYNC=0 switches the scheduler off on a second instance.
     syncEmiTeam({ delayMs: 4_000 });
