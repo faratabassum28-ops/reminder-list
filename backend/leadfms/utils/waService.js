@@ -23,6 +23,7 @@ export function cleanAisensy(a = {}) {
     enabled: !!a.enabled, trigger: a.trigger === "arrival" ? "arrival" : "status", campaignName: clip(a.campaignName, 80), triggerStatus: clip(a.triggerStatus, 40) || "Connected",
     startText: clip(a.startText, 120), communityLink: clip(a.communityLink, 300), onlyPaid: !!a.onlyPaid,
   };
+  out.d1 = cleanD1(a.d1);
   if (out.communityLink && !/^https?:\/\/\S+$/i.test(out.communityLink)) throw fail("The community / Zoom link must start with https://");
   if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name before turning the WhatsApp message on");
   return out;
@@ -146,6 +147,84 @@ export async function sendTest({ phone, name = "Test", callerName = "Team", by =
   const base = { kind: "test", name, phone: String(phone || ""), campaign: a.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
   const r = await deliver({ a, phone, name, params });
+  await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
+  return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
+}
+
+// ---- Day 1 call connected -> "Day 2 invitation + replay" WhatsApp (template ut_utw_day2_invt_oncall_replay) -------------
+//   • Fires when a call in the Day 1 attendee track (d1Fus) is saved as Connected. Once per lead (waD1At, separate from the welcome flag).
+//   • The approved template says "today at 4:00 PM" twice, so it is only sent ON the Day 2 date (Settings) and BEFORE the cutoff time.
+//     Outside that window nothing is sent and the reason is logged — a message that says "today" on the wrong day is worse than none.
+//   • 4 variables, in order: {{1}} first name · {{2}} caller · {{3}} Day 1 recording link · {{4}} Day 2 joining link.
+const D1_DEF = { enabled: false, campaignName: "", day2Date: "", cutoff: "16:00", recordingLink: "", joinLink: "" };
+export const d1Cfg = (cfg) => ({ ...D1_DEF, ...(cfg?.aisensy?.d1 || {}) });
+const URL_OK = /^https?:\/\/\S+$/i;
+export function cleanD1(d = {}) {
+  const out = { enabled: !!d.enabled, campaignName: clip(d.campaignName, 80), day2Date: clip(d.day2Date, 10), cutoff: clip(d.cutoff, 5) || "16:00", recordingLink: clip(d.recordingLink, 300), joinLink: clip(d.joinLink, 300) };
+  if (out.day2Date && !/^\d{4}-\d{2}-\d{2}$/.test(out.day2Date)) throw fail("Day 2 date must be a valid date");
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(out.cutoff)) throw fail("Cutoff time must look like 16:00");
+  for (const [k, label] of [["recordingLink", "Day 1 recording link"], ["joinLink", "Day 2 joining link"]]) if (out[k] && !URL_OK.test(out[k])) throw fail(`${label} must start with https://`);
+  if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name for the Day 1 message before turning it on");
+  return out;
+}
+export function d1Problems(cfg) {
+  const d = d1Cfg(cfg), out = [];
+  if (!d.enabled) out.push("Day 1 message is switched off");
+  if (!d.campaignName) out.push("Day 1 AiSensy campaign name is empty");
+  if (!d.day2Date) out.push("Day 2 date is not set — nothing is sent until it is");
+  if (!d.recordingLink) out.push("Day 1 recording link is empty");
+  if (!d.joinLink) out.push("Day 2 joining link is empty");
+  return out;
+}
+export const d1Params = ({ name, caller, d }) => [firstName(name), String(caller || "").trim(), d.recordingLink, d.joinLink];
+// India date + time right now, for the "is it Day 2 and before the cutoff" check
+const istNow = (now = new Date()) => { const x = S.L(now), p = (n) => String(n).padStart(2, "0"); return { date: x.toISOString().slice(0, 10), hhmm: `${p(x.getUTCHours())}:${p(x.getUTCMinutes())}` }; };
+
+export async function sendDay1(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
+  const a = aiCfg(await S.getCfg()), d = d1Cfg({ aisensy: a });
+  if (!force && !d.enabled) return { status: "skipped", reason: "Day 1 WhatsApp message is switched off in Settings" };
+  const lead = await Lead.findById(leadId);
+  if (!lead) throw fail("Lead not found", 404);
+  const base = { kind: "day1", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: d.campaignName, by };
+  const skip = async (reason) => { await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
+
+  if (!force && lead.waD1At) return { status: "skipped", reason: "Day 1 message already sent to this lead" };
+  if (!force) {
+    const t = istNow(now);
+    if (!d.day2Date) return skip("Skipped — set the Day 2 date in Settings (the message says “today”, so it only goes out on Day 2)");
+    if (t.date !== d.day2Date) return skip(`Skipped — today is not the Day 2 date (${d.day2Date}); the message says “today at 4:00 PM”`);
+    if (t.hhmm >= d.cutoff) return skip(`Skipped — connected after ${d.cutoff}; the recording link expires at 4:00 PM today`);
+  }
+  const params = d1Params({ name: lead.name, caller: callerName || lead.assignedTo || "My Soul School team", d });
+  if (params.some((p) => !p)) return skip("Skipped — the Day 1 recording link and the Day 2 joining link must both be set in Settings");
+  if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
+
+  const before = lead.waD1At || null;
+  const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waD1At: null }, { $set: { waD1At: new Date() } });
+  if (!claimed) return { status: "skipped", reason: "Day 1 message already sent to this lead" };
+
+  const r = await deliver({ a: { campaignName: d.campaignName }, phone: lead.phone, name: lead.name, params });
+  if (r.ok) {
+    await record({ ...base, status: "sent", params, response: r.response });
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 2 invitation + replay WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
+    return { status: "sent" };
+  }
+  // release the claim; no automatic retry — after the cutoff a late message would be wrong. An admin can press Resend.
+  await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waD1At: before } } : { $unset: { waD1At: 1 } }), $push: { trail: S.trailOp("whatsapp", `Day 2 invitation WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
+  await record({ ...base, status: "failed", params, error: r.error });
+  return { status: "failed", reason: r.error };
+}
+export const triggerDay1 = (leadId, opts = {}) => enqueue(() => sendDay1(leadId, opts));
+// fire-and-forget: never slows the caller down and never throws
+export const day1Soon = (leadId, opts) => triggerDay1(leadId, opts).catch((e) => console.error("[whatsapp] day1 failed:", e.message));
+
+// Settings -> "Send a Day 1 test": same campaign and variables, to any number, no lead involved, no date window
+export async function sendTestDay1({ phone, name = "Test", callerName = "Team", by = "Admin" }) {
+  const d = d1Cfg({ aisensy: aiCfg(await S.getCfg()) });
+  const params = d1Params({ name, caller: callerName, d: { recordingLink: d.recordingLink || "https://example.com/replay", joinLink: d.joinLink || "https://example.com/zoom" } });
+  const base = { kind: "day1-test", name, phone: String(phone || ""), campaign: d.campaignName, by };
+  if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
+  const r = await deliver({ a: { campaignName: d.campaignName }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }

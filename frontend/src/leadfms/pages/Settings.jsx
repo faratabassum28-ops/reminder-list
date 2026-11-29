@@ -368,6 +368,17 @@ const WA_PILL = { sent: "ld-pill-done", failed: "ld-pill-over", skipped: "ld-pil
 function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
   const a = c.aisensy || {}, keyOk = cfg.integrations?.aisensyKey, problems = cfg.integrations?.aisensyProblems || [];
   const set = (patch) => setC({ ...c, aisensy: { ...a, ...patch } });
+  const d1 = a.d1 || {}, d1Problems = cfg.integrations?.day1Problems || [];
+  const setD1 = (patch) => set({ d1: { ...d1, ...patch } });
+  const [d1Phone, setD1Phone] = useState(""), [d1Testing, setD1Testing] = useState(false);
+  const testD1 = async () => {
+    setD1Testing(true);
+    try {
+      const r = await api.ldWaDay1Test(d1Phone);
+      toast(r.status === "sent" ? "Day 1 test sent — check that WhatsApp" : r.reason || "Could not send", r.status === "sent" ? "good" : "bad");
+    } catch (e) { toast(e.message, "bad"); }
+    setD1Testing(false); loadLog();
+  };
   const [log, setLog] = useState(null), [phone, setPhone] = useState(""), [testing, setTesting] = useState(false);
   const loadLog = useCallback(() => api.ldWaLog().then(setLog).catch(() => setLog([])), []);
   useEffect(() => { loadLog(); }, [loadLog]);
@@ -419,6 +430,35 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           If a variable would be empty, nothing is sent and the reason is logged — a blank variable would make WhatsApp reject the message.
         </div>
       </details>
+      <div className="ld-subhead">Day 1 call connected → Day 2 invitation + replay <span className="ld-small">(template ut_utw_day2_invt_oncall_replay)</span></div>
+      <p className="ld-small" style={{ marginTop: 0 }}>
+        When a caller saves a <b>Day 1 attendee call</b> as <b>Connected</b>, the lead gets the Day 2 invitation with the Day 1 recording. Once per lead.
+        The template says “today at 4:00 PM”, so it only goes out <b>on the Day 2 date below, before the cutoff</b> — otherwise it is skipped and the reason is logged.
+      </p>
+      {!!d1Problems.length && <div className="ld-callout bad">⚠ Day 1 message not ready (as last saved):<ul style={{ margin: "6px 0 0 18px" }}>{d1Problems.map((p) => <li key={p}>{p}</li>)}</ul></div>}
+      {!d1Problems.length && <div className="ld-callout good">✅ Day 1 message is ready.</div>}
+      <Check checked={!!d1.enabled} onChange={(v) => setD1({ enabled: v })}>Send the Day 1 → Day 2 invitation automatically</Check>
+      <Field label="AiSensy campaign name (Day 1 message)" hint="The Live API campaign built on ut_utw_day2_invt_oncall_replay. Copy its name exactly.">
+        <input className="ld-input" value={d1.campaignName || ""} onChange={(e) => setD1({ campaignName: e.target.value })} placeholder="e.g. ut_utw_day2_invt_oncall_replay" />
+      </Field>
+      <Field label="Day 2 date — update this every launch" hint="The message only sends on this date (India time).">
+        <input type="date" className="ld-input ld-narrow" value={d1.day2Date || ""} onChange={(e) => setD1({ day2Date: e.target.value })} />
+      </Field>
+      <Field label="Stop sending at" hint="The recording link expires at 4:00 PM, so calls connected after this time send nothing. Default 16:00.">
+        <input type="time" className="ld-input ld-narrow" value={d1.cutoff || "16:00"} onChange={(e) => setD1({ cutoff: e.target.value })} />
+      </Field>
+      <Field label="Day 1 recording link — template variable {{3}}" hint="Must start with https://">
+        <input className="ld-input" value={d1.recordingLink || ""} onChange={(e) => setD1({ recordingLink: e.target.value })} placeholder="https://lp.mysoulschool.in/utw-day1-replay" />
+      </Field>
+      <Field label="Day 2 session joining link — template variable {{4}}" hint="Must start with https://">
+        <input className="ld-input" value={d1.joinLink || ""} onChange={(e) => setD1({ joinLink: e.target.value })} placeholder="https://link.mleen.in/zoomutw" />
+      </Field>
+      <div className="ld-small" style={{ marginBottom: 8 }}><b>{"{{1}}"}</b> first name · <b>{"{{2}}"}</b> caller’s name · <b>{"{{3}}"}</b> recording link · <b>{"{{4}}"}</b> joining link</div>
+      <div className="ld-row">
+        <input className="ld-input" style={{ maxWidth: 220 }} value={d1Phone} onChange={(e) => setD1Phone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the Day 1 test message" />
+        <button type="button" className="ld-btn" disabled={d1Testing || saving || String(d1Phone).replace(/\D/g, "").length < 10} onClick={testD1}>{d1Testing ? "Sending…" : "Send a Day 1 test"}</button>
+        <span className="ld-small">Ignores the date window. Press Save settings first.</span>
+      </div>
       <div className="ld-row">
         <input className="ld-input" style={{ maxWidth: 220 }} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the test message" />
         <button type="button" className="ld-btn" disabled={testing || saving || String(phone).replace(/\D/g, "").length < 10} onClick={test}>{testing ? "Sending…" : "Send a test message"}</button>
@@ -431,7 +471,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           <tbody>
             {(log || []).map((m) => (
               <tr key={m._id}>
-                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}</td><td>{m.phone || "—"}</td>
+                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}</td><td>{m.phone || "—"}</td>
                 <td><span className={"ld-pill " + (WA_PILL[m.status] || "")}>{m.status}</span></td>
                 <td className="ld-small">{m.error || (m.params?.length ? `Hi ${m.params[0]} · caller ${m.params[1]}` : "")}</td><td>{m.by || "—"}</td>
               </tr>
