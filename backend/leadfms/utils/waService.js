@@ -24,6 +24,7 @@ export function cleanAisensy(a = {}) {
     startText: clip(a.startText, 120), communityLink: clip(a.communityLink, 300), onlyPaid: !!a.onlyPaid,
   };
   out.d1 = cleanD1(a.d1);
+  out.d2 = cleanD2(a.d2);
   if (out.communityLink && !/^https?:\/\/\S+$/i.test(out.communityLink)) throw fail("The community / Zoom link must start with https://");
   if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name before turning the WhatsApp message on");
   return out;
@@ -55,7 +56,7 @@ async function deliver({ a, phone, name, params }) {
   const key = cleanKey(env.aisensyKey());
   if (!key) return { ok: false, error: "AISENSY_API_KEY is not set on the server (add it in Render → Environment)" };
   if (!a.campaignName) return { ok: false, error: "No AiSensy campaign name in Settings" };
-  const r = await postCampaign(buildBody({ apiKey: key, campaignName: a.campaignName, phone, name, params, tags: ["lead-fms"] }));
+  const r = await postCampaign(buildBody({ apiKey: key, campaignName: a.campaignName, phone, name, params, tags: ["lead-fms"], media: a.media }));
   if (r.ok) { keyRejectedAt = 0; return { ok: true, response: r.body }; }
   if (r.status === 401 || r.status === 403) { keyRejectedAt = Date.now(); return { ok: false, authFailed: true, error: `${KEY_HELP} (AiSensy said: ${r.body})` }; }
   if (r.status === 400 && /campaign/i.test(r.body)) return { ok: false, error: `AiSensy said (HTTP 400): ${r.body} — the campaign name in Settings must match a LIVE API campaign in AiSensy exactly (same spelling, same case).` };
@@ -225,6 +226,82 @@ export async function sendTestDay1({ phone, name = "Test", callerName = "Team", 
   const base = { kind: "day1-test", name, phone: String(phone || ""), campaign: d.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
   const r = await deliver({ a: { campaignName: d.campaignName }, phone, name, params });
+  await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
+  return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
+}
+
+// ---- Day 2 call connected -> "Day 3 is live, join now" WhatsApp (template ut_utw_day3_live_ft) ------------------------
+//   • Fires when a call in the Day 2 attendee track (d2Fus) is saved as Connected. Once per lead (waD2At).
+//   • The template says "Day 3 … has started … join now", so it is only sent ON the Day 3 date (Settings) and INSIDE the
+//     live window (from → cutoff). Outside it nothing is sent and the reason is logged.
+//   • 2 variables: {{1}} first name · {{2}} the "Join Session:" line (text or link, set in Settings).
+//   • The template has an image header: its URL (Settings) is sent as the campaign media. The "Joining Link" button is
+//     whatever the AiSensy campaign has on it.
+const D2_DEF = { enabled: false, campaignName: "", day3Date: "", from: "16:00", cutoff: "18:00", sessionText: "", mediaUrl: "" };
+export const d2Cfg = (cfg) => ({ ...D2_DEF, ...(cfg?.aisensy?.d2 || {}) });
+export function cleanD2(d = {}) {
+  const out = { enabled: !!d.enabled, campaignName: clip(d.campaignName, 80), day3Date: clip(d.day3Date, 10), from: clip(d.from, 5) || "16:00", cutoff: clip(d.cutoff, 5) || "18:00", sessionText: clip(d.sessionText, 300), mediaUrl: clip(d.mediaUrl, 400) };
+  if (out.day3Date && !/^\d{4}-\d{2}-\d{2}$/.test(out.day3Date)) throw fail("Day 3 date must be a valid date");
+  for (const [k, label] of [["from", "Start time"], ["cutoff", "Stop time"]]) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(out[k])) throw fail(`${label} must look like 16:00`);
+  if (out.from >= out.cutoff) throw fail("The Day 3 stop time must be later than the start time");
+  if (out.mediaUrl && !URL_OK.test(out.mediaUrl)) throw fail("The header image link must start with https://");
+  if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name for the Day 3 live message before turning it on");
+  return out;
+}
+export function d2Problems(cfg) {
+  const d = d2Cfg(cfg), out = [];
+  if (!d.enabled) out.push("Day 3 live message is switched off");
+  if (!d.campaignName) out.push("Day 3 AiSensy campaign name is empty");
+  if (!d.day3Date) out.push("Day 3 date is not set — nothing is sent until it is");
+  if (!d.sessionText) out.push("“Join Session” text / link ({{2}}) is empty");
+  return out;
+}
+export const d2Params = ({ name, d }) => [firstName(name), d.sessionText];
+const d2Media = (d) => (d.mediaUrl ? { url: d.mediaUrl, filename: "day3-live" } : undefined);
+
+export async function sendDay2(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
+  const a = aiCfg(await S.getCfg()), d = d2Cfg({ aisensy: a });
+  if (!force && !d.enabled) return { status: "skipped", reason: "Day 3 live WhatsApp message is switched off in Settings" };
+  const lead = await Lead.findById(leadId);
+  if (!lead) throw fail("Lead not found", 404);
+  const base = { kind: "day2", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: d.campaignName, by };
+  const skip = async (reason) => { await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
+
+  if (!force && lead.waD2At) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
+  if (!force) {
+    const t = istNow(now);
+    if (!d.day3Date) return skip("Skipped — set the Day 3 date in Settings (the message says Day 3 “has started”, so it only goes out on Day 3)");
+    if (t.date !== d.day3Date) return skip(`Skipped — today is not the Day 3 date (${d.day3Date}); the message says Day 3 has started`);
+    if (t.hhmm < d.from) return skip(`Skipped — Day 3 is not live yet (the message goes out from ${d.from})`);
+    if (t.hhmm >= d.cutoff) return skip(`Skipped — connected after ${d.cutoff}; the Day 3 session is over`);
+  }
+  const params = d2Params({ name: lead.name, d });
+  if (params.some((p) => !p)) return skip("Skipped — the “Join Session” text / link must be set in Settings");
+  if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
+
+  const before = lead.waD2At || null;
+  const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waD2At: null }, { $set: { waD2At: new Date() } });
+  if (!claimed) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
+
+  const r = await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
+  if (r.ok) {
+    await record({ ...base, status: "sent", params, response: r.response });
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
+    return { status: "sent" };
+  }
+  await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waD2At: before } } : { $unset: { waD2At: 1 } }), $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
+  await record({ ...base, status: "failed", params, error: r.error });
+  return { status: "failed", reason: r.error };
+}
+export const triggerDay2 = (leadId, opts = {}) => enqueue(() => sendDay2(leadId, opts));
+export const day2Soon = (leadId, opts) => triggerDay2(leadId, opts).catch((e) => console.error("[whatsapp] day2 failed:", e.message));
+
+export async function sendTestDay2({ phone, name = "Test", by = "Admin" }) {
+  const d = d2Cfg({ aisensy: aiCfg(await S.getCfg()) });
+  const params = d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
+  const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: d.campaignName, by };
+  if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
+  const r = await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }

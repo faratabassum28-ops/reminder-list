@@ -370,6 +370,17 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
   const set = (patch) => setC({ ...c, aisensy: { ...a, ...patch } });
   const d1 = a.d1 || {}, d1Problems = cfg.integrations?.day1Problems || [];
   const setD1 = (patch) => set({ d1: { ...d1, ...patch } });
+  const d2 = a.d2 || {}, d2Problems = cfg.integrations?.day2Problems || [];
+  const setD2 = (patch) => set({ d2: { ...d2, ...patch } });
+  const [d2Phone, setD2Phone] = useState(""), [d2Testing, setD2Testing] = useState(false);
+  const testD2 = async () => {
+    setD2Testing(true);
+    try {
+      const r = await api.ldWaDay2Test(d2Phone);
+      toast(r.status === "sent" ? "Day 3 test sent — check that WhatsApp" : r.reason || "Could not send", r.status === "sent" ? "good" : "bad");
+    } catch (e) { toast(e.message, "bad"); }
+    setD2Testing(false); loadLog();
+  };
   const [d1Phone, setD1Phone] = useState(""), [d1Testing, setD1Testing] = useState(false);
   const testD1 = async () => {
     setD1Testing(true);
@@ -459,6 +470,39 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <button type="button" className="ld-btn" disabled={d1Testing || saving || String(d1Phone).replace(/\D/g, "").length < 10} onClick={testD1}>{d1Testing ? "Sending…" : "Send a Day 1 test"}</button>
         <span className="ld-small">Ignores the date window. Press Save settings first.</span>
       </div>
+      <div className="ld-subhead">Day 2 call connected → Day 3 is live <span className="ld-small">(template ut_utw_day3_live_ft)</span></div>
+      <p className="ld-small" style={{ marginTop: 0 }}>
+        When a caller saves a <b>Day 2 attendee call</b> as <b>Connected</b>, the lead gets “Day 3 has started — join now”. Once per lead.
+        The template says Day 3 <b>has started</b>, so it only goes out <b>on the Day 3 date, inside the live window below</b> — otherwise it is skipped and the reason is logged.
+      </p>
+      {!!d2Problems.length && <div className="ld-callout bad">⚠ Day 3 message not ready (as last saved):<ul style={{ margin: "6px 0 0 18px" }}>{d2Problems.map((p) => <li key={p}>{p}</li>)}</ul></div>}
+      {!d2Problems.length && <div className="ld-callout good">✅ Day 3 message is ready.</div>}
+      <Check checked={!!d2.enabled} onChange={(v) => setD2({ enabled: v })}>Send the Day 3 live message automatically</Check>
+      <Field label="AiSensy campaign name (Day 3 message)" hint="The Live API campaign built on ut_utw_day3_live_ft. Copy its name exactly.">
+        <input className="ld-input" value={d2.campaignName || ""} onChange={(e) => setD2({ campaignName: e.target.value })} placeholder="e.g. ut_utw_day3_live_ft" />
+      </Field>
+      <Field label="Day 3 date — update this every launch" hint="The message only sends on this date (India time).">
+        <input type="date" className="ld-input ld-narrow" value={d2.day3Date || ""} onChange={(e) => setD2({ day3Date: e.target.value })} />
+      </Field>
+      <Field label="Live window — start and stop" hint="Sends only between these times. Set the start to when the Day 3 session begins.">
+        <div className="ld-row">
+          <input type="time" className="ld-input ld-narrow" value={d2.from || "16:00"} onChange={(e) => setD2({ from: e.target.value })} />
+          <span className="ld-small">to</span>
+          <input type="time" className="ld-input ld-narrow" value={d2.cutoff || "18:00"} onChange={(e) => setD2({ cutoff: e.target.value })} />
+        </div>
+      </Field>
+      <Field label="“Join Session:” line — template variable {{2}}" hint="Exactly what should appear after “Join Session:” in the message (the template’s sample shows [Date]).">
+        <input className="ld-input" value={d2.sessionText || ""} onChange={(e) => setD2({ sessionText: e.target.value })} placeholder="https://link.mleen.in/zoomutw" />
+      </Field>
+      <Field label="Header image link (optional)" hint="The template has an image header. If the AiSensy campaign does not already hold the image, paste its https:// link here.">
+        <input className="ld-input" value={d2.mediaUrl || ""} onChange={(e) => setD2({ mediaUrl: e.target.value })} placeholder="https://…/day3.jpg" />
+      </Field>
+      <div className="ld-small" style={{ marginBottom: 8 }}><b>{"{{1}}"}</b> first name · <b>{"{{2}}"}</b> “Join Session” line. The “Joining Link” button comes from the AiSensy campaign.</div>
+      <div className="ld-row">
+        <input className="ld-input" style={{ maxWidth: 220 }} value={d2Phone} onChange={(e) => setD2Phone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the Day 3 test message" />
+        <button type="button" className="ld-btn" disabled={d2Testing || saving || String(d2Phone).replace(/\D/g, "").length < 10} onClick={testD2}>{d2Testing ? "Sending…" : "Send a Day 3 test"}</button>
+        <span className="ld-small">Ignores the date window. Press Save settings first.</span>
+      </div>
       <div className="ld-row">
         <input className="ld-input" style={{ maxWidth: 220 }} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the test message" />
         <button type="button" className="ld-btn" disabled={testing || saving || String(phone).replace(/\D/g, "").length < 10} onClick={test}>{testing ? "Sending…" : "Send a test message"}</button>
@@ -471,7 +515,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           <tbody>
             {(log || []).map((m) => (
               <tr key={m._id}>
-                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}</td><td>{m.phone || "—"}</td>
+                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day2" && <span className="ld-small"> · Day 3 live</span>}{m.kind === "day2-test" && <span className="ld-small"> · Day 3 live test</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}</td><td>{m.phone || "—"}</td>
                 <td><span className={"ld-pill " + (WA_PILL[m.status] || "")}>{m.status}</span></td>
                 <td className="ld-small">{m.error || (m.params?.length ? `Hi ${m.params[0]} · caller ${m.params[1]}` : "")}</td><td>{m.by || "—"}</td>
               </tr>
