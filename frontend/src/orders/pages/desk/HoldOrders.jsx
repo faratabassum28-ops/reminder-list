@@ -70,6 +70,7 @@ export default function HoldOrders() {
   const [calling, setCalling] = useState(null); const [resuming, setResuming] = useState(null); const [cancelling, setCancelling] = useState(null);
   const [view, setView] = useState(''); // '' = every service | a service key | 'none' = held before a service was chosen
   const heldAll = ((data && data.hold) || []).filter((o) => o.dq && o.dq.hold);
+  useEffect(() => { if (data) window.dispatchEvent(new CustomEvent('desk-hold-count', { detail: heldAll.length })); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const svcOf = (o) => o.dq.provider || 'none';
   const byService = Object.fromEntries([...PROVIDERS, 'none'].map((k) => [k, heldAll.filter((o) => svcOf(o) === k).length]));
   const held = view ? heldAll.filter((o) => svcOf(o) === view) : heldAll;
