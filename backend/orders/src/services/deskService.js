@@ -264,6 +264,7 @@ async function counts(now = new Date()) {
   out.partial = await DeskOrder.countDocuments({ 'partial.amount': { $gt: 0 } });
   const [inQueue, dconf] = await Promise.all([DeskOrder.find({ stage: 'dispatch' }).select('orderId dq confirmedAt orderAt').lean(), getDispatchConfig()]);
   out.dispatchSteps = DP.stepCounts(inQueue, dconf, now); // { slip, packed, handover, overdue, overdueBy }
+  out.hold = out.dispatchSteps.hold; // orders on hold, shown on the On hold tab
   return out;
 }
 
