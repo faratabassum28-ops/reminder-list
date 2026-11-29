@@ -33,7 +33,7 @@ const loadLead = async (id) => {
 router.get("/config", wrap(async (req, res) => {
   const c = await S.getCfg();
   res.json(req.lu.leadAdmin
-    ? { ...c, aisensy: W.aiCfg(c), lastSync: await S.lastSync(), bookingStatus: await bookingStatus(), integrations: { aisensyKey: W.keyIsSet(), aisensyProblems: W.problems(c), day1Problems: W.d1Problems({ aisensy: W.aiCfg(c) }), razorpaySignature: !!env.razorpaySecret(), razorpayUrlSecret: !!env.intakeSecret() } }
+    ? { ...c, aisensy: W.aiCfg(c), lastSync: await S.lastSync(), bookingStatus: await bookingStatus(), integrations: { aisensyKey: W.keyIsSet(), aisensyProblems: W.problems(c), day1Problems: W.d1Problems({ aisensy: W.aiCfg(c) }), day2Problems: W.d2Problems({ aisensy: W.aiCfg(c) }), razorpaySignature: !!env.razorpaySecret(), razorpayUrlSecret: !!env.intakeSecret() } }
     : { statuses: c.statuses, plan: c.plan, attPlan: c.attPlan, workshops: c.workshops, wsDefault: c.wsDefault, waTemplate: c.waTemplate });
 }));
 router.put("/config", adminOnly, wrap(async (req, res) => {
@@ -217,10 +217,13 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   const ai = W.aiCfg(cfg), sendWelcome = set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;
   // Day 1 attendee call saved as Connected -> WhatsApp the "Day 2 invitation + replay" message (once per lead, Day 2 only — see waService)
   const sendDay1 = set === "d1Fus" && b.status === "Connected" && W.d1Cfg({ aisensy: ai }).enabled && !l.waD1At;
+  // Day 2 attendee call saved as Connected -> WhatsApp the "Day 3 is live" message (once per lead, Day 3 live window only — see waService)
+  const sendDay2 = set === "d2Fus" && b.status === "Connected" && W.d2Cfg({ aisensy: ai }).enabled && !l.waD2At;
   res.json(S.plain(l));
   if (detailsChanged) S.pushSoon(); // write to the Google Sheet in the background — never slows the caller down
   if (sendWelcome) W.welcomeSoon(l._id, { callerName: req.lu.leadAdmin ? l.assignedTo || S.leadCallerName(req.lu) : S.leadCallerName(req.lu), by: req.user.name });
   if (sendDay1) W.day1Soon(l._id, { callerName: S.leadCallerName(req.lu), by: req.user.name });
+  if (sendDay2) W.day2Soon(l._id, { callerName: S.leadCallerName(req.lu), by: req.user.name });
 }));
 
 // Paste phone numbers and/or emails -> mark Day 1 / 2 / 3 attendees (+ their follow-ups).
@@ -384,6 +387,11 @@ router.post("/leads/:id/day1-wa", adminOnly, wrap(async (req, res) => {
   const l = await loadLead(req.params.id);
   res.json(await W.sendDay1(l._id, { callerName: l.d1Assigned || l.assignedTo || S.leadCallerName(req.lu), by: req.user.name, force: true }));
 }));
+router.post("/leads/:id/day2-wa", adminOnly, wrap(async (req, res) => {
+  const l = await loadLead(req.params.id);
+  res.json(await W.sendDay2(l._id, { by: req.user.name, force: true }));
+}));
+router.post("/aisensy/test-day2", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay2({ phone: req.body?.phone, name: req.body?.name || "Test", by: req.user.name }))));
 router.post("/aisensy/test-day1", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay1({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name }))));
 // "Send a test" in Settings: the real campaign, to any number
 router.post("/aisensy/test", adminOnly, wrap(async (req, res) => res.json(await W.sendTest({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name }))));

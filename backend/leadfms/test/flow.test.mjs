@@ -252,5 +252,34 @@ console.log("Day 1 connected -> Day 2 invitation + replay");
   await S.setCfg(base);
 }
 
+console.log("Day 2 connected -> Day 3 is live");
+{
+  const base = await S.getCfg();
+  const D = (o) => S.setCfg({ ...base, aisensy: { ...base.aisensy, d2: { enabled: true, campaignName: "day3_live", day3Date: "2026-11-27", from: "16:00", cutoff: "18:00", sessionText: "https://link.example/zoom", mediaUrl: "https://img.example/d3.jpg", ...o } } });
+  const at = (hhmm, date = "2026-11-27") => new Date(`${date}T${hhmm}:00+05:30`);
+  const mk = (k, ph) => Lead.create({ key: k, name: "kavya rao", phone: ph, ts: new Date(), source: "manual" });
+  const l = await mk("d2-test-1", "9555555561");
+  await t("off by default -> nothing sent", async () => { const b = sent.length; await S.setCfg({ ...base, aisensy: { ...base.aisensy, d2: { enabled: false } } }); const x = await W.sendDay2(l._id, { now: at("17:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("not Day 3 -> skipped", async () => { await D({}); const b = sent.length; const x = await W.sendDay2(l._id, { now: at("17:00", "2026-11-26") }); assert.match(x.reason, /not the Day 3 date/); assert.equal(sent.length, b); });
+  await t("before the live window -> skipped", async () => { const b = sent.length; const x = await W.sendDay2(l._id, { now: at("11:00") }); assert.match(x.reason, /not live yet/); assert.equal(sent.length, b); });
+  await t("after the window -> skipped", async () => { const b = sent.length; const x = await W.sendDay2(l._id, { now: at("18:10") }); assert.match(x.reason, /after 18:00/); assert.equal(sent.length, b); assert.ok(!(await Lead.findById(l._id)).waD2At); });
+  await t("inside the window -> 2 params, own campaign, header image", async () => {
+    const b = sent.length; const x = await W.sendDay2(l._id, { now: at("16:30") });
+    assert.equal(x.status, "sent"); assert.equal(sent.length, b + 1); const r = sent[sent.length - 1];
+    assert.deepEqual(r.templateParams, ["Kavya", "https://link.example/zoom"]); assert.equal(r.campaignName, "day3_live"); assert.equal(r.media.url, "https://img.example/d3.jpg"); assert.equal(r.destination, "+919555555561");
+  });
+  await t("never twice; independent of the welcome and Day 2 invite flags", async () => {
+    const b = sent.length; const x = await W.sendDay2(l._id, { now: at("16:40") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b);
+    const d = await Lead.findById(l._id); assert.ok(d.waD2At); assert.ok(!d.waWelcomeAt); assert.ok(!d.waD1At);
+  });
+  await t("AiSensy failure -> claim released, Resend works", async () => {
+    const m = await mk("d2-test-2", "9555555562"); mode = "500"; const x = await W.sendDay2(m._id, { now: at("17:00") }); mode = "ok";
+    assert.equal(x.status, "failed"); assert.ok(!(await Lead.findById(m._id)).waD2At); assert.equal((await W.sendDay2(m._id, { force: true })).status, "sent");
+  });
+  await t("missing Join Session text -> skipped", async () => { await D({ sessionText: "" }); const m = await mk("d2-test-3", "9555555563"); const b = sent.length; const x = await W.sendDay2(m._id, { now: at("17:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("cleanD2 validation", async () => { assert.throws(() => W.cleanD2({ enabled: true }), /campaign name/); assert.throws(() => W.cleanD2({ from: "18:00", cutoff: "16:00" }), /later than/); assert.throws(() => W.cleanD2({ mediaUrl: "x" }), /https/); });
+  await S.setCfg(base);
+}
+
 console.log(`\n${n} checks passed`);
 process.exit(process.exitCode || 0);

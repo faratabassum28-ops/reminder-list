@@ -26,9 +26,10 @@ export const firstName = (name) => {
 //   {{1}} first name · {{2}} caller · {{3}} workshop start date & time · {{4}} private community (Zoom) link
 export const welcomeParams = ({ name, caller, start, link }) => [firstName(name), String(caller || "").trim(), String(start || "").trim(), String(link || "").trim()];
 
-export const buildBody = ({ apiKey, campaignName, phone, name, params, tags }) => ({
+export const buildBody = ({ apiKey, campaignName, phone, name, params, tags, media }) => ({
   apiKey, campaignName, destination: destinationFor(phone), userName: String(name || "").trim() || "Lead",
   source: "lead-fms", templateParams: params, ...(tags?.length ? { tags } : {}),
+  ...(media?.url ? { media: { url: media.url, filename: media.filename || "header" } } : {}), // header image of a template that has one
 });
 
 // AiSensy can answer HTTP 200 and still say it did not send: {"success":"false","message":"…"}
