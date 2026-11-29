@@ -829,7 +829,7 @@ export async function spreadToday(names) {
   const cfg = await getCfg(), now = new Date(), sod = startOfDay(now), eod = endOfDay(now);
   const low = new Map(people.map((n) => [n.toLowerCase(), n])), load = new Map(people.map((n) => [n, 0]));
   const open = { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $gte: sod, $lte: eod } } };
-  const leads = await Lead.find({ $or: ALLSETS.map((k) => ({ [k]: open })) }, "assignedTo d1Assigned d2Assigned d3Assigned locked fus d1Fus d2Fus d3Fus").lean();
+  const leads = await Lead.find({ $or: ALLSETS.map((k) => ({ [k]: open })) }, "assignedTo d1Assigned d2Assigned d3Assigned d1By d2By d3By locked fus d1Fus d2Fus d3Fus").lean();
   const units = [], fixed = [];
   for (const l of leads)
     for (const set of ALLSETS) {
@@ -837,7 +837,11 @@ export async function spreadToday(names) {
       if (!hit) continue;
       const field = ownerField(set);
       const owner = (l[field] || l.assignedTo || "").trim();
-      (set === "fus" && l.locked ? fixed : units).push({ l, set, field, owner });
+      // Calls an admin dealt out by hand (the attendance upload's ratio, "paste") stay with that person — exactly like a locked lead.
+      // Without this the 09:00 auto-share silently re-dealt every uploaded list. The one exception: the owner is off today
+      // (not in `people`), then their calls still move so nobody's list sits unattended.
+      const pinned = set === "fus" ? !!l.locked : ["paste", "manual"].includes(l[`d${set[1]}By`]) && low.has(owner.toLowerCase());
+      (pinned ? fixed : units).push({ l, set, field, owner });
     }
   for (const u of fixed) { const k = low.get(u.owner.toLowerCase()); if (k) load.set(k, load.get(k) + 1); }
   const total = units.length + fixed.filter((u) => low.has(u.owner.toLowerCase())).length, target = Math.ceil(total / people.length);

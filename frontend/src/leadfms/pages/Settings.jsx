@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
-import { api, API_BASE } from "../api.js";
+import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
 import { dayCount, fmt, wsInfo } from "../leadUtils.js";
 import { Panel } from "../ui.jsx";
@@ -56,14 +56,6 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
     try { await navigator.clipboard.writeText((await api.ldSheetScript()).code); toast("Script copied — paste it in Apps Script", "good"); }
     catch (e) { toast(e.message.includes("Generate") ? e.message : "Couldn't copy — " + e.message, "bad"); }
   };
-  const [btest, setBtest] = useState(null);
-  const copyBookingScript = async () => {
-    try { await navigator.clipboard.writeText((await api.ldSheetScript("booking")).code); toast("Booking script copied — paste it in the New Order FMS sheet's Apps Script", "good"); }
-    catch (e) { toast(e.message.includes("Generate") ? e.message : "Couldn't copy — " + e.message, "bad"); }
-  };
-  const runBookingTest = async () => { setBtest(null); try { setBtest(await api.ldBookingTest({ bookingUrl: c.bookingUrl, sheetToken: c.sheetToken })); } catch (e) { setBtest({ ok: false, error: e.message }); } };
-  // <input type="datetime-local"> works in local time: convert to / from the saved ISO moment
-  const localVal = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
   const runTest = async () => { setTest(null); try { setTest(await api.ldSheetTest({ sheetUrl: c.sheetUrl, sheetToken: c.sheetToken, intakeSheet: c.intakeSheet })); } catch (e) { setTest({ ok: false, error: e.message }); } };
   return (
     <div className="page">
@@ -103,32 +95,6 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       </Panel>
 
 
-      <Panel title="💳 New bookings → FU1">
-        <p className="ld-small" style={{ marginTop: 0 }}>
-          Every <b>new booking</b> in your <b>New Order FMS</b> sheet (tab <i>All New Booking</i>) becomes a <b>Paid</b> lead that starts in <b>FU1, due now</b>, and is shared out by <i>Automatic assignment</i>.
-          Someone who is already a lead is marked <b>Paid</b> and moved to <b>FU1</b> instead — never duplicated. Old orders already in the sheet are ignored.
-        </p>
-        <div className="ld-steps">
-          <div><b>1.</b> Use the same secret key as above, then in the <b>New Order FMS</b> sheet open <i>Extensions → Apps Script</i> and add the script as a <b>new file</b> (<i>Files + → Script</i>, name it <code>Bookings</code> — keep your existing files), run <code>checkBookingTab</code>, then <code>setupBookingSync</code>, then <i>Deploy → New deployment → Web app</i> (Execute as <i>Me</i>, access <i>Anyone</i>).
-            <div className="ld-actions" style={{ marginTop: 8 }}><button type="button" className="ld-btn" disabled={!cfg.sheetToken} onClick={copyBookingScript}>📋 Copy booking script</button></div></div>
-          <div><b>2.</b> Paste its Web app URL below, press <b>Save settings</b>, then <b>Test connection</b>.</div>
-        </div>
-        <Field label="New Order FMS — Web app URL" hint="A different link from the lead sheet's. Looks like https://script.google.com/macros/s/…/exec">
-          <input className="ld-input" value={c.bookingUrl || ""} placeholder="https://script.google.com/macros/s/…/exec" onChange={(e) => setC({ ...c, bookingUrl: e.target.value })} />
-        </Field>
-        {!!c.bookingUrl && <Field label="Import bookings made after" hint="Set automatically when you first save the link, so old orders never flood in. To test with a booking from earlier today, move this back, save, and it is picked up within a minute.">
-          <input className="ld-input ld-narrow" type="datetime-local" value={localVal(c.bookingFrom)} onChange={(e) => setC({ ...c, bookingFrom: e.target.value ? new Date(e.target.value).toISOString() : "" })} />
-        </Field>}
-        {btest && <div className={"ld-callout " + (btest.ok ? "good" : "bad")}>{btest.ok
-          ? <>✅ Connected{btest.tab ? ` to “${btest.tab}”` : ""} — {btest.recent} booking row(s) in the last 2 days.{btest.missing.length > 0 && <> Missing columns: <b>{btest.missing.join(", ")}</b>.</>}</>
-          : <>⚠ {btest.error}</>}</div>}
-        {cfg.bookingStatus && <p className="ld-small">Last check: {fmt(cfg.bookingStatus.at)} — {cfg.bookingStatus.ok ? (cfg.bookingStatus.armed ? "connected; bookings from now on will be imported" : `${cfg.bookingStatus.added || 0} new lead(s), ${cfg.bookingStatus.matched || 0} existing lead(s) marked Paid`) : <span className="ld-bad">{cfg.bookingStatus.error}</span>}. Checked every minute.</p>}
-        <div className="ld-actions" style={{ marginTop: 12 }}>
-          <button type="button" className="ld-btn" disabled={saving || !c.bookingUrl} onClick={runBookingTest}>Test connection</button>
-          <button type="button" className="ld-btn ld-btn-solid" disabled={saving} onClick={() => save(importNow)}>Save &amp; check now</button>
-        </div>
-      </Panel>
-
       <AssignPanel c={c} setC={setC} leads={leads} saving={saving} onReshare={(q) => save(async () => {
         try { const r = await api.ldReshare(q); await load(); toast(r.moved ? `Shared out again — ${r.moved} of ${r.total} open leads moved` : `Nothing to move — all ${r.total} open leads are already split by the ratio`, "good"); }
         catch (e) { toast(e.message, "bad"); }
@@ -161,8 +127,6 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       </Panel>
 
       <WhatsAppPanel c={c} setC={setC} cfg={cfg} statuses={csv(st)} toast={toast} saving={saving} />
-
-      <RazorpayPanel cfg={cfg} />
 
       <Panel title="🧹 Fresh start">
         <p className="ld-small" style={{ marginTop: 0 }}>Closes every call that was planned before today and is still not done, so nothing is left over as "delayed". Each lead's next call (today or later) still comes up as normal. This cannot be undone.</p>
@@ -433,7 +397,6 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       <Field label="Default community / Zoom link — template variable {{4}}" hint="Must start with https://. A lead’s own “WhatsApp Link” column in the sheet is used first; this default is used for leads that have none.">
         <input className="ld-input" value={a.communityLink || ""} onChange={(e) => set({ communityLink: e.target.value })} placeholder="https://chat.whatsapp.com/…" />
       </Field>
-      <Check checked={!!a.onlyPaid} onChange={(v) => set({ onlyPaid: v })}>Only message leads who have <b>paid</b> (matched from Razorpay)</Check>
       <details style={{ margin: "8px 0 12px" }}>
         <summary className="ld-small" style={{ cursor: "pointer" }}>The 4 template variables (must match the approved AiSensy template)</summary>
         <div className="ld-small" style={{ marginTop: 6, lineHeight: 1.7 }}>
@@ -525,28 +488,6 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           </tbody>
         </table>
       </div>
-    </Panel>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Razorpay: nothing to edit here — the secrets live in the server's environment. This shows the URL to paste into
-// Razorpay and whether the server is ready to accept (and verify) payments.
-// ---------------------------------------------------------------------------
-function RazorpayPanel({ cfg }) {
-  const i = cfg.integrations || {}, base = API_BASE.startsWith("http") ? API_BASE : window.location.origin + API_BASE;
-  const ready = i.razorpaySignature || i.razorpayUrlSecret;
-  return (
-    <Panel title="💳 Razorpay payments">
-      <p className="ld-small" style={{ marginTop: 0 }}>Every captured payment arrives here automatically (see the <b>Payments</b> page): the payer is matched to a lead by phone, then email — or a new lead is created and shared out by <b>Automatic assignment</b>.</p>
-      <div className={"ld-callout " + (ready ? "good" : "bad")}>
-        {ready
-          ? <>✅ Server is ready — {i.razorpaySignature ? "signature check on" : <b>signature check OFF (set RAZORPAY_WEBHOOK_SECRET)</b>} · {i.razorpayUrlSecret ? "URL secret on" : <b>URL secret OFF (set INTAKE_SECRET)</b>}.</>
-          : <>⚠ Not ready — set <code>RAZORPAY_WEBHOOK_SECRET</code> and <code>INTAKE_SECRET</code> in the hub backend (Render) → Environment. Until then every payment is refused.</>}
-      </div>
-      <Field label="Webhook URL for Razorpay" hint="Razorpay Dashboard (Live) → Account & Settings → Webhooks → Add New Webhook. Replace the placeholder with your INTAKE_SECRET. Events: payment.captured and payment_link.paid. The Secret box must hold the same value as RAZORPAY_WEBHOOK_SECRET.">
-        <input className="ld-input" readOnly value={`${base}/intake/payment?secret=<your INTAKE_SECRET>`} onFocus={(e) => e.target.select()} />
-      </Field>
     </Panel>
   );
 }

@@ -21,7 +21,7 @@ const clip = (v, n) => String(v ?? "").trim().slice(0, n);
 export function cleanAisensy(a = {}) {
   const out = {
     enabled: !!a.enabled, trigger: a.trigger === "arrival" ? "arrival" : "status", campaignName: clip(a.campaignName, 80), triggerStatus: clip(a.triggerStatus, 40) || "Connected",
-    startText: clip(a.startText, 120), communityLink: clip(a.communityLink, 300), onlyPaid: !!a.onlyPaid,
+    startText: clip(a.startText, 120), communityLink: clip(a.communityLink, 300), onlyPaid: false, // "only paid leads" went away with Razorpay: an old saved "on" would silently block every welcome
   };
   out.d1 = cleanD1(a.d1);
   out.d2 = cleanD2(a.d2);
@@ -75,7 +75,6 @@ export async function sendWelcome(leadId, { callerName = "", by = "System", forc
   const skip = async (reason) => { if (!quiet) await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
 
   if (!force && lead.waWelcomeAt) return { status: "skipped", reason: "Already sent to this lead" };
-  if (a.onlyPaid && !lead.paid && !force) return skip("Skipped — “only message paid leads” is on and this lead has not paid");
   // an unassigned lead still gets the message — signed by the team instead of silently never being sent
   const params = welcomeParams({ name: lead.name, caller: callerName || lead.assignedTo || "My Soul School team", start: a.startText || lead.utwDate, link: /^https?:\/\/\S+$/i.test(lead.waLink || "") ? lead.waLink.trim() : a.communityLink });
   if (params.some((p) => !p)) return skip("Skipped — needs a workshop start date & time (Settings, or the lead\u2019s UTW / start date) and a community link (the lead\u2019s “WhatsApp Link” in the sheet, or the default in Settings)");

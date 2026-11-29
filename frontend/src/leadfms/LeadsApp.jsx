@@ -24,8 +24,6 @@ const LeadList = lazyRetry(() => import("./pages/LeadList.jsx"));
 const Attendance = lazyRetry(() => import("./pages/Attendance.jsx"));
 const Activity = lazyRetry(() => import("./pages/Activity.jsx"));
 const Performance = lazyRetry(() => import("./pages/Performance.jsx"));
-const Payments = lazyRetry(() => import("./pages/Payments.jsx"));
-const Bookings = lazyRetry(() => import("./pages/Bookings.jsx"));
 const Team = lazyRetry(() => import("./pages/Team.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Account = lazyRetry(() => import("../pages/Account.jsx"));
@@ -98,9 +96,7 @@ function Shell() {
     { to: "/tasks", label: "Today Follow-ups", icon: "tasks", badge: todayCount },
     { to: "/followups", label: "Delayed Follow-ups", icon: "followups", badge: followCount },
     attendeeGroup,
-    ...(admin ? [{ to: "/razorpay-payments", label: "Razorpay Payments", icon: "payments" }] : []),
     { to: "/leads", label: "Leads", icon: "leads" },
-    { to: "/bookings", label: "New Bookings", icon: "bookings" },
     { to: "/attendance", label: "Attendance", icon: "attend" },
     ...(!admin ? [{ to: "/reports", label: "My Reports", icon: "reports" }] : []),
     ...(admin ? [{ to: "/team", label: "Team", icon: "team" }, { to: "/settings", label: "Settings", icon: "settings" }] : []),
@@ -223,9 +219,10 @@ function Shell() {
               <Route path="leads" element={<LeadList />} />
               <Route path="attendance" element={<Attendance />} />
               <Route path="activity" element={<Activity />} />
-              <Route path="bookings" element={<Bookings />} />
-              <Route path="razorpay-payments" element={guard(<Payments />)} />
-              <Route path="payments" element={<Navigate to={BASE + "/razorpay-payments"} replace />} />
+              {/* removed pages: old bookmarks go to the dashboard instead of a blank screen */}
+              <Route path="payments" element={<Navigate to={BASE} replace />} />
+              <Route path="razorpay-payments" element={<Navigate to={BASE} replace />} />
+              <Route path="bookings" element={<Navigate to={BASE} replace />} />
               <Route path="team" element={guard(<Team />)} />
               <Route path="settings" element={guard(<Settings />)} />
               <Route path="account" element={<Account />} />
