@@ -1,0 +1,15 @@
+.oa-scope .cmp-key { display: inline-flex; gap: 16px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.oa-scope .cmp-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.oa-scope .cmp-now { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.oa-scope .cmp-now .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 8px; }
+.oa-scope .cmp-now .row span { color: var(--ink-2); font-size: 13px; }
+.oa-scope .cmp-now .row b { font-size: 22px; letter-spacing: -0.01em; }
+.oa-scope .cmp-now .label { color: var(--ink-2); font-weight: 600; }
+.oa-scope .cmp-share { display: flex; height: 8px; border-radius: 6px; overflow: hidden; background: var(--line-2); margin-top: 12px; }
+.oa-scope .cmp-share div { height: 100%; }
+.oa-scope .cmp-cap { color: var(--ink-3); font-size: 12px; margin-top: 6px; }
+.oa-scope .cmp-table td.lead, .oa-scope .cmp-table th.lead { white-space: nowrap; }
+.oa-scope .cmp-table .win { font-weight: 700; }
+.oa-scope .cmp-table .gh { text-align: center; border-left: 1px solid var(--line); }
+.oa-scope .cmp-table td.sep, .oa-scope .cmp-table th.sep { border-left: 1px solid var(--line); }
+.oa-brandtab.cmp { margin-left: 8px; }

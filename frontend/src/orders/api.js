@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 // Order Analytics lives inside the hub's own backend, under /api/orders, and uses the hub's own login token.
 import { API_BASE } from '../api.js';
-import { getBrand } from './brand.js';
+import { BRANDS, getBrand } from './brand.js';
 // Which workspace (MySoulOrders or Atwaa Orders) the screens talk to: /api/orders or /api/orders-atwaa.
 const base = () => `${API_BASE}/${getBrand().path}`;
 export const getStaffToken = () => localStorage.getItem('authToken') || '';
@@ -29,12 +29,13 @@ const authHeaders = () => {
   return h;
 };
 
-async function request(method, path, { params, body, form, quiet401 } = {}) {
+async function request(method, path, { params, body, form, quiet401, brand } = {}) {
   const headers = {};
   let payload;
   if (form) payload = form;
   else if (body) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  const res = await authedFetch(`${base()}${path}${qs(params)}`, { method, headers, body: payload });
+  const root = brand ? `${API_BASE}/${(BRANDS.find((b) => b.id === brand) || BRANDS[0]).path}` : base();
+  const res = await authedFetch(`${root}${path}${qs(params)}`, { method, headers, body: payload });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !quiet401) throw new Error('Your session ended. Sign in again.');
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, code: data.code });
@@ -56,6 +57,9 @@ export const api = {
     URL.revokeObjectURL(url);
   },
 };
+
+// Reads one named workspace, whichever tab is open (the Compare tab needs MySoulOrders and Atwaa Orders at the same time).
+export const fetchFor = (brand, path, params) => request('GET', path, { params, brand });
 
 // Proof photos need the sign-in header, so an <img src> cannot load them directly: fetch, keep as an object URL, reuse.
 const blobCache = new Map(); // keyed per workspace, so a photo id in one can never show another's photo
