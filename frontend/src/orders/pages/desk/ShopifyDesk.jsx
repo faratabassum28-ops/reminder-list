@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
@@ -15,14 +15,14 @@ import DeskSettings from './DeskSettings.jsx';
 
 // Every desk page (Confirm, Pending, Dispatch, In transit, Partial, Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
 // This list says who may open which page; the sidebar and the routes below both follow it.
-function tabsFor(user, c, L) {
+function tabsFor(user, c, L, heldSeen) {
   const n = (v) => (v ? v : null);
   const ALL = ['admin', 'confirmation', 'packing'];
   const all = [
     ['confirm', L('tabConfirm'), c && n(c.confirm.total), ['admin', 'confirmation'], c && c.confirm.due],
     ['pending', L('tabPending'), c && n(c.pending.total), ['admin', 'confirmation'], c && c.pending.due],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
-    ['hold', 'On hold', c && n(c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold), ['admin', 'packing']],
+    ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
     ['transit', L('tabTransit'), c && n(c.dispatched), ALL],
     ['partial', L('tabPartial'), c && n(c.partial), ['admin', 'confirmation']],
     ['cancelled', L('tabCancelled'), c && n(c.cancelled), ['admin', 'confirmation']],
@@ -51,7 +51,9 @@ function DeskInner() {
   const { user } = useStaff();
   const { L } = useLabels();
   const counts = useDeskCounts();
-  const tabs = tabsFor(user, counts, L);
+  const [heldSeen, setHeldSeen] = useState(null); // live count sent by the Dispatch and On hold pages
+  useEffect(() => { const on = (e) => setHeldSeen(e.detail); window.addEventListener('desk-hold-count', on); return () => window.removeEventListener('desk-hold-count', on); }, []);
+  const tabs = tabsFor(user, counts, L, heldSeen);
   const allowed = new Set(tabs.map((t) => t[0]));
   const guard = (key, el) => (allowed.has(key) ? el : <Navigate to={deskHome(user)} replace />);
   return (

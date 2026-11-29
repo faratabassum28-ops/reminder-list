@@ -689,6 +689,7 @@ export default function DispatchBoard() {
   };
   const finish = (setter) => () => { setter(null); setHandingManifest(null); setPicked([]); setSelM(''); setSelSlip([]); setSelMan([]); reload(); };
   const held = data ? data.hold || [] : [];
+  useEffect(() => { if (data) window.dispatchEvent(new CustomEvent('desk-hold-count', { detail: held.length })); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lateN = (arr) => arr.filter((o) => o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset).length;
   const assignFor = (key) => (data.assign.modes[key] !== 'off' ? { mode: data.assign.modes[key], isAdmin, me: user.id, people, onAssign: assign } : null);
