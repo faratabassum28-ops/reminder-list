@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 
 // Order Analytics lives inside the hub's own backend, under /api/orders, and uses the hub's own login token.
 import { API_BASE } from '../api.js';
-const BASE = `${API_BASE}/orders`;
+import { getBrand } from './brand.js';
+// Which workspace (MySoulOrders or Atwaa Orders) the screens talk to: /api/orders or /api/orders-atwaa.
+const base = () => `${API_BASE}/${getBrand().path}`;
 export const getStaffToken = () => localStorage.getItem('authToken') || '';
 
 function qs(params = {}) {
@@ -32,7 +34,7 @@ async function request(method, path, { params, body, form, quiet401 } = {}) {
   let payload;
   if (form) payload = form;
   else if (body) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  const res = await authedFetch(`${BASE}${path}${qs(params)}`, { method, headers, body: payload });
+  const res = await authedFetch(`${base()}${path}${qs(params)}`, { method, headers, body: payload });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !quiet401) throw new Error('Your session ended. Sign in again.');
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, code: data.code });
@@ -46,7 +48,7 @@ export const api = {
   patch: (path, body) => request('PATCH', path, { body }),
   upload: (path, form) => request('POST', path, { form }),
   async download(path, params, filename) {
-    const res = await authedFetch(`${BASE}${path}${qs(params)}`);
+    const res = await authedFetch(`${base()}${path}${qs(params)}`);
     if (!res.ok) throw new Error('Export failed');
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');
@@ -56,13 +58,15 @@ export const api = {
 };
 
 // Proof photos need the sign-in header, so an <img src> cannot load them directly: fetch, keep as an object URL, reuse.
-const blobCache = new Map();
+const blobCache = new Map(); // keyed per workspace, so a photo id in one can never show another's photo
+const ck = (k) => `${getBrand().id}:${k}`;
 export async function proofUrl(id) {
-  if (blobCache.has(id)) return blobCache.get(id);
-  const res = await authedFetch(`${BASE}/flow/proofs/${id}`);
+  const k = ck(id);
+  if (blobCache.has(k)) return blobCache.get(k);
+  const res = await authedFetch(`${base()}/flow/proofs/${id}`);
   if (!res.ok) throw new Error('Could not load this photo');
   const url = URL.createObjectURL(await res.blob());
-  blobCache.set(id, url);
+  blobCache.set(k, url);
   return url;
 }
 
@@ -96,9 +100,9 @@ export function useApi(path, params, enabled = true) {
 
 // Payment screenshots of the Shopify Desk need the sign-in header too.
 export async function deskProofUrl(id) { // dispatch queue photos: package + manifest
-  const k = `proof:${id}`;
+  const k = ck(`proof:${id}`);
   if (blobCache.has(k)) return blobCache.get(k);
-  const res = await authedFetch(`${BASE}/desk/proofs/${id}`);
+  const res = await authedFetch(`${base()}/desk/proofs/${id}`);
   if (!res.ok) throw new Error('Could not load this photo');
   const url = URL.createObjectURL(await res.blob());
   blobCache.set(k, url);
@@ -106,9 +110,9 @@ export async function deskProofUrl(id) { // dispatch queue photos: package + man
 }
 
 export async function deskShotUrl(id) {
-  const k = `desk:${id}`;
+  const k = ck(`desk:${id}`);
   if (blobCache.has(k)) return blobCache.get(k);
-  const res = await authedFetch(`${BASE}/desk/shots/${id}`);
+  const res = await authedFetch(`${base()}/desk/shots/${id}`);
   if (!res.ok) throw new Error('Could not load this screenshot');
   const url = URL.createObjectURL(await res.blob());
   blobCache.set(k, url);

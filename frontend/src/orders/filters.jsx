@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { scoped } from './brand.js';
 
 export const WINDOWS = [
   ['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['last_week', 'Last week'],
@@ -7,7 +8,7 @@ export const WINDOWS = [
 ];
 
 const Ctx = createContext(null);
-const load = () => { try { return JSON.parse(localStorage.getItem('filters')) || {}; } catch { return {}; } };
+const load = () => { try { return JSON.parse(localStorage.getItem(scoped('filters'))) || {}; } catch { return {}; } };
 
 export function FilterProvider({ children }) {
   const saved = load();
@@ -15,7 +16,7 @@ export function FilterProvider({ children }) {
   const [from, setFrom] = useState(saved.from || '');
   const [to, setTo] = useState(saved.to || '');
   const [gran, setGran] = useState(saved.gran || 'daily');
-  useEffect(() => { localStorage.setItem('filters', JSON.stringify({ window: window_, from, to, gran })); }, [window_, from, to, gran]);
+  useEffect(() => { localStorage.setItem(scoped('filters'), JSON.stringify({ window: window_, from, to, gran })); }, [window_, from, to, gran]);
   const value = useMemo(() => ({
     window: window_, from, to, gran, setWindow, setFrom, setTo, setGran,
     ready: window_ !== 'custom' || (from && to && from <= to),

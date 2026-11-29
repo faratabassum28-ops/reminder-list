@@ -64,3 +64,17 @@ One button above the Order packed cards asks Shipway / Shiprocket about **every*
 | **Not in …** | The service does not have the order | *⇄ Use the other service* |
 
 The chips above the cards (All, AWB ready, Waiting, Cancelled, Not found, Not checked) filter the column. Nothing is created or cancelled automatically: the check only reads.
+
+## Two workspaces: MySoulOrders and Atwaa Orders
+
+Opening **Order Analytics** now shows two tabs across the top.
+
+| Tab | What it is |
+|---|---|
+| **MySoulOrders** | Everything that existed before (same data, same settings, same URLs `/api/orders/*`). |
+| **Atwaa Orders** | The same screens and the same code, but on its **own empty database** and its **own fresh settings** (`/api/orders-atwaa/*`). Nothing is copied from MySoulOrders. |
+
+- The tab you pick is remembered in the browser. Date ranges and filters are remembered per tab.
+- Same people, same permissions: whoever has Order Analytics on the Users page sees both tabs, with the same desk roles.
+- Atwaa starts with no sheet, Shopify, Shipway or Shiprocket connected and its background jobs **off**. To build it out, set the `ATWAA_*` variables (see `backend/.env.example`), then `ATWAA_SYNC=1`. Shopify's redirect / webhook addresses for Atwaa use `/api/orders-atwaa/...` instead of `/api/orders/...`.
+- Because it is one codebase loaded twice (`backend/orders/brands.js`), every future fix to Order Analytics applies to both tabs.

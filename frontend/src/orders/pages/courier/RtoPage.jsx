@@ -7,11 +7,12 @@ import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager } from '../desk/shared.jsx';
 import { CourierPage, NoteField, Stat } from './courierUi.jsx';
+import { scoped } from '../../brand.js';
 
 const PRESETS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['last_week', 'Last week'], ['this_month', 'This month'], ['all_time', 'All time']];
 const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const KEY = 'rtoFilters';
-const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+const saved = () => { try { return JSON.parse(localStorage.getItem(scoped(KEY))) || {}; } catch { return {}; } };
 const PAGE = 100;
 const STATE = { on_way: ['On the way back', 'warn'], at_origin: ['Reached origin, not checked in', 'violet'], received: ['Received', 'good'] };
 
@@ -39,7 +40,7 @@ export default function RtoPage() {
   const s0 = saved();
   const [win, setWin] = useState(PRESETS.some(([k]) => k === s0.win) || s0.win === 'custom' ? s0.win : 'this_week');
   const [from, setFrom] = useState(s0.from || ''); const [to, setTo] = useState(s0.to || '');
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify({ win, from, to })); } catch { /* fine */ } }, [win, from, to]);
+  useEffect(() => { try { localStorage.setItem(scoped(KEY), JSON.stringify({ win, from, to })); } catch { /* fine */ } }, [win, from, to]);
   const custom = win === 'custom'; const ready = !custom || (from && to && from <= to);
   const [show_, setShow] = useState('new');
   const [q, setQ] = useState(''); const qd = useDebounced(q);

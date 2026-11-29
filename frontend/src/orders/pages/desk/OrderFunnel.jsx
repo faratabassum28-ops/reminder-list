@@ -6,12 +6,13 @@ import { useAutoRefresh } from '../../flowUi.js';
 import { int, pct } from '../../format.js';
 import { Empty, OrderDrawer } from './shared.jsx';
 import { FUNNEL_TILES } from './DeskOverview.jsx';
+import { scoped } from '../../brand.js';
 
 // The six ranges the team asked for, then a date selector for anything else.
 const RANGES = [['this_week', 'This week'], ['last_week', 'Last week'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_quarter', 'Last quarter'], ['last_6_months', 'Last 6 months'], ['this_year', 'This year'], ['custom', 'Pick dates']];
 // [key, name, colour]
 const CATS = [['orders', 'New orders', '#1c2431'], ['cod', 'COD orders', '#c4661f'], ['confirmed', 'Confirmed', '#1c7c6c'], ['partial', 'Partial paid', '#6a55b3'], ['dispatched', 'Dispatched', '#3b4a96'], ['delivered', 'Delivered', '#2a7f8e'], ['rto', 'RTO', '#b3261e']];
-const saved = () => { try { return JSON.parse(localStorage.getItem('funnelRange')) || {}; } catch { return {}; } };
+const saved = () => { try { return JSON.parse(localStorage.getItem(scoped('funnelRange'))) || {}; } catch { return {}; } };
 const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayLong = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
@@ -51,7 +52,7 @@ export default function OrderFunnel() {
   const [view, setView] = useState('daily'); // daily | total
   const [openOrder, setOpenOrder] = useState(null);
   const [shown, setShown] = useState(() => new Set(['orders', 'confirmed', 'dispatched', 'delivered', 'rto']));
-  useEffect(() => { try { localStorage.setItem('funnelRange', JSON.stringify({ range, from, to })); } catch (e) { /* private window: the choice just is not remembered */ } }, [range, from, to]);
+  useEffect(() => { try { localStorage.setItem(scoped('funnelRange'), JSON.stringify({ range, from, to })); } catch (e) { /* private window: the choice just is not remembered */ } }, [range, from, to]);
   const ready = range !== 'custom' || (from && to && from <= to);
   const params = range === 'custom' ? { window: range, from, to } : { window: range };
   const { data, error, loading, reload } = useApi('/desk/funnel', params, ready);

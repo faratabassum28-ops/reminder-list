@@ -6,19 +6,20 @@ import { DeltaChip, Loading } from '../components.jsx';
 import { duration, fmtTime, fmtWhen, hasRole, isAdmin, rolesOf, roleSummary, useAutoRefresh } from '../flowUi.js';
 import { inr, int, pct } from '../format.js';
 import { useStaff } from '../staff.jsx';
+import { scoped } from '../brand.js';
 
 // ---------------------------------------------------------------- filters: quick buttons + a date picker (this page keeps its own, so Overview's choice is not disturbed)
 const PRESETS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['last_week', 'Last week'], ['this_month', 'This month']];
 const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const KEY = 'teamPerfFilters';
-const loadSaved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+const loadSaved = () => { try { return JSON.parse(localStorage.getItem(scoped(KEY))) || {}; } catch { return {}; } };
 
 function useTeamFilters() {
   const saved = loadSaved();
   const [window_, setWindow] = useState(PRESETS.some(([k]) => k === saved.window) || saved.window === 'custom' ? saved.window : 'today');
   const [from, setFrom] = useState(saved.from || '');
   const [to, setTo] = useState(saved.to || '');
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify({ window: window_, from, to })); } catch { /* private mode: fine */ } }, [window_, from, to]);
+  useEffect(() => { try { localStorage.setItem(scoped(KEY), JSON.stringify({ window: window_, from, to })); } catch { /* private mode: fine */ } }, [window_, from, to]);
   const custom = window_ === 'custom';
   const ready = !custom || (!!from && !!to && from <= to);
   const params = useMemo(() => (custom ? { window: 'custom', from, to } : { window: window_ }), [custom, window_, from, to]);
