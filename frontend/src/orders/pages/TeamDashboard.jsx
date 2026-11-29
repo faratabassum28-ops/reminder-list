@@ -144,6 +144,60 @@ function Department({ d, mine, open, setOpen }) {
   );
 }
 
+// ---------------------------------------------------------------- Confirmation team head to head
+// Every column has a winner: highest wins, except Cancelled % where the lowest wins. Winners are marked only when two or more people can be compared.
+function ConfirmCompare({ d, mine }) {
+  const rows = d.members.filter((m) => m.conf && (m.conf.decisions > 0 || m.due > 0));
+  const onTime = (x) => ({ v: x.due ? (x.onTime / x.due) * 100 : null, n: x.onTime, d: x.due });
+  const cols = [
+    { key: 'confirm', label: 'Confirmation %', hint: 'Orders won (confirmed or partial paid) ÷ orders decided', get: (m) => m.conf.confirmPct, high: true },
+    { key: 'cod', label: 'COD → Partial %', hint: 'COD orders that paid part up front ÷ COD orders decided', get: (m) => m.conf.codPartialPct, high: true },
+    { key: 'cancel', label: 'Cancelled %', hint: 'Orders cancelled ÷ orders decided (lower is better)', get: (m) => m.conf.cancelPct, high: false },
+    { key: 'ontime', label: 'On-time %', hint: 'Calls done on time ÷ calls due in the period', get: (m) => onTime(m), high: true },
+  ];
+  const best = {};
+  for (const c of cols) {
+    const vals = rows.map((m) => c.get(m).v).filter((v) => v != null);
+    best[c.key] = vals.length > 1 ? (c.high ? Math.max(...vals) : Math.min(...vals)) : null;
+  }
+  const scores = rows.map((m) => m.score).filter((v) => v != null);
+  const bestScore = scores.length > 1 ? Math.max(...scores) : null;
+  const Cell = ({ r, win }) => (
+    <td className="num" title={r.d ? `${int(r.n)} of ${int(r.d)}` : 'No data in this period'}>
+      <b className={win ? 'tp-best' : ''}>{r.v == null ? '—' : pct(r.v, 0)}</b>
+      <small className="tp-sub">{r.d ? `${int(r.n)} of ${int(r.d)}` : ' '}</small>
+    </td>
+  );
+  const t = d.team;
+  return (
+    <>
+      <h2 className="sd-h2">{mine ? 'Your confirmation numbers' : 'Confirmation team: head to head'}</h2>
+      <p className="cap">{mine ? 'How your confirmation calls are going.' : <>Compare the team on the four numbers that matter. The best in each column is marked <span className="tp-best">green</span>.</>}</p>
+      <div className="tablewrap"><table className="sd-table tp-compare">
+        <thead><tr><th>Person</th><th className="num">Orders decided</th>{cols.map((c) => <th key={c.key} className="num" title={c.hint}>{c.label}</th>)}<th className="num" title="Task score out of 100">Score</th></tr></thead>
+        <tbody>
+          {rows.length === 0 ? <tr><td colSpan={7} className="muted">No confirmation work in this period.</td></tr> : rows.map((m) => (
+            <tr key={m.id}>
+              <td><span className="who"><Avatar p={m} /><b>{m.name}</b></span></td>
+              <td className="num"><b>{int(m.conf.decisions)}</b><small className="tp-sub">{int(m.conf.confirmed)} conf · {int(m.conf.partial)} partial · {int(m.conf.cancelled)} canc</small></td>
+              {cols.map((c) => { const r = c.get(m); return <Cell key={c.key} r={r} win={best[c.key] != null && r.v === best[c.key]} />; })}
+              <td className="num"><b className={bestScore != null && m.score === bestScore ? 'tp-best' : ''}>{m.score == null ? '—' : `${m.score}/100`}</b></td>
+            </tr>
+          ))}
+          {rows.length > 1 && (
+            <tr className="tp-total">
+              <td><b>Team</b></td>
+              <td className="num"><b>{int(t.conf.decisions)}</b></td>
+              <Cell r={t.conf.confirmPct} /><Cell r={t.conf.codPartialPct} /><Cell r={t.conf.cancelPct} /><Cell r={onTime(t)} />
+              <td className="num"><b>{t.score == null ? '—' : `${t.score}/100`}</b></td>
+            </tr>
+          )}
+        </tbody>
+      </table></div>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- the page
 export default function TeamDashboard() {
   const { user } = useStaff();
@@ -186,6 +240,8 @@ export default function TeamDashboard() {
                 {data.departments.filter((d) => !mine || d.members.length > 0).map((d) => <Department key={d.key} d={d} mine={mine} open={open} setOpen={setOpen} />)}
               </div>
 
+              {data.departments.filter((d) => d.key === 'confirmation' && (!mine || d.members.length > 0)).map((d) => <ConfirmCompare key={d.key} d={d} mine={mine} />)}
+
               <h2 className="sd-h2">{mine ? 'All your tasks' : 'Everyone'}</h2>
               <div className="tablewrap"><table className="sd-table tp-score-table">
                 <thead><tr><th>Person</th><th>Score</th><th className="num">Assigned</th><th className="num">Due</th><th className="num">Completed</th><th className="num">Late</th><th className="num">Not done</th><th /></tr></thead>
@@ -220,6 +276,7 @@ export default function TeamDashboard() {
                   <li><b>Score</b> = (on time + half of late) ÷ tasks due × 100. Not done earns nothing. <b>Grades</b>: 90+ Excellent, 75–89 Good, 50–74 Needs improvement, below 50 Poor.</li>
                   <li>Tasks that are done belong to the person who did them. Open tasks belong to whoever holds the order; if nobody holds it, it counts against the team only.</li>
                   <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; packing slip, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
+                  <li><b>Confirmation head to head</b>: <b>Confirmation %</b> = orders won (confirmed or partial paid) ÷ orders the person decided. <b>COD → Partial %</b> = COD orders that paid part up front ÷ COD orders the person decided. <b>Cancelled %</b> = cancelled ÷ orders decided (lower is better). <b>On-time %</b> = calls done on time ÷ calls due. &ldquo;Did not pick up&rdquo; is not a decision. These match the definitions on the Order funnel page.</li>
                   <li>A call due after 7 PM is due at 9 AM the next day, the same as in the queue.</li>
                 </ul>
               </details>

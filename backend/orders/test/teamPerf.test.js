@@ -317,3 +317,22 @@ test('a restricted viewer sees their own department numbers but no ranking', () 
   assert.deepEqual(conf.members.map((m) => m.name), ['Asha']);
   assert.equal(conf.members[0].rank, null);
 });
+
+test('confirmation team comparison: confirmation %, cancelled %, COD to partial %', () => {
+  const day = { start: at(19, 0), end: at(20, 0) };
+  const docs = [
+    doc(1, at(19, 1), [entry('Asha', 'u1', 'partial_paid', at(19, 2), { amount: 200 })]),   // COD, paid part
+    doc(2, at(19, 1), [entry('Asha', 'u1', 'confirm', at(19, 2))]),                          // COD, confirmed
+    doc(3, at(19, 1), [entry('Asha', 'u1', 'confirm', at(19, 2))]),                          // prepaid, confirmed
+    doc(4, at(19, 1), [entry('Asha', 'u1', 'cancel', at(19, 2))]),                           // COD, cancelled
+    doc(5, at(19, 1), [entry('Asha', 'u1', 'dnp', at(19, 2))]),                              // no answer: not a decision
+  ];
+  const cod = new Map([[1, true], [2, true], [3, false], [4, true], [5, true]]);
+  const r = T.build({ range: day, prev: null, users, desk: T.fromDesk(docs), flow: T.fromFlow([], []), totals: new Map(), cod, open: [], now: at(19, 12) });
+  const m = r.departments.find((d) => d.key === 'confirmation').members.find((x) => x.name === 'Asha').conf;
+  assert.equal(m.decisions, 4);
+  assert.equal(m.confirmPct.n, 3); assert.equal(m.confirmPct.d, 4);                // 2 confirmed + 1 partial of 4 decided
+  assert.equal(m.cancelPct.n, 1); assert.equal(m.cancelPct.d, 4);
+  assert.equal(m.codPartialPct.n, 1); assert.equal(m.codPartialPct.d, 3);          // 1 partial of the 3 COD orders she decided
+  assert.equal(r.departments.find((d) => d.key === 'confirmation').team.conf.codPartialPct.d, 3);
+});

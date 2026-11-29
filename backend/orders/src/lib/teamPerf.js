@@ -140,17 +140,19 @@ function makeResolver(users) {
 const emptyStats = () => ({
   dnp: 0, confirm: 0, partial: 0, cancel: 0, slip: 0, packed: 0, handover: 0,
   late: { slip: 0, packed: 0, handover: 0 }, timed: { slip: 0, packed: 0, handover: 0 },
+  codDecided: 0, codPartial: 0, // COD orders this person decided, and how many of those paid part up front
   decisionMs: 0, decisionN: 0, valueWon: 0, collected: 0, days: new Set(), firstAt: null, lastAt: null, series: new Map(),
 });
 
 // bucketOf(ms) -> key used for the trend series
-function tally(events, decisions, range, resolve, totals, bucketOf) {
+function tally(events, decisions, range, resolve, totals, bucketOf, cod) {
   const by = new Map();
   const get = (id, name) => { const u = resolve(id, name); if (!by.has(u.id)) by.set(u.id, { user: u, s: emptyStats() }); return by.get(u.id).s; };
   for (const e of events) {
     if (!inRange(e.at, range)) continue;
     const s = get(e.id, e.name);
     s[e.kind]++;
+    if (cod && (e.kind === 'confirm' || e.kind === 'partial' || e.kind === 'cancel') && cod.get(e.orderId)) { s.codDecided++; if (e.kind === 'partial') s.codPartial++; }
     if (e.late !== null && e.late !== undefined && DISPATCH_KINDS.includes(e.kind)) { s.timed[e.kind]++; if (e.late) s.late[e.kind]++; }
     if ((e.kind === 'confirm' || e.kind === 'partial') && totals) s.valueWon += totals.get(e.orderId) || 0;
     if (e.kind === 'partial' && e.amount) s.collected += Number(e.amount) || 0;
@@ -293,14 +295,14 @@ function scopeInput(viewer, input) {
 function build(rawInput) {
   const viewer = rawInput.viewer && !isAdmin(rawInput.viewer) ? rawInput.viewer : null; // admins (no viewer) see everyone
   const input = viewer ? { ...rawInput, ...scopeInput(viewer, rawInput) } : rawInput;
-  const { range, prev, users, totals = new Map(), open = [], dispatchConfig = DP.DEFAULT_DISPATCH_CONFIG, now = new Date() } = input;
+  const { range, prev, users, totals = new Map(), cod = null, open = [], dispatchConfig = DP.DEFAULT_DISPATCH_CONFIG, now = new Date() } = input;
   const events = [...input.desk.events, ...input.flow.events];
   const assigns = [...(input.desk.assigns || []), ...(input.flow.assigns || [])];
   const decisions = [...input.desk.decisions, ...input.flow.decisions];
   const plan = bucketPlan(range);
   const resolve = makeResolver(users);
-  const cur = tally(events, decisions, range, resolve, totals, plan.of);
-  const old = prev ? tally(events, decisions, prev, resolve, totals, () => '') : new Map();
+  const cur = tally(events, decisions, range, resolve, totals, plan.of, cod);
+  const old = prev ? tally(events, decisions, prev, resolve, totals, () => '', cod) : new Map();
   const taskCur = taskBook(events, assigns, open, range, resolve, dispatchConfig, now);
   const taskOld = prev ? taskBook(events, assigns, open, prev, resolve, dispatchConfig, now) : null;
 
@@ -334,6 +336,7 @@ function build(rawInput) {
       dnp: c.dnp, confirmed: c.confirm, partial: c.partial, cancelled: c.cancel, slip: c.slip, packed: c.packed, handover: c.handover,
       calls: callsOf(c), dispatchWork: dispatchOf(c), total: totalOf(c),
       decisions: decisionsN, winRate: ratio(c.confirm + c.partial, decisionsN),
+      codDecided: c.codDecided, codPartial: c.codPartial,
       pickupRate: ratio(decisionsN, callsOf(c)), // calls that ended in a decision rather than "did not pick up"
       avgDecisionMs: c.decisionN ? c.decisionMs / c.decisionN : null, decisionN: c.decisionN,
       valueWon: Math.round(c.valueWon), collected: Math.round(c.collected),
@@ -347,18 +350,6 @@ function build(rawInput) {
     };
   }).filter((p) => p.active || p.total > 0 || p.prev.total > 0 || p.tasks.due > 0 || p.tasks.assigned > 0)
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-
-  // ---- departments: who is doing best inside the Confirmation team and the Dispatch team
-  // Members are ranked by score, then by how many tasks were due. A person with nothing due is listed but not ranked. A restricted viewer gets no ranking (they see only themselves).
-  const departments = DEPARTMENTS.map((d) => {
-    const members = people.map((p) => ({ p, s: p.tasks.departments[d.key] }))
-      .filter(({ p, s }) => s.due > 0 || s.assigned > 0 || s.toDo > 0 || (p.active && rolesOf(p).includes(d.role)))
-      .map(({ p, s }) => ({ id: p.id, name: p.name, role: p.role, roles: p.roles, active: p.active, ...s }))
-      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.due - a.due || a.name.localeCompare(b.name));
-    let rank = 0; let last = null;
-    members.forEach((m, i) => { if (m.score == null || viewer) { m.rank = null; return; } const k = `${m.score}|${m.due}`; if (k !== last) { rank = i + 1; last = k; } m.rank = rank; });
-    return { key: d.key, label: d.label, team: teamDept(taskCur, d), prev: taskOld ? teamDept(taskOld, d) : null, members };
-  });
 
   // ---- team totals (current and previous window)
   const sumOf = (rows, pick) => rows.reduce((n, r) => n + pick(r), 0);
@@ -375,6 +366,7 @@ function build(rawInput) {
       avgDecisionMs: dn ? sumOf(rows, (s) => s.decisionMs) / dn : null,
       valueWon: Math.round(sumOf(rows, (s) => s.valueWon)), collected: Math.round(sumOf(rows, (s) => s.collected)),
       onTime: ratio(timed - late, timed), late,
+      codDecided: sumOf(rows, (s) => s.codDecided), codPartial: sumOf(rows, (s) => s.codPartial),
       active: rows.filter((s) => totalOf(s) > 0).length,
     };
   };
@@ -382,6 +374,25 @@ function build(rawInput) {
   const teamPrev = prev ? teamFrom(old) : null;
   team.tasks = teamTasks(taskCur); team.tasksPrev = taskOld ? teamTasks(taskOld) : null;
   team.members = people.filter((p) => p.active && !isAdmin(p)).length;
+
+  // ---- departments: who is doing best inside the Confirmation team and the Dispatch team
+  // Members are ranked by score, then by how many tasks were due. A person with nothing due is listed but not ranked. A restricted viewer gets no ranking (they see only themselves).
+  // The Confirmation team's head-to-head numbers (same definitions as the Order funnel):
+  //   Confirmation % = orders won (confirmed or partial paid) / orders decided      Cancelled % = cancelled / orders decided
+  //   COD to Partial % = COD orders that paid part up front / COD orders decided
+  const confOf = (x) => ({
+    decisions: x.decisions, confirmed: x.confirmed, partial: x.partial, cancelled: x.cancelled, codDecided: x.codDecided, codPartial: x.codPartial,
+    confirmPct: ratio(x.confirmed + x.partial, x.decisions), cancelPct: ratio(x.cancelled, x.decisions), codPartialPct: ratio(x.codPartial, x.codDecided),
+  });
+  const departments = DEPARTMENTS.map((d) => {
+    const members = people.map((p) => ({ p, s: p.tasks.departments[d.key] }))
+      .filter(({ p, s }) => s.due > 0 || s.assigned > 0 || s.toDo > 0 || (p.active && rolesOf(p).includes(d.role)))
+      .map(({ p, s }) => ({ id: p.id, name: p.name, role: p.role, roles: p.roles, active: p.active, ...s, ...(d.key === 'confirmation' ? { conf: confOf(p) } : {}) }))
+      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.due - a.due || a.name.localeCompare(b.name));
+    let rank = 0; let last = null;
+    members.forEach((m, i) => { if (m.score == null || viewer) { m.rank = null; return; } const k = `${m.score}|${m.due}`; if (k !== last) { rank = i + 1; last = k; } m.rank = rank; });
+    return { key: d.key, label: d.label, team: { ...teamDept(taskCur, d), ...(d.key === 'confirmation' ? { conf: confOf(team) } : {}) }, prev: taskOld ? teamDept(taskOld, d) : null, members };
+  });
 
   // ---- trend: one point per hour (single day) or per day
   const trend = plan.keys.map((k) => ({ key: k, label: plan.label(k), won: 0, dnp: 0, cancelled: 0, dispatch: 0 }));

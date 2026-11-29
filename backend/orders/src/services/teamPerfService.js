@@ -4,6 +4,7 @@ const { DeskOrder, FlowEvent, OrderFlow, ShopifyOrder, StaffUser } = require('..
 const { resolveWindow } = require('../lib/windows');
 const { fmtDate } = require('../lib/istTime');
 const T = require('../lib/teamPerf');
+const { isCod } = require('../lib/funnel');
 const desk = require('./deskService');
 const { rolesOf } = require('../lib/staffAuth');
 
@@ -28,14 +29,14 @@ async function report(q = {}, now = new Date(), viewer = null) {
   ]);
 
   const fromDesk = T.fromDesk(deskDocs, deskConfig);
-  const ids = [...new Set(fromDesk.events.filter((e) => e.kind === 'confirm' || e.kind === 'partial').map((e) => e.orderId))];
-  const totals = new Map();
-  if (ids.length) for (const s of await ShopifyOrder.find({ orderId: { $in: ids } }).select('orderId total').lean()) totals.set(s.orderId, s.total || 0);
+  const ids = [...new Set(fromDesk.events.filter((e) => e.kind === 'confirm' || e.kind === 'partial' || e.kind === 'cancel').map((e) => e.orderId))];
+  const totals = new Map(); const cod = new Map(); // cod: which of those orders were cash on delivery (same rule as the Order funnel)
+  if (ids.length) for (const s of await ShopifyOrder.find({ orderId: { $in: ids } }).select('orderId total financialStatus paymentGateways').lean()) { totals.set(s.orderId, s.total || 0); cod.set(s.orderId, isCod(s)); }
 
   const out = T.build({
     range: w, prev: w.prev,
     users: users.map((u) => ({ id: String(u._id), name: u.name, role: u.role, roles: rolesOf(u), active: u.active !== false })),
-    desk: fromDesk, flow: T.fromFlow(flowEvents, flowDecisions), totals, open, dispatchConfig, now, viewer,
+    desk: fromDesk, flow: T.fromFlow(flowEvents, flowDecisions), totals, cod, open, dispatchConfig, now, viewer,
   });
   return {
     ...out,
