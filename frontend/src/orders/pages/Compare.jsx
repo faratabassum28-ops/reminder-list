@@ -41,22 +41,33 @@ function aggregate(blocks) {
 }
 
 // Loads both workspaces at once. One failing (Atwaa not connected yet, say) never blocks the other.
+// The data is stored together with the period it was loaded for: after a switch, old data is never shown under the new period.
 function useBoth(gran) {
-  const [st, setSt] = useState({ loading: true, res: {} });
-  const [tick, setTick] = useState(0);
+  const [st, setSt] = useState({ gran: null, res: {} });
   useEffect(() => {
     let live = true;
-    const go = (quiet) => {
-      if (!quiet) setSt((s) => ({ ...s, loading: true }));
-      Promise.all(BRANDS2.map((b) => fetchFor(b.id, '/trends/overview', { granularity: gran }).then((data) => [b.id, { data }], (e) => [b.id, { error: e.message }])))
-        .then((pairs) => { if (live) setSt({ loading: false, res: Object.fromEntries(pairs) }); });
-    };
-    go(false);
-    const on = () => go(true);
+    const go = () => Promise.all(BRANDS2.map((b) => fetchFor(b.id, '/trends/overview', { granularity: gran }).then((data) => [b.id, { data }], (e) => [b.id, { error: e.message }])))
+      .then((pairs) => { if (live) setSt({ gran, res: Object.fromEntries(pairs) }); });
+    go();
+    const on = () => go(); // new data landed: refresh quietly, no loading screen
     window.addEventListener('data-updated', on);
     return () => { live = false; window.removeEventListener('data-updated', on); };
-  }, [gran, tick]);
-  return { ...st, reload: () => setTick((t) => t + 1) };
+  }, [gran]);
+  const fresh = st.gran === gran;
+  return { loading: !fresh, res: fresh ? st.res : {} };
+}
+
+// Placeholder shown while a period is loading: same shape as the real page, so nothing jumps.
+function Skeleton({ view }) {
+  const box = (h, k) => <div key={k} className="card cmp-sk" style={{ height: h }}><i /><i /><i /></div>;
+  return (
+    <div className="cmp-loading" role="status" aria-live="polite" aria-label={`Loading ${view.label.toLowerCase()} comparison`}>
+      <div className="cmp-loadmsg"><span className="cmp-spin" />Loading {view.label.toLowerCase()} comparison…</div>
+      <div className="cmp-now">{[1, 2, 3].map((k) => box(130, k))}</div>
+      <div className="card cmp-sk" style={{ height: 300, marginTop: 18 }}><i /><i /><i /><i /><i /></div>
+      <div className="two" style={{ marginTop: 18 }}>{[1, 2, 3, 4].map((k) => box(260, k))}</div>
+    </div>
+  );
 }
 
 const tickFmt = (f) => (v) => (f === 'pct' ? `${v}%` : f === 'inr' ? (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`) : v);
@@ -200,8 +211,10 @@ export default function Compare() {
   useEffect(() => { try { localStorage.setItem('oa-compare-gran', gran); } catch (e) { /* not remembered */ } }, [gran]);
   const view = VIEWS[gran];
   const { loading, res } = useBoth(gran);
+  const busy = loading;
 
   const m = useMemo(() => {
+    if (loading) return null;
     const pts = (id) => (res[id] && res[id].data ? res[id].data.points : []);
     const byKey = (id) => new Map(pts(id).map((p) => [p.key, p]));
     const maps = { mysoul: byKey('mysoul'), atwaa: byKey('atwaa') };
@@ -227,7 +240,7 @@ export default function Compare() {
       prev: prevKey ? { m: pick('mysoul', prevKey), b: pick('atwaa', prevKey) } : null,
       start: (res.mysoul && res.mysoul.data && res.mysoul.data.start) || (res.atwaa && res.atwaa.data && res.atwaa.data.start),
     };
-  }, [res, mode, gran]);
+  }, [res, mode, gran, loading]);
 
   const errs = BRANDS2.filter((b) => res[b.id] && res[b.id].error);
   const none = m && m.all.m.total === 0 && m.all.a.total === 0;
@@ -235,21 +248,21 @@ export default function Compare() {
     <>
       <div className="topbar">
         <div className="seg" role="tablist" aria-label="Comparison period">
-          {Object.entries(VIEWS).map(([k, v]) => <button key={k} className={gran === k ? 'on' : ''} onClick={() => setGran(k)}>{v.label}<small> · {v.span.replace('Last ', '')}</small></button>)}
+          {Object.entries(VIEWS).map(([k, v]) => <button key={k} className={gran === k ? 'on' : ''} aria-pressed={gran === k} onClick={() => setGran(k)}>{v.label}<small> · {v.span.replace('Last ', '')}</small></button>)}
         </div>
         <ModeTabs value={mode} onChange={setMode} />
-        <span className="range">{m && m.start ? <><b>{view.span}</b> from {fmtShort(m.start, { day: 'numeric', month: 'short', year: 'numeric' })} (IST)</> : ''}</span>
+        <span className="range">{busy ? <span className="cmp-spin sm" /> : null}{m && m.start ? <><b>{view.span}</b> from {fmtShort(m.start, { day: 'numeric', month: 'short', year: 'numeric' })} (IST)</> : ''}</span>
         <span className="grow" />
         <span className="cmp-key">{BRANDS2.map((b) => <span key={b.id}><i style={{ background: b.color }} />{b.short}</span>)}</span>
       </div>
       <div className="page">
         <h1>MySoulOrders vs Atwaa Orders</h1>
         <p className="lede">Both workspaces, counted the same way (by order date, IST) and shown {gran === 'daily' ? 'day by day' : gran === 'weekly' ? 'week by week (Mon–Sun)' : gran === 'monthly' ? 'month by month' : 'year by year'}. Pick a payment mode above to compare only that mode. Hover a chart point or a percentage to see the count behind it.</p>
-        {loading && !m && <div className="empty">Loading…</div>}
-        {errs.map((b) => <div key={b.id} className="banner err">{b.short} could not be loaded: {res[b.id].error}</div>)}
+        {loading && <Skeleton view={view} />}
+        {!loading && errs.map((b) => <div key={b.id} className="banner err">{b.short} could not be loaded: {res[b.id].error}</div>)}
         {!loading && !m && !errs.length && <div className="banner">No data yet.</div>}
-        {m && (
-          <>
+        {m && !loading && (
+          <div className="cmp-fade" key={gran}>
             {none && <div className="banner">No orders in either workspace for this period yet.</div>}
             <h2 className="sect">{view.now}, head to head</h2>
             <NowCards view={view} last={m.last} prev={m.prev} />
@@ -277,7 +290,7 @@ export default function Compare() {
 
             <h2 className="sect">Every {view.unit}, in numbers</h2>
             <PeriodTable rows={m.rows} view={view} />
-          </>
+          </div>
         )}
       </div>
     </>
