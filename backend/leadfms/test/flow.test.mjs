@@ -20,10 +20,6 @@ const sheet = await open((req, res) => { res.setHeader("content-type", "applicat
   res.end(JSON.stringify({ ok: true, rows })); });
 
 // ---- fake AiSensy ----
-// ---- fake booking sheet (the New Order FMS Apps Script) ----
-const BH = ["Timestamp", "Name", "Email", "Phone", "Program", "Amount", "Paid Through"];
-let brows = [BH], bmode = "ok"; const bseen = [];
-const bsheet = await open((req, res) => { bseen.push(req.url); res.setHeader("content-type", "application/json"); res.end(JSON.stringify(bmode === "ok" ? { ok: true, tab: "All New Booking", rows: brows } : { ok: false, error: "Wrong secret key" })); });
 const sent = []; let mode = "ok";
 const ai = await open((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
   const j = JSON.parse(b); sent.push(j);
@@ -165,44 +161,6 @@ await t("workshop days: Settings -> Workshops decides days and follow-ups per da
   assert.deepEqual([out.filter((x) => x === "A").length, out.filter((x) => x === "B").length, out.filter((x) => x === "C").length], [50, 25, 25]);
 });
 
-console.log("New bookings -> FU1");
-const BM = await import(B + "/utils/bookingSync.js");
-const brow = (minsAgo, name, phone, prog = "Tarot - Mastery", amt = "11,999", via = "Razorpay", email = "") => [dmy(new Date(Date.now() - minsAgo * 6e4)), name, email, phone, prog, amt, via];
-await S.setCfg({ ...(await S.getCfg()), bookingUrl: `http://127.0.0.1:${bsheet.address().port}/exec`, bookingFrom: "", aisensy: { ...(await S.getCfg()).aisensy, enabled: false } });
-brows.push(brow(60 * 24 * 400, "Ancient Order", "9000000777")); // history: must never import
-await t("first run only ARMS the import — thousands of old orders never flood in", async () => {
-  const r = await BM.syncBookings(); assert.equal(r.armed, true); assert.ok((await S.getCfg()).bookingFrom); assert.equal(await Lead.countDocuments({ source: "booking" }), 0);
-});
-await t("a booking made after connecting becomes a PAID lead in FU1, due now", async () => {
-  await S.setCfg({ ...(await S.getCfg()), bookingFrom: new Date(Date.now() - 3600_000).toISOString() });
-  brows.push(brow(5, "Rumneek Arora", "9910630650"));
-  const r = await BM.syncBookings(); assert.equal(r.added, 1);
-  const l = await Lead.findOne({ phone10: "9910630650" }); assert.equal(l.source, "booking"); assert.equal(l.paid, true); assert.equal(l.paidAmount, 11999); assert.equal(l.workshop, "Tarot - Mastery"); assert.equal(l.payMethod, "Razorpay");
-  assert.ok(Math.abs(l.fus[0].planned - Date.now()) < 30_000, "FU1 not due now"); assert.equal(l.fus.length, 3);
-  assert.equal(await Lead.countDocuments({ phone10: "9000000777" }), 0);
-});
-await t("the same booking is never applied twice (1-minute re-read)", async () => { const r = await BM.syncBookings(); assert.equal(r.added, 0); assert.equal(await Lead.countDocuments({ phone10: "9910630650" }), 1); assert.equal((await Lead.findOne({ phone10: "9910630650" })).paidAmount, 11999); });
-await t("91-prefixed phone, 6000 amount, new person", async () => { brows.push(brow(2, "Hiral Patel", "919769363794", "Tarot - Diploma", "6999")); const r = await BM.syncBookings(); assert.equal(r.added, 1); const l = await Lead.findOne({ phone10: "9769363794" }); assert.equal(l.paidAmount, 6999); assert.equal(l.workshop, "Tarot - Diploma"); });
-await t("an existing lead who books is marked Paid and pulled to FU1 (no duplicate)", async () => {
-  const ex = await Lead.findOne({ phone10: "9876543210" }); ex.fus[0].planned = new Date(Date.now() + 5 * 864e5); ex.fus[0].actual = undefined; ex.markModified("fus"); await ex.save();
-  const n = await Lead.countDocuments(); brows.push(brow(1, "Priya S", "9876543210", "Tarot - Mastery", "6000", "UPI"));
-  const r = await BM.syncBookings(); assert.equal(r.matched, 1); assert.equal(r.added, 0); assert.equal(await Lead.countDocuments(), n);
-  const l = await Lead.findOne({ phone10: "9876543210" }); assert.equal(l.paid, true); assert.equal(l.paidAmount, 6000); assert.ok(Math.abs(l.fus[0].planned - Date.now()) < 30_000, "FU1 not pulled to now"); assert.ok(l.trail.some((x) => /Booking received/.test(x.text)));
-});
-await t("a lead whose FU1 is already done keeps it (only marked Paid)", async () => {
-  const ex = await Lead.findOne({ phone10: "9111111111" }); ex.fus[0].actual = new Date(); ex.fus[0].status = "Connected"; ex.markModified("fus"); const planned = +ex.fus[0].planned; await ex.save();
-  brows.push(brow(1, "A", "9111111111", "Tarot", "6000")); await BM.syncBookings(); const l = await Lead.findOne({ phone10: "9111111111" }); assert.equal(l.paid, true); assert.equal(+l.fus[0].planned, planned);
-});
-await t("the script is asked only for recent rows (fast with thousands of old orders)", async () => assert.ok(bseen.some((u) => /since=\d+/.test(u))));
-await t("a failing booking sheet is reported, not crashed; the next minute recovers", async () => {
-  bmode = "bad"; await assert.rejects(() => BM.syncBookings(), /secret key/); const st = await BM.bookingStatus(); assert.equal(st.ok, false);
-  bmode = "ok"; brows.push(brow(0, "After Outage", "9777777777")); const r = await BM.syncBookings(); assert.equal(r.added, 1); assert.equal((await BM.bookingStatus()).ok, true);
-});
-await t("runSync imports leads AND bookings together; a lead-sheet failure does not block bookings", async () => {
-  brows.push(brow(0, "Together", "9888880001")); const c = await S.getCfg(); await S.setCfg({ ...c, sheetUrl: "http://127.0.0.1:1/exec" });
-  await assert.rejects(() => SS.runSync()); assert.ok(await Lead.findOne({ phone10: "9888880001" })); await S.setCfg(c);
-});
-
 console.log("Real-sheet columns: WhatsApp Link, Msg Sent, write-back");
 const row = (name, phone, extra = {}) => { const r = [dmy(new Date()), name, "", phone, "", "Meera", "", "", "", "", "", "", ""]; Object.entries(extra).forEach(([k, v]) => (r[HEAD.indexOf(k)] = v)); return r; };
 await S.setCfg({ ...(await S.getCfg()), aisensy: { ...(await S.getCfg()).aisensy, enabled: true, trigger: "arrival", communityLink: "https://default.example/group" } });
@@ -279,6 +237,21 @@ console.log("Day 2 connected -> Day 3 is live");
   await t("missing Join Session text -> skipped", async () => { await D({ sessionText: "" }); const m = await mk("d2-test-3", "9555555563"); const b = sent.length; const x = await W.sendDay2(m._id, { now: at("17:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
   await t("cleanD2 validation", async () => { assert.throws(() => W.cleanD2({ enabled: true }), /campaign name/); assert.throws(() => W.cleanD2({ from: "18:00", cutoff: "16:00" }), /later than/); assert.throws(() => W.cleanD2({ mediaUrl: "x" }), /https/); });
   await S.setCfg(base);
+}
+
+console.log("Daily share must not undo an attendance upload");
+{
+  const today = new Date(); const plan = () => [{ planned: new Date(), skipped: false }];
+  const mk = (k, ph, by, to) => Lead.create({ key: k, name: k, phone: ph, ts: new Date(), source: "manual", day1: true, d1Assigned: to, d1By: by, d1Fus: plan() });
+  const a1 = await mk("share-a1", "9444400001", "paste", "Dolly"), a2 = await mk("share-a2", "9444400002", "paste", "Dolly"), a3 = await mk("share-a3", "9444400003", "paste", "Dolly");
+  const au = await mk("share-au", "9444400004", "auto", "Dolly");
+  const off = await mk("share-off", "9444400005", "paste", "Gone");
+  await t("hand-dealt (paste) Day 1 calls stay with their caller", async () => {
+    await S.spreadToday(["Dolly", "Meera"]);
+    for (const l of [a1, a2, a3]) { const d = await Lead.findById(l._id); assert.equal(d.d1Assigned, "Dolly"); assert.equal(d.d1By, "paste"); }
+  });
+  await t("an auto-assigned call may still move to balance the day", async () => { const d = await Lead.findById(au._id); assert.ok(["Dolly", "Meera"].includes(d.d1Assigned)); });
+  await t("a pasted call whose owner is off today moves to someone who is working", async () => { const d = await Lead.findById(off._id); assert.ok(["Dolly", "Meera"].includes(d.d1Assigned)); });
 }
 
 console.log(`\n${n} checks passed`);

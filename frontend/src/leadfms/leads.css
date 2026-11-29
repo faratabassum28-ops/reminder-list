@@ -463,3 +463,15 @@
 .leadfms-scope .ld-prog > i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
 .leadfms-scope .ld-howto { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13.5px; line-height: 1.5; }
 .leadfms-scope .ld-howto ul, .leadfms-scope .ld-howto ol { margin: 4px 0 10px; padding-left: 20px; }
+
+/* ---- Day attendance upload: a simple top-to-bottom flow ---- */
+.leadfms-scope .ld-flow-title { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; font-size: 16px; }
+.leadfms-scope .ld-step { margin-top: 14px; padding: 14px 16px; background: var(--panel-alt, var(--panel)); border: 1px solid var(--line); border-radius: var(--radius); }
+.leadfms-scope .ld-step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 15px; }
+.leadfms-scope .ld-step-n { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; flex: none; }
+.leadfms-scope .ld-bigdrop { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 16px; border: 2px dashed var(--line-strong); border-radius: var(--radius); background: var(--panel); text-align: center; }
+.leadfms-scope .ld-bigdrop:hover { border-color: var(--accent); }
+.leadfms-scope .ld-example { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }
+.leadfms-scope .ld-mini { border-collapse: collapse; font-size: 13px; width: 160px; }
+.leadfms-scope .ld-mini th, .leadfms-scope .ld-mini td { border: 1px solid var(--line-strong); padding: 3px 10px; text-align: left; }
+.leadfms-scope .ld-mini th { background: var(--panel); }
