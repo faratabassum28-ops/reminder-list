@@ -9,6 +9,7 @@ const { DAY, fmtDate, istParts } = require('./istTime');
 const DP = require('./dispatch');
 const DK = require('./desk');
 const { rolesOf, isAdmin } = require('./staffAuth');
+const { deferAfterHours } = require('./afterHours');
 
 const HOUR = 3600 * 1000;
 const CALL_KINDS = ['dnp', 'confirm', 'partial', 'cancel'];
@@ -23,6 +24,21 @@ const graceFor = (stage) => (stage === 'dispatch' ? 0 : GRACE_MS);
 const LATE_CREDIT = 0.5;
 const gradeOf = (score) => (score == null ? 'none' : score >= 90 ? 'excellent' : score >= 75 ? 'good' : score >= 50 ? 'fair' : 'poor');
 const scoreOf = (onTime, late, due) => (due ? Math.round(((onTime + LATE_CREDIT * late) / due) * 100) : null);
+// The "area" of a task = which step it is due in. Used for the per-person breakdown on the Team performance page.
+const AREAS = [
+  ['FU1', 'FU1 call'], ['FU2', 'FU2 call'], ['FU3', 'FU3 call'], ['Day 1', 'Pending Day 1 call'], ['Day 2', 'Pending Day 2 call'], ['Day 3', 'Pending Day 3 call'],
+  ['slip', 'Packing slip'], ['manifest', 'Manifest / AWB'], ['packed', 'Packed'], ['handover', 'Courier handover'], ['other', 'Other'],
+];
+const AREA_LABEL = Object.fromEntries(AREAS);
+const areaKey = (a) => (AREA_LABEL[a] ? a : 'other');
+// an open order's area: the call it is waiting for, or the dispatch step it is on
+// Departments: which team a task belongs to is decided by its AREA, not by the person's role, so it also works for staff who hold the Admin role.
+const DEPARTMENTS = [
+  { key: 'confirmation', label: 'Confirmation team', role: 'confirmation', areas: ['FU1', 'FU2', 'FU3', 'Day 1', 'Day 2', 'Day 3'] },
+  { key: 'dispatch', label: 'Dispatch team', role: 'packing', areas: ['slip', 'manifest', 'packed', 'handover'] },
+];
+const deptOfStage = (stage) => (stage === 'dispatch' ? 'dispatch' : stage === 'confirm' || stage === 'pending' ? 'confirmation' : null);
+const areaOfOpen = (d) => (d.stage === 'dispatch' ? areaKey((d.dq && d.dq.step) || 'slip') : areaKey(DK.fuLabel(d)));
 // Lines in an order's history that hand an order to a person, with the name they carry.
 const ASSIGN_LINES = [/^Assigned to (.+?) \(auto\)$/, /^Assigned to (.+?) by .+$/, /^(.+) took this order$/, /^Re-shared to (.+?) by .+$/];
 const assignedTo = (label) => { for (const re of ASSIGN_LINES) { const m = re.exec(String(label || '')); if (m) return m[1].trim(); } return null; };
@@ -54,18 +70,18 @@ function fromDesk(docs, cfg = DK.DEFAULT_CONFIG) {
     const dq = d.dq || {};
     let firstDecision = null;
     // when the call the order is waiting for is due: FU1 counts from the order time, each next one from the previous "no answer"
-    let due = d.orderAt ? new Date(d.orderAt).getTime() + (ch[0] || 0) * HOUR : null;
+    let due = d.orderAt ? deferAfterHours(new Date(new Date(d.orderAt).getTime() + (ch[0] || 0) * HOUR)).getTime() : null; // same 7 PM rule as the queue
     const log = [...(d.log || [])].sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of log) {
       const at = new Date(e.at).getTime();
       if (e.action === 'assign') { const who = assignedTo(e.label); if (who) assigns.push({ at, name: who, orderId: d.orderId, stage: e.stage || null }); continue; }
-      if (e.action === 'restore') { due = at; continue; }
+      if (e.action === 'restore') { due = deferAfterHours(new Date(at)).getTime(); continue; }
       const kind = DESK_ACTION[e.action];
       const before = due; // the deadline of the call this entry answers
       if (kind === 'dnp') {
         const fu = /^FU(\d)$/.exec(e.fu || ''); const day = /^Day (\d)$/.exec(e.fu || '');
-        if (fu) { const n = Number(fu[1]); due = n < 3 ? at + (ch[n] || 0) * HOUR : at + (ph[0] || 0) * HOUR; }
-        else if (day) { const n = Number(day[1]); due = n < 3 ? at + (ph[n] || 0) * HOUR : null; }
+        if (fu) { const n = Number(fu[1]); due = deferAfterHours(new Date(n < 3 ? at + (ch[n] || 0) * HOUR : at + (ph[0] || 0) * HOUR)).getTime(); }
+        else if (day) { const n = Number(day[1]); due = n < 3 ? deferAfterHours(new Date(at + (ph[n] || 0) * HOUR)).getTime() : null; }
         else due = null;
       }
       if (!isHuman(e.by, e.byId)) { if (kind === 'confirm' || kind === 'partial' || kind === 'cancel') due = null; continue; }
@@ -77,7 +93,7 @@ function fromDesk(docs, cfg = DK.DEFAULT_CONFIG) {
       }
       if (!kind) continue;
       const taskDue = CALL_KINDS.includes(kind) ? before : null;
-      events.push({ at, id: e.byId || null, name: e.by, kind, orderId: d.orderId, late: null, due: taskDue, amount: e.amount });
+      events.push({ at, id: e.byId || null, name: e.by, kind, orderId: d.orderId, late: null, due: taskDue, amount: e.amount, area: CALL_KINDS.includes(kind) ? areaKey(e.fu) : kind });
       if (kind !== 'dnp') due = null;
       if ((kind === 'confirm' || kind === 'partial' || kind === 'cancel') && !firstDecision) firstDecision = { at, id: e.byId || null, name: e.by };
     }
@@ -85,7 +101,7 @@ function fromDesk(docs, cfg = DK.DEFAULT_CONFIG) {
     for (const [step, kind] of [['slip', 'slip'], ['packed', 'packed'], ['handover', 'handover']]) {
       const s = dq[step];
       if (!s || !s.at || !isHuman(s.byName, s.byId)) continue;
-      events.push({ at: new Date(s.at).getTime(), id: s.byId || null, name: s.byName, kind, orderId: d.orderId, late: typeof s.late === 'boolean' ? s.late : null, due: s.dueAt ? new Date(s.dueAt).getTime() : null });
+      events.push({ at: new Date(s.at).getTime(), id: s.byId || null, name: s.byName, kind, orderId: d.orderId, late: typeof s.late === 'boolean' ? s.late : null, due: s.dueAt ? new Date(s.dueAt).getTime() : null, area: kind });
     }
   }
   return { events, decisions, assigns };
@@ -173,19 +189,20 @@ function bucketPlan(range) {
 // A task is one piece of work with a deadline: a follow-up call (FU1-3, Day 1-3) or a dispatch step (slip, packed, handover).
 // "Due in the period" = tasks whose deadline falls in it. Each is on time, late (done after it turned overdue) or missed (still not done and overdue).
 // Done tasks belong to the person who did them; tasks still open belong to the person they are assigned to (or to nobody).
-const blankTasks = () => ({ user: null, assigned: 0, onTime: 0, late: 0, missed: 0, toDo: 0 });
+const blankTasks = () => ({ user: null, assigned: 0, assignedBy: {}, onTime: 0, late: 0, missed: 0, toDo: 0, areas: {} });
+const bump = (row, area, field) => { const a = row.areas[area] || (row.areas[area] = { onTime: 0, late: 0, missed: 0, toDo: 0 }); a[field]++; };
 function taskBook(events, assigns, open, range, resolve, dispatchConfig, now) {
-  const by = new Map(); const nobody = { missed: 0, toDo: 0 };
-  // Admins are not scored: nothing they do or hold counts as a task for anyone (get() returns null for them).
-  const get = (id, name) => { const u = resolve(id, name); if (isAdmin(u)) return null; if (!by.has(u.id)) by.set(u.id, { ...blankTasks(), user: u }); return by.get(u.id); };
+  const by = new Map(); const nobody = { missed: 0, toDo: 0, areas: {} };
+  // Everyone who does or holds a task is scored, admins included (on many teams the people working the queue have the admin role).
+  const get = (id, name) => { const u = resolve(id, name); if (!by.has(u.id)) by.set(u.id, { ...blankTasks(), user: u }); return by.get(u.id); };
   for (const e of events) {
     if (e.due == null || !inRange(e.due, range)) continue;
     const j = judge(e);
     if (!j) continue;
     const row = get(e.id, e.name);
-    if (row) row[j === 'on' ? 'onTime' : 'late']++;
+    if (row) { const f = j === 'on' ? 'onTime' : 'late'; row[f]++; bump(row, areaKey(e.area || e.kind), f); }
   }
-  for (const a of assigns) if (inRange(a.at, range)) { const row = get(null, a.name); if (row) row.assigned++; }
+  for (const a of assigns) if (inRange(a.at, range)) { const row = get(null, a.name); if (row) { row.assigned++; const dk = deptOfStage(a.stage); if (dk) row.assignedBy[dk] = (row.assignedBy[dk] || 0) + 1; } }
   const nowMs = now.getTime();
   for (const d of open) {
     let due = null;
@@ -194,9 +211,24 @@ function taskBook(events, assigns, open, range, resolve, dispatchConfig, now) {
     if (due == null || !inRange(due, range)) continue;
     const bucket = nowMs > due + graceFor(d.stage) ? 'missed' : 'toDo';
     const row = d.assignee && d.assignee.id ? get(String(d.assignee.id), d.assignee.name) : null;
-    if (row) row[bucket]++; else nobody[bucket]++; // an order held by an admin, or by nobody, counts against the team only
+    if (row) { row[bucket]++; bump(row, areaOfOpen(d), bucket); } else { nobody[bucket]++; bump(nobody, areaOfOpen(d), bucket); } // an order held by an admin, or by nobody, counts against the team only
   }
   return { by, nobody };
+}
+// one row per area that has any task, in a fixed order; keys = limit to some areas
+function areaRows(areas, keys) {
+  return AREAS.filter(([k]) => areas[k] && (!keys || keys.includes(k))).map(([k, label]) => {
+    const a = areas[k]; const d = a.onTime + a.late + a.missed;
+    return { key: k, label, due: d, done: a.onTime + a.late, onTime: a.onTime, late: a.late, missed: a.missed, toDo: a.toDo, score: scoreOf(a.onTime, a.late, d) };
+  });
+}
+// totals over some areas -> the same shape as a person's task stats
+function deptStats(areas, keys, assigned) {
+  const rows = areaRows(areas, keys);
+  const sum = (f) => rows.reduce((n, r) => n + r[f], 0);
+  const onTime = sum('onTime'); const late = sum('late'); const missed = sum('missed'); const due = onTime + late + missed;
+  const score = scoreOf(onTime, late, due);
+  return { assigned, due, done: onTime + late, onTime, late, missed, toDo: sum('toDo'), doneRate: ratio(onTime + late, due), score, grade: gradeOf(score), areas: rows };
 }
 function taskStats(t) {
   const x = t || blankTasks();
@@ -205,7 +237,18 @@ function taskStats(t) {
     assigned: x.assigned, due, onTime: x.onTime, late: x.late, missed: x.missed, toDo: x.toDo,
     done: x.onTime + x.late, doneRate: ratio(x.onTime + x.late, due), onTimeRate: ratio(x.onTime, due),
     score: scoreOf(x.onTime, x.late, due), grade: gradeOf(scoreOf(x.onTime, x.late, due)),
+    areas: areaRows(x.areas),
+    // the same numbers split by team (Confirmation / Dispatch), worked out from the areas
+    departments: Object.fromEntries(DEPARTMENTS.map((d) => [d.key, deptStats(x.areas, d.areas, x.assignedBy[d.key] || 0)])),
   };
+}
+// Every area's counts added up across the whole team (people and orders held by nobody), per department
+function teamDept(book, d) {
+  const areas = {}; let assigned = 0;
+  const add = (src) => { for (const [k, v] of Object.entries(src || {})) { const a = areas[k] || (areas[k] = { onTime: 0, late: 0, missed: 0, toDo: 0 }); a.onTime += v.onTime; a.late += v.late; a.missed += v.missed; a.toDo += v.toDo; } };
+  for (const v of book.by.values()) { add(v.areas); assigned += v.assignedBy[d.key] || 0; }
+  add(book.nobody.areas);
+  return deptStats(areas, d.areas, assigned);
 }
 function teamTasks(book) {
   const sum = (k) => [...book.by.values()].reduce((n, v) => n + v[k], 0);
@@ -305,6 +348,18 @@ function build(rawInput) {
   }).filter((p) => p.active || p.total > 0 || p.prev.total > 0 || p.tasks.due > 0 || p.tasks.assigned > 0)
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 
+  // ---- departments: who is doing best inside the Confirmation team and the Dispatch team
+  // Members are ranked by score, then by how many tasks were due. A person with nothing due is listed but not ranked. A restricted viewer gets no ranking (they see only themselves).
+  const departments = DEPARTMENTS.map((d) => {
+    const members = people.map((p) => ({ p, s: p.tasks.departments[d.key] }))
+      .filter(({ p, s }) => s.due > 0 || s.assigned > 0 || s.toDo > 0 || (p.active && rolesOf(p).includes(d.role)))
+      .map(({ p, s }) => ({ id: p.id, name: p.name, role: p.role, roles: p.roles, active: p.active, ...s }))
+      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.due - a.due || a.name.localeCompare(b.name));
+    let rank = 0; let last = null;
+    members.forEach((m, i) => { if (m.score == null || viewer) { m.rank = null; return; } const k = `${m.score}|${m.due}`; if (k !== last) { rank = i + 1; last = k; } m.rank = rank; });
+    return { key: d.key, label: d.label, team: teamDept(taskCur, d), prev: taskOld ? teamDept(taskOld, d) : null, members };
+  });
+
   // ---- team totals (current and previous window)
   const sumOf = (rows, pick) => rows.reduce((n, r) => n + pick(r), 0);
   const teamFrom = (by) => {
@@ -363,7 +418,7 @@ function build(rawInput) {
 
   return {
     scope: viewer ? { mine: true, role: viewer.role, roles: rolesOf(viewer), id: String(viewer.id) } : { mine: false },
-    bucket: plan.bucket, team, teamPrev, people, trend, hours,
+    bucket: plan.bucket, team, teamPrev, people, departments, trend, hours,
     highlights: viewer ? [] : highlights, idle: viewer ? [] : idle.map((p) => ({ id: p.id, name: p.name, role: p.role, roles: p.roles })),
     attention: stuck.map((p) => ({ id: p.id, name: p.name, overdue: p.open.overdue, assigned: p.open.assigned })),
     workload: { open: openTotal, overdue: overdueTotal, unassigned },

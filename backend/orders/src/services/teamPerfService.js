@@ -22,7 +22,7 @@ async function report(q = {}, now = new Date(), viewer = null) {
     DeskOrder.find({ $or: [{ 'log.at': sinceFrom }, { 'dq.slip.at': sinceFrom }, { 'dq.packed.at': sinceFrom }, { 'dq.handover.at': sinceFrom }] }).select('orderId orderAt log dq').lean(),
     FlowEvent.find({ at: span, stage: { $in: ['confirm', 'dispatch'] } }).select('orderId at byId byName action meta').lean(),
     OrderFlow.find({ decidedAt: span }).select('orderId orderAt decidedAt decidedById decidedByName').lean(),
-    DeskOrder.find({ stage: { $in: ['confirm', 'pending', 'dispatch'] } }).select('orderId stage dueAt dq confirmedAt orderAt assignee').lean(),
+    DeskOrder.find({ stage: { $in: ['confirm', 'pending', 'dispatch'] } }).select('orderId stage fuNo dueAt dq confirmedAt orderAt assignee').lean(),
     desk.getDispatchConfig(),
     desk.getConfig(),
   ]);
