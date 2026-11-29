@@ -175,6 +175,7 @@ function Shell({ user }) {
   const [theme, setTheme] = useState(() => (localStorage.getItem("oa-theme") === "dark" ? "dark" : "light"));
   useEffect(() => { localStorage.setItem("oa-theme", theme); }, [theme]);
   const badges = useBadges();
+  const onCompare = pathname === O + "/compare"; // the Compare tab is a full-width page: no side menu
 
   const allowed = pagesFor(user); // null = admin: everything
   const ok = (key) => !allowed || allowed.includes(key);
@@ -187,8 +188,8 @@ function Shell({ user }) {
   return (
     <div className="oa-scope" data-oa-theme={theme}>
       <BrandTabs showCompare={isAdmin(user)} />
-      <div className={"shell" + (collapsed ? " collapsed" : "")}>
-        {collapsed ? (
+      <div className={"shell" + (collapsed ? " collapsed" : "")} style={onCompare ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
+        {onCompare ? null : collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
             <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu">☰</button>
             <div className="spacer" />
