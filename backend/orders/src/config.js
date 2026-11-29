@@ -37,7 +37,7 @@ module.exports = {
     // Path (after /api/) of Shipway's create-manifest call. Match it to the Shipway docs for your account.
     manifestPath: (env.SHIPWAY_MANIFEST_PATH || 'Createmanifest').trim().replace(/^\/+|\/+$/g, ''),
     // Path (after /api/) of Shipway's cancel-order call, used when the team cancels an order here. Match it to the Shipway docs for your account.
-    cancelPath: (env.SHIPWAY_CANCEL_PATH || 'Cancel_Order').trim().replace(/^\/+|\/+$/g, ''),
+    cancelPath: (env.SHIPWAY_CANCEL_PATH || 'Cancelorders').trim().replace(/^\/+|\/+$/g, ''),
     // 0 switches off cancelling in Shipway when the team cancels an order here (default: on).
     cancelOnTeamCancel: env.SHIPWAY_CANCEL_ON_TEAM_CANCEL !== '0',
     // How often to refresh tracking status (0 = only by button).

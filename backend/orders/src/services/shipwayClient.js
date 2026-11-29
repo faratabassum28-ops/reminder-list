@@ -126,22 +126,26 @@ async function createManifest({ orders, courier }) {
   // once: creating a manifest is not safe to repeat, so this call is never retried automatically
   return post(cfg.shipway.manifestPath, { order_ids: ids, orders: ids, carrier: courier || '', courier: courier || '' }, { once: true });
 }
-// Cancel an order in Shipway. Tries each order-id format this account may use (see idsFor) until Shipway accepts one.
+// Cancel an order in Shipway: POST /api/Cancelorders/ with { order_ids: [...] } (Shipway docs > Shipment Booking > Cancel Order).
+// Shipway can only cancel orders that are New or On hold: one that already has a label / AWB is refused, and the reason comes back in `message`.
+// The reply is a list, one entry per order: [{ order_id, error, success, message }].
 // -> { cancelled: true, id, message } | { cancelled: false, notFound: true, message } | { cancelled: false, message }.
-// Throws ShipwayError for login, network and server problems. Never retried automatically (once).
-const NOT_FOUND = /(not\s*found|no\s*(such\s*)?order|invalid\s*order|does\s*not\s*exist)/i;
-const ALREADY = /(already\s*cancel|cancelled\s*already|is\s*cancel)/i;
+// Tries each order-id format this account may use (see idsFor). Throws ShipwayError for login, network and server problems. Never retried automatically.
+const NOT_FOUND = /(not\s*found|no\s*(such\s*)?order|invalid\s*order|does\s*not\s*exist|doesn.?t\s*exist)/i;
+const ALREADY = /(already\s*(marked\s*)?cancel|cancelled\s*already)/i;
 async function cancelOrder(orderId) {
   if (isMock()) return { cancelled: true, id: String(orderId), message: 'Cancelled (demo)' };
   let message = '';
   for (const id of idsFor(orderId)) {
-    const d = await post(cfg.shipway.cancelPath, { order_id: id, orderid: id, order_ids: [id] }, { once: true });
-    const text = String(d.msg || d.message || d.error || d.status || '');
-    const ok = String(d.status).toLowerCase() === 'success' || /success/i.test(text) || (d.success === true);
-    if (isAuthFailure(d)) throw authError(d);
+    const d = await post(`${cfg.shipway.cancelPath}/`, { order_ids: [id] }, { once: true });
+    if (!Array.isArray(d) && isAuthFailure(d)) throw authError(d);
+    const list = Array.isArray(d) ? d : [d];
+    const hit = list.find((x) => x && clean(x.order_id) === id) || list[0] || {};
+    const text = clean(hit.message || hit.msg || hit.error_message) || (typeof hit.error === 'string' ? hit.error : '');
+    const ok = hit.success === true || String(hit.success).toLowerCase() === 'true';
     if (ok || ALREADY.test(text)) { remember(id); return { cancelled: true, id, message: text || 'Cancelled' }; }
     message = text || 'Shipway did not cancel the order';
-    if (!NOT_FOUND.test(text)) break; // a real refusal: another id format will not change it
+    if (!NOT_FOUND.test(text)) break; // a real refusal (for example the order is already processed): another id format will not change it
   }
   return NOT_FOUND.test(message) ? { cancelled: false, notFound: true, message } : { cancelled: false, message };
 }
