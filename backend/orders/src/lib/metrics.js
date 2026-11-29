@@ -73,11 +73,13 @@ function computeMetrics(orders) {
 function bucketStart(d, gran) {
   if (gran === 'weekly') return T.startOfWeek(d);
   if (gran === 'monthly') return T.startOfMonth(d);
+  if (gran === 'yearly') return T.startOfYear(d);
   return T.startOfDay(d);
 }
 function nextBucket(d, gran) {
   if (gran === 'weekly') return new Date(d.getTime() + 7 * T.DAY);
   if (gran === 'monthly') return T.addMonths(d, 1);
+  if (gran === 'yearly') return T.addYears(d, 1);
   return new Date(d.getTime() + T.DAY);
 }
 
@@ -112,11 +114,12 @@ function computeTrends(orders, gran, start, end, now = new Date()) {
 }
 
 // ---- Trends dashboard: fixed look-back per granularity, full Overview block per bucket and payment mode ----
-// daily = last 30 days, weekly = last 12 weeks (Mon-Sun), monthly = last 12 calendar months. The last bucket is usually still in progress.
-const LOOKBACK = { daily: 30, weekly: 12, monthly: 12 };
+// daily = last 30 days, weekly = last 12 weeks (Mon-Sun), monthly = last 12 calendar months, yearly = last 5 calendar years. The last bucket is usually still in progress.
+const LOOKBACK = { daily: 30, weekly: 12, monthly: 12, yearly: 5 };
 function overviewStart(gran, now = new Date()) {
   if (gran === 'weekly') return new Date(T.startOfWeek(now).getTime() - 11 * 7 * T.DAY);
   if (gran === 'monthly') return T.addMonths(T.startOfMonth(now), -11);
+  if (gran === 'yearly') return T.addYears(T.startOfYear(now), -4);
   return new Date(T.startOfDay(now).getTime() - 29 * T.DAY);
 }
 function computeOverviewTrends(orders, gran, now = new Date()) {

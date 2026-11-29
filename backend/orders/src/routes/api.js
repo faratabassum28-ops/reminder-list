@@ -122,7 +122,7 @@ router.get('/metrics', wrap(async (req, res) => {
 
 // Trends dashboard: full Overview metrics per day (30 days), week (12 weeks) or month (12 months), independent of the window picker.
 router.get('/trends/overview', wrap(async (req, res) => {
-  const gran = ['daily', 'weekly', 'monthly'].includes(req.query.granularity) ? req.query.granularity : 'daily';
+  const gran = ['daily', 'weekly', 'monthly', 'yearly'].includes(req.query.granularity) ? req.query.granularity : 'daily';
   const now = new Date();
   const [orders, source] = await Promise.all([loadUnified({ start: overviewStart(gran, now), end: new Date(now.getTime() + 24 * 3600 * 1000) }), sourceNote()]);
   res.json({ ...computeOverviewTrends(orders, gran, now), source, counted: orders.length });
@@ -130,7 +130,7 @@ router.get('/trends/overview', wrap(async (req, res) => {
 
 router.get('/trends', wrap(async (req, res) => {
   const w = winOf(req.query);
-  const gran = ['daily', 'weekly', 'monthly'].includes(req.query.granularity) ? req.query.granularity : 'daily';
+  const gran = ['daily', 'weekly', 'monthly', 'yearly'].includes(req.query.granularity) ? req.query.granularity : 'daily';
   const orders = await loadUnified(w);
   res.json({ range: rangeOut(w), ...computeTrends(orders, gran, w.start, w.end) });
 }));

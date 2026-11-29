@@ -34,6 +34,14 @@ const addMonths = (d, n) => {
   const p = istParts(d);
   return istToDate(p.y, p.m + n, 1);
 };
+const startOfYear = (d) => {
+  const p = istParts(d);
+  return istToDate(p.y, 0, 1);
+};
+const addYears = (d, n) => {
+  const p = istParts(d);
+  return istToDate(p.y + n, 0, 1);
+};
 const pad = (n) => String(n).padStart(2, '0');
 const fmtDate = (d) => {
   const p = istParts(d);
@@ -50,4 +58,4 @@ function parseYmd(str) {
   return fmtDate(d) === str ? d : null;
 }
 
-module.exports = { OFFSET, DAY, istParts, istToDate, startOfDay, startOfWeek, startOfMonth, addMonths, fmtDate, fmtDateTime, parseYmd };
+module.exports = { OFFSET, DAY, istParts, istToDate, startOfDay, startOfWeek, startOfMonth, addMonths, startOfYear, addYears, fmtDate, fmtDateTime, parseYmd };

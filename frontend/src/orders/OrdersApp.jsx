@@ -32,6 +32,7 @@ const Campaigns = lazyRetry(() => import("./pages/Campaigns.jsx"));
 const Reasons = lazyRetry(() => import("./pages/Reasons.jsx"));
 const Issues = lazyRetry(() => import("./pages/Issues.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
+const Compare = lazyRetry(() => import("./pages/Compare.jsx"));
 
 const O = "/orders";
 // Third item 'sub' = an indented entry that lives under the item above it.
@@ -148,13 +149,18 @@ function NavLabel({ text }) { const { L } = useLabels(); return <>{/^tab[A-Z]/.t
 
 // The two workspaces of Order Analytics, as tabs across the top. Switching reloads every screen against the other workspace.
 const BrandCtx = React.createContext({ brand: "mysoul", pick: () => {} });
-function BrandTabs() {
+// A third tab, "Compare", puts both workspaces side by side (Daily / Weekly / Monthly / Yearly). Admins only.
+function BrandTabs({ showCompare }) {
   const { brand, pick } = React.useContext(BrandCtx);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const onCompare = pathname === O + "/compare";
   return (
     <div className="oa-brandbar" role="tablist" aria-label="Order Analytics workspace">
       {BRANDS.map((b) => (
-        <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={"oa-brandtab" + (brand === b.id ? " on" : "")} onClick={() => pick(b.id)}>{b.label}</button>
+        <button key={b.id} type="button" role="tab" aria-selected={!onCompare && brand === b.id} className={"oa-brandtab" + (!onCompare && brand === b.id ? " on" : "")} onClick={() => pick(b.id)}>{b.label}</button>
       ))}
+      {showCompare && <button type="button" role="tab" aria-selected={onCompare} className={"oa-brandtab cmp" + (onCompare ? " on" : "")} onClick={() => navigate(O + "/compare")}>Compare</button>}
     </div>
   );
 }
@@ -180,7 +186,7 @@ function Shell({ user }) {
 
   return (
     <div className="oa-scope" data-oa-theme={theme}>
-      <BrandTabs />
+      <BrandTabs showCompare={isAdmin(user)} />
       <div className={"shell" + (collapsed ? " collapsed" : "")}>
         {collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
@@ -191,7 +197,7 @@ function Shell({ user }) {
         ) : (
           <nav className="side" aria-label="Order Analytics">
             <div className="oa-sidehead">
-              <div className="brand">{getBrand().label}<small>{getBrand().sub}</small></div>
+              <div className="brand">{pathname === O + "/compare" ? "Compare" : getBrand().label}<small>{pathname === O + "/compare" ? "MySoul vs Atwaa" : getBrand().sub}</small></div>
               <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Hide menu" title="Hide menu">«</button>
             </div>
             <LabelsProvider>
@@ -239,6 +245,7 @@ function Shell({ user }) {
                 <Route path="/weight-discrepancy" element={guard("weight", <WeightPage />)} />
                 <Route path="/issues" element={guard("issues", <Issues />)} />
                 <Route path="/settings" element={guard("settings", <Settings />)} />
+                <Route path="/compare" element={isAdmin(user) ? <Compare /> : <Navigate to={O} replace />} />
                 <Route path="*" element={<Navigate to={O} replace />} />
               </Routes>
             </Suspense>
@@ -279,7 +286,7 @@ export default function OrdersApp() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const pick = (id) => {
-    if (id === getBrandId()) return;
+    if (id === getBrandId() && pathname !== O + "/compare") return; // already on that workspace (leaving Compare is not "already")
     setBrandId(id); // the data layer (api.js) reads this, so it is set before anything below re-mounts
     setBrand(id);
     // Pages of one workspace may not exist for the other (a team-only desk page, say): start from its home.
