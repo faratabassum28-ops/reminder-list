@@ -232,7 +232,7 @@ const manifestOf = (doc) => (doc && doc.dq && doc.dq.manifest && doc.dq.manifest
 const manifestError = (doc) => (doc && doc.dq && doc.dq.manifestError && doc.dq.manifestError.message ? doc.dq.manifestError : null);
 const sameCourier = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 // Needs an AWB and a courier name: the manifest is made per courier from the AWBs.
-const eligibleForManifest = (doc) => stepOf(doc) === 'manifest' && !isHeld(doc) && !manifestOf(doc) && !!awbOf(doc).awb && !!awbOf(doc).courier;
+const eligibleForManifest = (doc) => needsOwnManifest(doc) && stepOf(doc) === 'manifest' && !isHeld(doc) && !manifestOf(doc) && !!awbOf(doc).awb && !!awbOf(doc).courier;
 
 function manifestAssigned(doc, input = {}, who = { id: 'system', name: 'System' }, now = new Date()) {
   if (stepOf(doc) !== 'manifest' || isHeld(doc)) throw wrongStep(doc, 'manifest');
@@ -252,6 +252,19 @@ function manifestRejected(doc, input = {}, who = { id: 'system', name: 'System' 
   const courier = String(input.courier || '').trim().slice(0, 60);
   const dq = { ...(doc.dq || {}), manifestError: { message, courier, at: now, byName: who.name } };
   return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest_rejected', label: `${PR.labelOf(PR.providerOf(doc))} rejected it for a manifest · ${message}` }] };
+}
+
+// Shiprocket makes its own manifest (the team creates it in the Shiprocket panel), so this app never creates one for those orders.
+// A Shiprocket order at "Create manifest" that has its AWB goes straight to "Order packed". Nothing is sent to Shiprocket and no manifest id is saved.
+const needsOwnManifest = (doc) => PR.providerOf(doc) !== 'shiprocket';
+const skipsManifest = (doc) => stepOf(doc) === 'manifest' && !isHeld(doc) && !needsOwnManifest(doc) && !manifestOf(doc) && !!awbOf(doc).awb;
+function manifestSkipped(doc, who = { id: 'system', name: 'System' }, now = new Date()) {
+  if (stepOf(doc) !== 'manifest' || isHeld(doc)) throw wrongStep(doc, 'manifest');
+  if (needsOwnManifest(doc)) throw httpErr(409, `Order #${doc.orderId} ships through ${PR.labelOf(PR.providerOf(doc))}: its manifest is created here.`);
+  const a = awbOf(doc);
+  if (!a.awb) throw httpErr(409, `Order #${doc.orderId} has no AWB yet. Fetch or type it first.`);
+  const dq = { ...(doc.dq || {}), step: 'packed', stepAt: now, manifestError: null };
+  return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest_skipped', label: `Shiprocket creates the manifest itself · AWB ${a.awb}${a.courier ? ` (${a.courier})` : ''} · moved to Order packed` }] };
 }
 
 // Groups the handover column by manifest id. cards: board cards (with dq.manifest). -> { groups: [{ manifestId, courier, at, byName, orders }], loose: [cards without a manifest] }
@@ -339,6 +352,6 @@ const timeLabel = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return
 module.exports = {
   STEPS, STEP_LABEL, MAX_HANDOVER_BATCH, MAX_PHOTOS, DEFAULT_DISPATCH_CONFIG, httpErr, idsOf,
   normaliseDispatchConfig, isWorkingDay, nextWorkingDay, dueFor, stepOf, stepStart, dueAt,
-  manifestOf, manifestError, eligibleForManifest, sameCourier, manifestAssigned, manifestRejected, groupByManifest, manifestCouriers,
+  manifestOf, manifestError, needsOwnManifest, skipsManifest, manifestSkipped, eligibleForManifest, sameCourier, manifestAssigned, manifestRejected, groupByManifest, manifestCouriers,
   slipDone, awbSaved, awbOf, cleanCourier, cleanProvider, providerChanged, packedDone, handoverDone, holdOrder, holdFollowUp, resumeOrder, cleanNote, isHeld, cleanAwb, stepCounts, timeLabel,
 };

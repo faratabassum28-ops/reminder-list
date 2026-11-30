@@ -482,6 +482,7 @@ async function liveAwb(orderId, { refresh = true } = {}) {
   if (ship && ship.awb && (ship.provider || 'shipway') === provider) {
     const out = { ...base, awb: ship.awb, courier: ship.carrier || '', source: PR.labelOf(provider) };
     await keepAwb(orderId, out.awb, out.courier);
+    if (provider === 'shiprocket') await advanceShiprocket(null, orderId).catch(() => {}); // Shiprocket makes its own manifest: the order goes on to Order packed
     return out;
   }
   return { ...base, awb: '', courier: '', source: null };
@@ -524,9 +525,27 @@ async function upgradeOldOrders() {
   }
 }
 
+// Shiprocket creates its own manifest, so this app never does for those orders: one that has its AWB moves straight from "Create manifest" to "Order packed".
+// Runs on every board load (and after an AWB is typed), so orders that were stuck with a "manifest rejected" message move on by themselves.
+async function advanceShiprocket(user = null, onlyId = null) {
+  const filter = { stage: 'dispatch', 'dq.step': 'manifest' };
+  if (onlyId) filter.orderId = onlyId;
+  const docs = (await DeskOrder.find(filter).lean()).filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d));
+  if (!docs.length) return [];
+  await hydrateAwbs(docs).catch((e) => console.warn('[desk] AWB save failed:', e.message));
+  const moved = [];
+  for (const d of docs) {
+    if (!DP.skipsManifest(d)) continue;
+    try { await applyTransition(d, DP.manifestSkipped(d, user || undefined), { assign: false }); moved.push(d.orderId); }
+    catch (e) { console.warn(`[desk] Shiprocket order #${d.orderId} could not move to Order packed:`, e.message); }
+  }
+  return moved;
+}
+
 async function dispatchBoard(opts = {}) {
   await ingestIfStale();
   await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
+  await advanceShiprocket().catch((e) => console.warn('[desk] Shiprocket advance failed:', e.message));
   const now = new Date();
   const [dconf, acfg] = await Promise.all([getDispatchConfig(), getAssignConfig()]);
   const filter = { stage: 'dispatch', ...assigneeFilter(opts, acfg) };
@@ -603,7 +622,9 @@ async function dispatchAwb(user, orderId, { awb, courier } = {}) {
   const { doc } = await loadForAction(orderId, user);
   await assertAwbFree(orderId, awb, PR.providerOf(doc));
   const t = DP.awbSaved(doc, { awb, courier, source: 'manual' }, user);
-  return brief(await applyTransition(doc, t, { assign: false }));
+  const saved = await applyTransition(doc, t, { assign: false });
+  if (PR.providerOf(doc) === 'shiprocket') await advanceShiprocket(user, orderId).catch(() => {});
+  return brief(saved);
 }
 
 // Ask the services about every order at "Order packed" and save the answer on each card (lib/shipState.js says what the answers mean).
@@ -676,6 +697,11 @@ const manifestBusy = new Set();
 async function createManifest(user, { courier, orderIds, provider }) {
   const prov = DP.cleanProvider(provider);
   const label = PR.labelOf(prov);
+  if (prov === 'shiprocket') {
+    // Shiprocket makes its own manifest. Nothing is created or asked here: orders that already have an AWB just move on to Order packed.
+    const moved = await advanceShiprocket(user);
+    return { provider: prov, providerLabel: label, manifestId: null, manifestUrl: '', courier: String(courier || ''), created: moved, rejected: [], failed: [], skipped: [], leftOver: 0, shipwayMessage: '', viaProvider: true };
+  }
   const want = String(courier || '').trim();
   if (!want) throw httpErr(400, 'Pick a courier first');
   const client = providerClient(prov);

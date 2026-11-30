@@ -269,6 +269,19 @@ test('an AWB the service already gave is saved on the order by the board, so the
   assert.deepEqual(b.handover.shipway.couriers.map((c) => [c.courier, c.count]), [['Bluedart', 1]]);
 });
 
+test('Shiprocket orders with an AWB go to Order packed by themselves on a board load, clearing an old "manifest rejected" message; Shipway orders wait', async () => {
+  reset();
+  slipped(1, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, awb: { awb: 'SR1234567', courier: 'Delhivery Surface', source: 'provider' }, manifestError: { message: 'Unauthorized!' } } });
+  slipped(2, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' } } }); // no AWB yet: stays
+  slipped(3, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shipway' }, awb: { awb: 'SW1234567', courier: 'Xpress', source: 'provider' } } });
+  const b = await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
+  assert.deepEqual(b.columns.packed.map((c) => c.orderId), [1]);
+  assert.deepEqual(b.columns.manifest.map((c) => c.orderId).sort(), [2, 3]);
+  assert.equal(get1(1).dq.manifestError, null);
+  const r = await svc.createManifest({ id: 'adm', name: 'Admin', role: 'admin' }, { provider: 'shiprocket', courier: 'x' });
+  assert.equal(r.manifestId, null); assert.equal(r.viaProvider, true);
+});
+
 test('orders left at Packed / Handover by the old three-step queue go back to Create manifest, keeping their AWB', async () => {
   reset();
   desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, slip: { at: T0 } } });
