@@ -185,4 +185,27 @@ async function generatePickup({ shipmentIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, trackByAwb, createManifest, generatePickup, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+// Which Shiprocket manifest is this order on? -> { found:false } (order or AWB unknown), { found:true, manifest: null } (in Shiprocket, not manifested yet)
+// or { found:true, manifest:{ id, url } }. Read-only: this never creates a manifest. First the order itself (it may carry the manifest id),
+// else Shiprocket's "print manifest" for that one order, which only answers for an order that is already on a manifest.
+async function getOrderManifest(orderId) {
+  const { manifestFromOrder, parseManifestPrint } = require('../lib/shiprocketManifest');
+  if (isMock()) {
+    const o = mockOrder(orderId); if (!o) return { found: false, message: 'In Shiprocket, but no AWB yet (demo)' };
+    const n = Number(bare(orderId)); if (n % 10 === 0) return { found: true, manifest: null }; // demo: orders ending in 0 are not manifested yet
+    return { found: true, manifest: { id: `SR-${9000000 + Math.floor(n / 10)}`, url: `https://mock.shiprocket.local/manifest/${9000000 + Math.floor(n / 10)}.pdf` }, courier: 'Delhivery Surface' };
+  }
+  const r = await getOrderShipment(orderId);
+  if (!r.found) return { found: false, message: r.message };
+  const order = r.response.order;
+  const sh = Array.isArray(order.shipments) ? order.shipments.filter((s) => s && (s.awb || s.awb_code)).pop() : order.shipments;
+  const courier = clean(sh && (sh.courier || sh.courier_name));
+  const own = manifestFromOrder(order);
+  if (own && own.id) return { found: true, manifest: own, courier };
+  const p = await call('POST', 'manifests/print', { body: { order_ids: [Number(order.id)] }, once: true });
+  if (p.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
+  const printed = parseManifestPrint({ status: p.status, data: p.data });
+  return { found: true, manifest: printed && printed.id ? printed : null, courier };
+}
+
+module.exports = { ShiprocketError, getOrderManifest, isConfigured, isMock, authenticate, getOrderShipment, trackByAwb, createManifest, generatePickup, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };

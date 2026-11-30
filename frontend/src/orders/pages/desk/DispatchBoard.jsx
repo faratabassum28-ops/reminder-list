@@ -608,6 +608,18 @@ export default function DispatchBoard() {
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const { now, offset } = useClock(data && data.now);
   const [toast, show] = useToast();
+  const [fetchingSr, setFetchingSr] = useState(false);
+  // Shiprocket manifests are made in the Shiprocket panel: read them back so orders group by manifest and one photo covers the whole group.
+  const fetchShiprocketManifests = async () => {
+    setFetchingSr(true);
+    try {
+      const r = await api.post('/desk/dispatch/shiprocket-manifests', {});
+      if (r.message) show(r.message, 'err');
+      else if (r.found) show(`${r.found} ${r.found === 1 ? 'order' : 'orders'} put on ${r.groups.length} Shiprocket ${r.groups.length === 1 ? 'manifest' : 'manifests'}.${r.pending ? ` ${r.pending} not manifested in Shiprocket yet.` : ''}`);
+      else show(r.checked ? 'Shiprocket has no manifest for these orders yet. Generate the manifest in Shiprocket, then fetch again.' : 'Nothing to fetch: every Shiprocket order here is already on a manifest.');
+      notifyDesk(); reload();
+    } catch (e) { show(e.message, 'err'); } finally { setFetchingSr(false); }
+  };
   const [open, setOpen] = useState(null);
   const assign = useAssign({ reload, show });
   const [stage, setStage] = useState('slip'); // 'slip' | 'manifest' | 'packed' | 'handover'. Always opens on Step 1 (Packing slip).
@@ -783,6 +795,7 @@ export default function DispatchBoard() {
           <span className="muted">{groups.length} {groups.length === 1 ? 'manifest' : 'manifests'} · {count} packed {count === 1 ? 'order' : 'orders'}</span>
           {notConnected(side, pl)}
           <span className="grow" style={{ flex: 1 }} />
+          {actor && pv === 'shiprocket' && <button className="btn ghost" disabled={fetchingSr} onClick={fetchShiprocketManifests} title="Ask Shiprocket which manifest each order is on">{fetchingSr ? 'Fetching…' : 'Fetch Shiprocket manifests'}</button>}
           {actor && <button className="btn good" disabled={!n} onClick={handNow}>{n ? `Handover selected (${selGroup ? '1 manifest · ' : ''}${n} ${n === 1 ? 'order' : 'orders'})` : 'Handover selected'}</button>}
         </div>
         {groups.length === 0 && loose.length === 0
@@ -791,7 +804,7 @@ export default function DispatchBoard() {
         {actor && loose.length > 0 && (
           <details className="dq-direct" open={pv === 'shiprocket'}>
             <summary>{pv === 'shiprocket' ? `Orders to hand over (${loose.length})` : `Orders without a manifest (${loose.length})`}</summary>
-            <p className="muted">{pv === 'shiprocket' ? 'Shiprocket creates the manifest itself. Tick the orders on the manifest the courier is taking, then press Handover selected and add a photo of that manifest.' : 'Older orders that reached handover before manifests came first. Tick them, then press Handover selected.'}</p>
+            <p className="muted">{pv === 'shiprocket' ? 'These orders are not on a Shiprocket manifest yet. Generate the manifest in Shiprocket, then press Fetch Shiprocket manifests: the orders group by manifest above. You can also tick orders by hand and hand them over with one photo.' : 'Older orders that reached handover before manifests came first. Tick them, then press Handover selected.'}</p>
             <button className="btn ghost" onClick={() => { setSelM(''); setPicked(allPicked ? picked.filter((id) => !loose.some((o) => o.orderId === id)) : [...new Set([...picked, ...loose.map((o) => o.orderId)])]); }}>{allPicked ? 'Clear' : 'Select all'}</button>
             <ul className="dq-list">{loose.map((o) => <li key={o.orderId}><label className="dq-tick"><input type="checkbox" checked={picked.includes(o.orderId)} onChange={() => pick(o.orderId)} aria-label={`Select ${o.orderName} for handover`} /><b>{o.orderName}</b></label><span>AWB {(o.dq.packed && o.dq.packed.awb) || '—'}</span></li>)}</ul>
           </details>

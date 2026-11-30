@@ -267,6 +267,21 @@ function manifestSkipped(doc, who = { id: 'system', name: 'System' }, now = new 
   return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest_skipped', label: `Shiprocket creates the manifest itself · AWB ${a.awb}${a.courier ? ` (${a.courier})` : ''} · moved to Order packed` }] };
 }
 
+// A Shiprocket manifest that was made in the Shiprocket panel and is now read back from Shiprocket. The order stays at its step (packed or handover):
+// only the manifest id is saved on it, so Order handover can group it with the other orders of that manifest.
+function manifestFetched(doc, input = {}, who = { id: 'system', name: 'System' }, now = new Date()) {
+  const st = stepOf(doc);
+  if ((st !== 'packed' && st !== 'handover') || isHeld(doc)) throw wrongStep(doc, 'packed or handover');
+  if (PR.providerOf(doc) !== 'shiprocket') throw httpErr(409, `Order #${doc.orderId} is not a Shiprocket order.`);
+  const id = String(input.manifestId || '').trim().slice(0, 60);
+  if (!id) throw httpErr(400, 'Shiprocket sent no manifest id');
+  if (manifestOf(doc) === id) return { set: {}, entries: [] };
+  const courier = String(input.courier || awbOf(doc).courier || '').trim().slice(0, 60);
+  const url = String(input.url || '').trim().slice(0, 500);
+  const dq = { ...(doc.dq || {}), manifest: { id, courier, provider: 'shiprocket', url, at: now, byName: who.name, byId: who.id, fetched: true }, manifestError: null };
+  return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest', label: `Found on Shiprocket manifest ${id}${courier ? ` (${courier})` : ''}` }] };
+}
+
 // Groups the handover column by manifest id. cards: board cards (with dq.manifest). -> { groups: [{ manifestId, courier, at, byName, orders }], loose: [cards without a manifest] }
 function groupByManifest(cards) {
   const groups = new Map(); const loose = [];
@@ -352,6 +367,6 @@ const timeLabel = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return
 module.exports = {
   STEPS, STEP_LABEL, MAX_HANDOVER_BATCH, MAX_PHOTOS, DEFAULT_DISPATCH_CONFIG, httpErr, idsOf,
   normaliseDispatchConfig, isWorkingDay, nextWorkingDay, dueFor, stepOf, stepStart, dueAt,
-  manifestOf, manifestError, needsOwnManifest, skipsManifest, manifestSkipped, eligibleForManifest, sameCourier, manifestAssigned, manifestRejected, groupByManifest, manifestCouriers,
+  manifestOf, manifestError, needsOwnManifest, skipsManifest, manifestSkipped, manifestFetched, eligibleForManifest, sameCourier, manifestAssigned, manifestRejected, groupByManifest, manifestCouriers,
   slipDone, awbSaved, awbOf, cleanCourier, cleanProvider, providerChanged, packedDone, handoverDone, holdOrder, holdFollowUp, resumeOrder, cleanNote, isHeld, cleanAwb, stepCounts, timeLabel,
 };

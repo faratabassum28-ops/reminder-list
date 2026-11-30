@@ -38,4 +38,33 @@ function parseShiprocketManifest(reply, sent, now = new Date()) {
   return { manifestId, url: ok ? url : '', accepted, rejected, message };
 }
 
-module.exports = { parseShiprocketManifest, refFrom };
+// An order that Shiprocket already put on a manifest (made in the Shiprocket panel or by anyone else). Reads the manifest out of an order
+// as listed by GET /orders: the shipment may carry manifest_id / manifest_ids / manifest_url under a few names. Pure.
+// -> { id, url } or null when the order is not on a manifest (as far as the order itself says).
+const MID_KEYS = ['manifest_id', 'manifestId', 'manifest_no', 'manifest_number', 'manifest_ids'];
+const MURL_KEYS = ['manifest_url', 'manifestUrl', 'manifest_pdf', 'manifest'];
+function manifestFromOrder(order) {
+  const o = order || {};
+  const sh = Array.isArray(o.shipments) ? o.shipments : (o.shipments && typeof o.shipments === 'object' ? [o.shipments] : []);
+  let id = ''; let url = '';
+  for (const src of [...sh.slice().reverse(), o]) {
+    if (!src || typeof src !== 'object') continue;
+    if (!id) for (const k of MID_KEYS) { const v = [].concat(src[k] === undefined ? [] : src[k]).map(clean).filter((x) => x && x !== '0' && x !== 'null')[0]; if (v) { id = v; break; } }
+    if (!url) for (const k of MURL_KEYS) { const v = clean(src[k]); if (/^https?:\/\//i.test(v)) { url = v; break; } }
+  }
+  if (id) return { id: /^SR-/i.test(id) ? id : `SR-${id}`, url };
+  if (url) return { id: refFrom(url, new Date()), url };
+  return null;
+}
+
+// Reply of "print manifest" (POST /manifests/print) for orders that are already manifested: { manifest_url }. The same link comes back for orders on the
+// same manifest, so the digits in the link make the same reference every time. No link (or an error) means "not on a manifest yet". Pure.
+function parseManifestPrint(reply) {
+  const d = (reply && reply.data && typeof reply.data === 'object') ? reply.data : {};
+  const url = clean(d.manifest_url || (d.data && d.data.manifest_url));
+  if (!url || (reply && reply.status >= 400)) return null;
+  if (!/\d{5,}/.test(url)) return { id: '', url }; // a link without a number cannot be told apart from another manifest: never group on it
+  return { id: refFrom(url, new Date()), url };
+}
+
+module.exports = { parseShiprocketManifest, refFrom, manifestFromOrder, parseManifestPrint };

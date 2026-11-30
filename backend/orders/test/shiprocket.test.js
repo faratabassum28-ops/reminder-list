@@ -185,3 +185,36 @@ test('the service cannot be changed once the AWB is saved, or before the slip is
   assert.throws(() => P.providerChanged({ orderId: 1, stage: 'dispatch', dq: { step: 'slip' } }, { provider: 'shiprocket' }, who), (e) => e.status === 409 && /packing slip/.test(e.message));
   assert.throws(() => P.providerChanged({ orderId: 1, stage: 'cancelled' }, { provider: 'shiprocket' }, who), (e) => e.status === 409);
 });
+
+// ------------------------------------------------------------ manifests made in Shiprocket, read back
+const { manifestFromOrder, parseManifestPrint } = require('../src/lib/shiprocketManifest');
+
+test('manifestFromOrder reads the manifest id off the shipment, else the link, else nothing', () => {
+  assert.deepEqual(manifestFromOrder({ shipments: [{ awb: 'A1', manifest_id: 5732701 }] }), { id: 'SR-5732701', url: '' });
+  assert.equal(manifestFromOrder({ shipments: { awb: 'A1', manifest_url: 'https://x/manifests/5732701.pdf' } }).id, 'SR-5732701');
+  assert.equal(manifestFromOrder({ shipments: [{ awb: 'A1', manifest_id: 0 }] }), null);
+  assert.equal(manifestFromOrder({ shipments: [{ awb: 'A1' }] }), null);
+});
+
+test('parseManifestPrint gives the same reference for the same manifest link, and never groups on a link without a number', () => {
+  const a = parseManifestPrint({ status: 200, data: { manifest_url: 'https://x/manifests/5732701.pdf' } });
+  const b = parseManifestPrint({ status: 200, data: { manifest_url: 'https://y/5732701.pdf' } });
+  assert.equal(a.id, 'SR-5732701'); assert.equal(a.id, b.id);
+  assert.equal(parseManifestPrint({ status: 422, data: { message: 'not manifested' } }), null);
+  assert.equal(parseManifestPrint({ status: 200, data: { manifest_url: 'https://x/m.pdf' } }).id, '');
+});
+
+test('manifestFetched saves the manifest on a packed Shiprocket order without moving it, and groups it at handover', () => {
+  const d = { orderId: 7, stage: 'dispatch', dq: { step: 'packed', provider: { name: 'shiprocket' }, awb: { awb: 'AWB7', courier: 'Delhivery' } } };
+  const t = P.manifestFetched(d, { manifestId: 'SR-5732701', url: 'https://x/5732701.pdf' }, who);
+  assert.equal(t.set.dq.step, 'packed');
+  assert.equal(t.set.dq.manifest.id, 'SR-5732701');
+  assert.equal(t.set.dq.manifest.provider, 'shiprocket');
+  assert.equal(t.set.dq.manifest.courier, 'Delhivery');
+  const again = P.manifestFetched({ ...d, dq: t.set.dq }, { manifestId: 'SR-5732701' }, who);
+  assert.deepEqual(again.entries, []); // already on it: nothing to write
+  const g = P.groupByManifest([{ orderId: 7, dq: t.set.dq }, { orderId: 8, dq: { ...t.set.dq } }]);
+  assert.equal(g.groups.length, 1); assert.equal(g.groups[0].orders.length, 2); assert.equal(g.groups[0].provider, 'shiprocket');
+  assert.throws(() => P.manifestFetched({ ...d, dq: { ...d.dq, step: 'slip' } }, { manifestId: 'X1' }, who), (e) => e.status === 409);
+  assert.throws(() => P.manifestFetched({ ...d, dq: { ...d.dq, provider: { name: 'shipway' } } }, { manifestId: 'X1' }, who), (e) => e.status === 409);
+});

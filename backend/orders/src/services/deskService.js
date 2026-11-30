@@ -542,10 +542,41 @@ async function advanceShiprocket(user = null, onlyId = null) {
   return moved;
 }
 
+// Shiprocket manifests are made in the Shiprocket panel. Read them back so Order handover can group the orders by manifest and take ONE photo for the whole group.
+// Looks at Shiprocket orders that are packed or waiting for handover and not on a manifest yet. An order Shiprocket has not manifested is asked again only every
+// 10 minutes (or at once when someone presses "Fetch Shiprocket manifests"), and a run handles at most 40 orders, so a board load never turns into a flood of calls.
+const manifestTried = new Map(); let manifestRunning = null;
+async function syncShiprocketManifests(user = null, { force = false, limit = 40 } = {}) {
+  const rocket = require('./shiprocketClient');
+  if (!rocket.isConfigured()) return { checked: 0, found: 0, groups: [], pending: 0, configured: false };
+  if (manifestRunning) return manifestRunning;
+  manifestRunning = (async () => {
+    const docs = (await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['packed', 'handover'] } }).select('orderId rev dq').sort({ confirmedAt: 1 }).lean())
+      .filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d) && !DP.manifestOf(d) && DP.awbOf(d).awb);
+    const now = Date.now();
+    const todo = docs.filter((d) => force || now - (manifestTried.get(d.orderId) || 0) > 10 * 60000).slice(0, limit);
+    let found = 0; const groups = new Set(); const problems = [];
+    for (const d of todo) {
+      manifestTried.set(d.orderId, Date.now());
+      try {
+        const r = await rocket.getOrderManifest(d.orderId);
+        if (!r.found || !r.manifest || !r.manifest.id) continue;
+        const t = DP.manifestFetched(d, { manifestId: r.manifest.id, url: r.manifest.url, courier: r.courier }, user || undefined);
+        if (!t.entries.length) continue;
+        await applyTransition(d, t, { assign: false });
+        found++; groups.add(r.manifest.id);
+      } catch (e) { if (e.code === 'auth') { problems.push(e.message); break; } console.warn(`[manifest] Shiprocket manifest lookup for #${d.orderId} failed:`, e.message); }
+    }
+    return { checked: todo.length, found, groups: [...groups], pending: docs.length - found, configured: true, message: problems[0] || '' };
+  })().finally(() => { manifestRunning = null; });
+  return manifestRunning;
+}
+
 async function dispatchBoard(opts = {}) {
   await ingestIfStale();
   await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
   await advanceShiprocket().catch((e) => console.warn('[desk] Shiprocket advance failed:', e.message));
+  syncShiprocketManifests().catch((e) => console.warn('[desk] Shiprocket manifest fetch failed:', e.message));
   const now = new Date();
   const [dconf, acfg] = await Promise.all([getDispatchConfig(), getAssignConfig()]);
   const filter = { stage: 'dispatch', ...assigneeFilter(opts, acfg) };
@@ -1118,4 +1149,4 @@ function start() {
   }
 }
 
-module.exports = { keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, syncShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
