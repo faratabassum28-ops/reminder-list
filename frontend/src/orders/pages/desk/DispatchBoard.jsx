@@ -26,7 +26,7 @@ import { scoped } from '../../brand.js';
 const COLS = [
   { key: 'slip', label: 'stepSlip', num: 1, sub: 'Print the slip, choose the service', hint: (L) => `Print the slip and stick it on the box. Then press ${L('btnDone')} and choose which service ships this order (${PROVIDERS.map(providerLabel).join(' or ')}). The AWB is fetched from that service. If it has none yet, you type the AWB and courier for this order.` },
   { key: 'manifest', label: 'stepManifest', num: 2, sub: 'One manifest per courier', hint: (L, pl) => `Every order here needs an AWB and a courier name. Fetch the AWB from ${pl || 'the service'} or type it by hand. Then press Create manifest, choose the courier and tick the orders. They move on to ${L('stepPacked')}.` },
-  { key: 'packed', label: 'stepPacked', num: 3, sub: 'Pack the box, press DONE', hint: (L) => `The AWB and the manifest are already known. Pack the box and press ${L('btnDone')}. A photo of the box is only needed if an admin switched that on in Settings.` },
+  { key: 'packed', label: 'stepPacked', num: 3, sub: 'Pack the box, press DONE', hint: (L, pl) => (pl === 'Shiprocket' ? `Press Fetch AWB & manifest to read each order's AWB and manifest from Shiprocket. The orders group by manifest. Pack them, press ${L('btnDone')} on the manifest and upload a photo: every order on it is marked packed.` : `The AWB and the manifest are already known. Pack the box and press ${L('btnDone')}. A photo of the box is only needed if an admin switched that on in Settings. (Shiprocket orders are packed per manifest, with one photo.)`) },
   { key: 'handover', label: 'stepHandover', num: 4, sub: 'Hand the manifest to the courier', hint: () => 'Select the manifest the courier is taking, press Handover selected and add 1 photo of the manifest. All packed orders on that manifest are handed over together.' },
 ];
 const hm = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
@@ -555,6 +555,48 @@ function ManifestGroup({ g, canAct, selected, onSelect, onOpen, notPacked = 0 })
   );
 }
 
+// Order packed, Shiprocket: the orders of ONE manifest, packed together. One photo (required) marks every order on it packed.
+function PackedGroupSheet({ group, orders, show, onClose, onDone }) {
+  const { L } = useLabels();
+  const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.append('orderIds', JSON.stringify(orders.map((o) => o.orderId))); fd.append('manifestId', group.manifestId); files.forEach((f) => fd.append('photos', f));
+      const r = await api.upload('/desk/dispatch/packed-group', fd);
+      notifyDesk();
+      if (r.failed && r.failed.length) show(`${r.done.length} packed. ${r.failed.length} could not be saved: ${r.failed.map((f) => `#${f.orderId}`).join(', ')}.`, 'err');
+      else show(`${r.done.length} ${r.done.length === 1 ? 'order' : 'orders'} on manifest ${group.manifestId} packed. ${r.done.length === 1 ? 'It is' : 'They are'} now in ${L('stepHandover')}.`);
+      onDone();
+    } catch (e) { show(e.message, 'err'); if (e.status === 409) onDone(); } finally { setBusy(false); }
+  };
+  return (
+    <Sheet title={`${L('stepPacked')} · manifest ${group.manifestId}`} onClose={onClose}>
+      <p className="muted"><ProviderBadge provider="shiprocket" />{group.courier ? ` · ${group.courier}` : ''}</p>
+      <p className="muted">One photo marks all {orders.length} {orders.length === 1 ? 'order' : 'orders'} below as packed.</p>
+      <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>AWB {awbOf(o) || '—'}</span></li>)}</ul>
+      <MultiPhotoField label="Photo of the packed orders / manifest" files={files} setFiles={setFiles} required />
+      <button className="btn big good" disabled={busy || !files.length} onClick={submit}>{busy ? 'Saving…' : !files.length ? 'Upload a photo to save' : `Done: ${orders.length} ${orders.length === 1 ? 'order' : 'orders'} packed`}</button>
+    </Sheet>
+  );
+}
+
+function PackedGroupCard({ g, orders, canAct, onOpen, onDone }) {
+  return (
+    <article className="sd-card dispatch dq-card manifest-group prov-shiprocket" style={providerStyle('shiprocket')} aria-label={`Manifest ${g.manifestId}, Shiprocket`}>
+      <header>
+        <span className="sd-id"><b>Manifest {g.manifestId}</b><ProviderBadge provider="shiprocket" /></span>
+        <span className="sd-due wait">{orders.length} {orders.length === 1 ? 'order' : 'orders'}{g.courier ? ` · ${g.courier}` : ''}</span>
+      </header>
+      <ul className="dq-list">
+        {orders.map((o) => <li key={o.orderId}><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><span>AWB {awbOf(o) || '—'}</span></li>)}
+      </ul>
+      {g.url && <small><a href={g.url} target="_blank" rel="noreferrer">Open manifest PDF</a></small>}
+      {canAct && <button className="btn good" onClick={() => onDone(g, orders)}>DONE · upload photo</button>}
+    </article>
+  );
+}
+
 // ---------------------------------------------------------------- page
 // The numbered steps across the top. One step is open at a time. Kept slim: the longer explanation sits behind each step's "i".
 function Stepper({ steps, stage, setStage }) {
@@ -616,7 +658,7 @@ export default function DispatchBoard() {
       const r = await api.post('/desk/dispatch/shiprocket-manifests', {});
       if (r.message) show(r.message, 'err');
       else if (r.found) show(`${r.found} ${r.found === 1 ? 'order' : 'orders'} put on ${r.groups.length} Shiprocket ${r.groups.length === 1 ? 'manifest' : 'manifests'}.${r.pending ? ` ${r.pending} not manifested in Shiprocket yet.` : ''}`);
-      else show(r.checked ? 'Shiprocket has no manifest for these orders yet. Generate the manifest in Shiprocket, then fetch again.' : 'Nothing to fetch: every Shiprocket order here is already on a manifest.');
+      else show(r.checked ? 'Shiprocket has no manifest for these orders yet. Generate the manifest in Shiprocket, then press Fetch AWB & manifest again.' : 'Nothing to fetch: every Shiprocket order at Order packed is already on a manifest.');
       notifyDesk(); reload();
     } catch (e) { show(e.message, 'err'); } finally { setFetchingSr(false); }
   };
@@ -624,7 +666,7 @@ export default function DispatchBoard() {
   const assign = useAssign({ reload, show });
   const [stage, setStage] = useState('slip'); // 'slip' | 'manifest' | 'packed' | 'handover'. Always opens on Step 1 (Packing slip).
   const [view, setView] = usePersisted('dq.view', '', ['', ...PROVIDERS]); // '' = every service, or one
-  const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState(null); const [making, setMaking] = useState(null); // making = a service key | null
+  const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [packingGroup, setPackingGroup] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState(null); const [making, setMaking] = useState(null); // making = a service key | null
   const [holding, setHolding] = useState(null); const [resuming, setResuming] = useState(null); const [cancelling, setCancelling] = useState(null);
   const [picked, setPicked] = useState([]); const [selM, setSelM] = useState(''); const [busyId, setBusyId] = useState(null);
   const [selSlip, setSelSlip] = useState([]); const [selMan, setSelMan] = useState([]); const [bulkSlip, setBulkSlip] = useState(false); // orders ticked at Packing slip / Create manifest
@@ -757,11 +799,41 @@ export default function DispatchBoard() {
     );
   };
 
-  // STEP 3, one service: the boxes to pack. DONE is one tap.
+  // STEP 3, one service: the boxes to pack. Shipway: DONE is one tap per order. Shiprocket: the AWB and manifest are fetched HERE, the orders group by
+  // manifest, and one uploaded photo marks a whole group packed.
   const renderPacked = (pv) => {
     const pl = providerLabel(pv);
     const all = packedAll.filter((o) => provOf(o) === pv);
     const side = data.handover ? data.handover[pv] : null;
+    if (pv === 'shiprocket') {
+      const byId2 = new Map(all.map((o) => [o.orderId, o]));
+      const groups = ((side && side.packedGroups) || []).map((g) => ({ g, orders: g.orders.map((id) => byId2.get(id)).filter(Boolean) })).filter((x) => x.orders.length);
+      const waiting = all.filter((o) => !(o.dq.manifest && o.dq.manifest.id));
+      return (
+        <section key={pv} className="dq-pboard" style={providerStyle(pv)} aria-label={`${pl} orders to pack`}>
+          <div className="dq-pboard-head">
+            <h3><i className="dq-dot" aria-hidden="true" />{pl}</h3>
+            <span className="muted">{all.length} {all.length === 1 ? 'order' : 'orders'} to pack · {groups.length} {groups.length === 1 ? 'manifest' : 'manifests'}</span>
+            {notConnected(side, pl)}
+            <span className="grow" style={{ flex: 1 }} />
+            {actor && <button className="btn good" disabled={fetchingSr || !all.length} onClick={fetchShiprocketManifests} title="Fetch the AWB and the manifest of each order from Shiprocket">{fetchingSr ? 'Fetching…' : 'Fetch AWB & manifest'}</button>}
+          </div>
+          {all.length === 0
+            ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : `Orders appear here as soon as their AWB is fetched from ${pl}.`}</Empty>
+            : <>
+              <div className="banner">Press Fetch AWB &amp; manifest: each order's AWB and Shiprocket manifest are read from Shiprocket and the orders group by manifest. Press DONE on a manifest and upload a photo to mark all its orders packed.</div>
+              {groups.length > 0 && <div className="dq-grid">{groups.map(({ g, orders }) => <PackedGroupCard key={g.manifestId} g={g} orders={orders} canAct={actor} onOpen={setOpen} onDone={(grp, ords) => setPackingGroup({ group: grp, orders: ords })} />)}</div>}
+              {waiting.length > 0 && (
+                <>
+                  <h4 className="muted" style={{ margin: '14px 0 6px' }}>Waiting for a manifest ({waiting.length})</h4>
+                  <p className="muted">Generate the manifest in Shiprocket, then press Fetch AWB &amp; manifest. These orders cannot be marked packed until they are on a manifest.</p>
+                  <div className="dq-grid">{waiting.map((o) => cardFor(o, COLS[2], { noDone: true }))}</div>
+                </>
+              )}
+            </>}
+        </section>
+      );
+    }
     return (
       <section key={pv} className="dq-pboard" style={providerStyle(pv)} aria-label={`${pl} orders to pack`}>
         <div className="dq-pboard-head">
@@ -770,7 +842,7 @@ export default function DispatchBoard() {
           {notConnected(side, pl)}
         </div>
         {all.length === 0
-          ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : (pv === 'shiprocket' ? `Orders appear here as soon as their AWB is fetched from ${pl}.` : `Orders appear here once their ${pl} manifest is created.`)}</Empty>
+          ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : `Orders appear here once their ${pl} manifest is created.`}</Empty>
           : <div className="dq-grid">{all.map((o) => cardFor(o, COLS[2]))}</div>}
       </section>
     );
@@ -795,7 +867,6 @@ export default function DispatchBoard() {
           <span className="muted">{groups.length} {groups.length === 1 ? 'manifest' : 'manifests'} · {count} packed {count === 1 ? 'order' : 'orders'}</span>
           {notConnected(side, pl)}
           <span className="grow" style={{ flex: 1 }} />
-          {actor && pv === 'shiprocket' && <button className="btn ghost" disabled={fetchingSr} onClick={fetchShiprocketManifests} title="Ask Shiprocket which manifest each order is on">{fetchingSr ? 'Fetching…' : 'Fetch Shiprocket manifests'}</button>}
           {actor && <button className="btn good" disabled={!n} onClick={handNow}>{n ? `Handover selected (${selGroup ? '1 manifest · ' : ''}${n} ${n === 1 ? 'order' : 'orders'})` : 'Handover selected'}</button>}
         </div>
         {groups.length === 0 && loose.length === 0
@@ -804,7 +875,7 @@ export default function DispatchBoard() {
         {actor && loose.length > 0 && (
           <details className="dq-direct" open={pv === 'shiprocket'}>
             <summary>{pv === 'shiprocket' ? `Orders to hand over (${loose.length})` : `Orders without a manifest (${loose.length})`}</summary>
-            <p className="muted">{pv === 'shiprocket' ? 'These orders are not on a Shiprocket manifest yet. Generate the manifest in Shiprocket, then press Fetch Shiprocket manifests: the orders group by manifest above. You can also tick orders by hand and hand them over with one photo.' : 'Older orders that reached handover before manifests came first. Tick them, then press Handover selected.'}</p>
+            <p className="muted">{pv === 'shiprocket' ? 'These orders reached handover without a saved manifest. Tick them and hand them over with one photo. (Manifests are fetched at Order packed.)' : 'Older orders that reached handover before manifests came first. Tick them, then press Handover selected.'}</p>
             <button className="btn ghost" onClick={() => { setSelM(''); setPicked(allPicked ? picked.filter((id) => !loose.some((o) => o.orderId === id)) : [...new Set([...picked, ...loose.map((o) => o.orderId)])]); }}>{allPicked ? 'Clear' : 'Select all'}</button>
             <ul className="dq-list">{loose.map((o) => <li key={o.orderId}><label className="dq-tick"><input type="checkbox" checked={picked.includes(o.orderId)} onChange={() => pick(o.orderId)} aria-label={`Select ${o.orderName} for handover`} /><b>{o.orderName}</b></label><span>AWB {(o.dq.packed && o.dq.packed.awb) || '—'}</span></li>)}</ul>
           </details>
@@ -858,6 +929,7 @@ export default function DispatchBoard() {
       {slipping && <ProviderSheet order={slipping} show={show} onClose={() => setSlipping(null)} onDone={finish(setSlipping)} onGoNext={() => { setStage('manifest'); setView(''); finish(setSlipping)(); }} />}
       {bulkSlip && <BulkSlipSheet orders={data.columns.slip.filter((o) => selSlip.includes(o.orderId))} onClose={() => setBulkSlip(false)} onDone={() => { setBulkSlip(false); finish(() => {})(); }} onGoNext={() => { setStage('manifest'); setView(''); setBulkSlip(false); finish(() => {})(); }} />}
       {typing && <AwbSheet order={typing} show={show} onClose={() => setTyping(null)} onDone={finish(setTyping)} />}
+      {packingGroup && <PackedGroupSheet group={packingGroup.group} orders={packingGroup.orders} show={show} onClose={() => setPackingGroup(null)} onDone={finish(setPackingGroup)} />}
       {packing && <PackedSheet order={packing} show={show} onClose={() => setPacking(null)} onDone={finish(setPacking)} />}
       {making && <ManifestSheet provider={making} preset={selMan} couriers={(data.handover && data.handover[making] && data.handover[making].couriers) || []} names={Object.fromEntries(manifestAll.map((o) => [o.orderId, o.orderName]))} show={show} onClose={() => setMaking(null)} onDone={() => { setMaking(null); setSelMan([]); reload(); }} />}
       {handing && <HandoverSheet orders={handing} manifest={handingManifest} conf={conf} show={show} onClose={() => { setHanding(null); setHandingManifest(null); }} onDone={finish(setHanding)} />}

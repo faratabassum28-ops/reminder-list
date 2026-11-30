@@ -122,6 +122,12 @@ router.post('/dispatch/:orderId/packed', need('packing'), takeFiles('photos', 'p
   const b = req.body || {};
   res.json(await svc.dispatchPacked(who(req), orderIdOf(req), { files: req.photos }));
 }));
+router.post('/dispatch/packed-group', need('packing'), takeFiles('photos', 'photo'), wrap(async (req, res) => {
+  const b = req.body || {};
+  let ids = [];
+  try { ids = JSON.parse(b.orderIds); } catch (e) { ids = String(b.orderIds || '').split(','); }
+  res.json(await svc.dispatchPackedGroup(who(req), Array.isArray(ids) ? ids : [], { files: req.photos, manifestRef: b.manifestId }));
+}));
 router.post('/dispatch/shiprocket-manifests', need('packing'), wrap(async (req, res) => res.json(await svc.syncShiprocketManifests(who(req), { force: true }))));
 router.post('/dispatch/manifest', need('packing'), wrap(async (req, res) => res.json(await svc.createManifest(who(req), { courier: req.body && req.body.courier, orderIds: req.body && req.body.orderIds, provider: req.body && req.body.provider }))));
 router.post('/dispatch/handover', need('packing'), takeFiles('manifests', 'manifest'), wrap(async (req, res) => {
