@@ -302,3 +302,46 @@ test('handover keeps every manifest photo for every order on the manifest', asyn
   assert.equal(get1(1).stage, 'dispatched');
   await rejects(svc.dispatchHandover(packer, [1], { files: [photo] }), 409, /Nothing was saved/);
 });
+
+// ---------------------------------------------------------------- Shiprocket: AWB + manifest are fetched at Order packed only, orders group by manifest, one photo packs a group
+const srPacked = (orderId, extra = {}) => desk(orderId, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, awb: { awb: `SRMOCK${orderId}`, courier: 'Delhivery Surface' } }, ...extra });
+
+test('Shiprocket manifests are fetched for orders at Order packed, never at Order handover', async () => {
+  reset(); process.env.SHIPROCKET_MOCK = '1';
+  srPacked(1); srPacked(2); srPacked(10); // 10 is not manifested in the demo Shiprocket
+  desk(3, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, packed: { awb: 'SRMOCK3', courier: 'D' } } });
+  const r = await svc.syncShiprocketManifests(packer, { force: true });
+  assert.equal(r.found, 2); assert.deepEqual(r.groups, ['SR-9000000']);
+  assert.equal(get1(1).dq.manifest.id, 'SR-9000000'); assert.equal(get1(2).dq.manifest.id, 'SR-9000000');
+  assert.equal(get1(10).dq.manifest, undefined);
+  assert.equal(get1(3).dq.manifest, undefined, 'an order already at handover is not looked up');
+  assert.equal(get1(1).dq.step, 'packed', 'fetching only saves the manifest: the order stays at Order packed');
+  delete process.env.SHIPROCKET_MOCK;
+});
+
+test('the board groups Shiprocket orders at Order packed by manifest', async () => {
+  reset(); srPacked(1, {}); srPacked(2); srPacked(10);
+  for (const id of [1, 2]) models.DeskOrder.docs.find((d) => d.orderId === id).dq.manifest = { id: 'SR-77', courier: 'Delhivery Surface', provider: 'shiprocket' };
+  const b = await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
+  const side = b.handover.shiprocket;
+  assert.equal(side.packedGroups.length, 1); assert.equal(side.packedGroups[0].manifestId, 'SR-77'); assert.deepEqual(side.packedGroups[0].orders.sort(), [1, 2]);
+  assert.deepEqual(side.packedLoose, [10]);
+});
+
+test('a Shiprocket order cannot be packed alone until it is on a manifest', async () => {
+  reset(); srPacked(10);
+  await rejects(svc.dispatchPacked(packer, 10, { files: [] }), 409, /not on a Shiprocket manifest/);
+});
+
+test('one photo packs every order on a Shiprocket manifest, and a photo is required', async () => {
+  reset(); srPacked(1); srPacked(2); srPacked(3);
+  for (const id of [1, 2, 3]) models.DeskOrder.docs.find((d) => d.orderId === id).dq.manifest = { id: id === 3 ? 'SR-OTHER' : 'SR-77', courier: 'D', provider: 'shiprocket' };
+  await rejects(svc.dispatchPackedGroup(packer, [1, 2], { files: [], manifestRef: 'SR-77' }), 400, /Upload a photo/);
+  await rejects(svc.dispatchPackedGroup(packer, [1, 3], { files: [photo], manifestRef: 'SR-77' }), 409, /not on manifest SR-77/);
+  assert.equal(models.DispatchProof.docs.length, 0); assert.equal(get1(1).dq.step, 'packed');
+  const r = await svc.dispatchPackedGroup(packer, [1, 2], { files: [photo], manifestRef: 'SR-77' });
+  assert.equal(r.done.length, 2);
+  for (const id of [1, 2]) { assert.equal(get1(id).dq.step, 'handover'); assert.equal(get1(id).dq.packed.photoIds.length, 1); }
+  assert.deepEqual(get1(1).dq.packed.photoIds, get1(2).dq.packed.photoIds);
+  assert.equal(get1(3).dq.step, 'packed');
+});
