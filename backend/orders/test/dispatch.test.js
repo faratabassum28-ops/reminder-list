@@ -222,3 +222,20 @@ test('cancelling from the dispatch queue records reason and note', () => {
   assert.equal(t.set.stage, 'cancelled'); assert.equal(t.set.cancel.fromStage, 'dispatch'); assert.equal(t.set.cancel.note, 'Courier does not go there');
   assert.throws(() => P.cleanNote('', { label: 'note' }), /note/);
 });
+
+// ------------------------------------------------------------ Shiprocket makes its own manifest
+test('a Shiprocket order with an AWB skips the manifest step and goes to Order packed; nothing is saved as a manifest', () => {
+  const d = apply(doc(), P.slipDone(doc(), conf, who, undefined, { provider: 'shiprocket', awb: 'SR1234567', courier: 'Delhivery Surface' }));
+  assert.equal(P.eligibleForManifest(d), false); // never offered for "Create manifest" here
+  assert.equal(P.skipsManifest(d), true);
+  const n = apply(d, P.manifestSkipped(d, who));
+  assert.equal(n.dq.step, 'packed'); assert.equal(P.manifestOf(n), ''); assert.equal(P.manifestError(n), null);
+  assert.equal(apply(n, P.packedDone(n, {}, conf, who)).dq.step, 'handover');
+});
+
+test('a Shiprocket order without an AWB stays at Create manifest, and a Shipway order is never skipped', () => {
+  const d = apply(doc(), P.slipDone(doc(), conf, who, undefined, { provider: 'shiprocket' }));
+  assert.equal(P.skipsManifest(d), false);
+  assert.throws(() => P.manifestSkipped(d, who), /no AWB/);
+  assert.throws(() => P.manifestSkipped(slipWith(), who), /manifest is created here/);
+});

@@ -127,7 +127,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
         : <ShipLine o={o} prov={prov} canAct={canAct} busy={busy} fetching={fetching} onFetch={onFetch} onCancel={onCancel} onSwitch={onSwitch} onType={onType} />)}
       {packedCol && <div className="sd-foot"><span>AWB <b>{awb || '—'}</b>{courier ? ` · ${courier}` : ''}{mid ? <> · Manifest <b>{mid}</b></> : ''}</span></div>}
       {handoverCol && (awb ? <div className="sd-foot"><span>AWB <b>{awb}</b>{courier ? ` · ${courier}` : ''}</span></div> : <div className="sd-foot warn"><span>No AWB saved</span></div>)}
-      {manifestCol && o.dq.manifestError && <div className="sd-foot warn" role="alert"><span>{pl} rejected it for the manifest: <b>{o.dq.manifestError.message}</b>{manifestHint(prov || 'shipway', o.dq.manifestError.message) && <span className="muted"> — {manifestHint(prov || 'shipway', o.dq.manifestError.message)}</span>}</span></div>}
+      {manifestCol && prov !== 'shiprocket' && o.dq.manifestError && <div className="sd-foot warn" role="alert"><span>{pl} rejected it for the manifest: <b>{o.dq.manifestError.message}</b>{manifestHint(prov || 'shipway', o.dq.manifestError.message) && <span className="muted"> — {manifestHint(prov || 'shipway', o.dq.manifestError.message)}</span>}</span></div>}
       {o.collect > 0 && Math.round(o.collect) !== Math.round(o.total || 0) && <div className="sd-foot"><span className="sd-collect-tag">Collect {inr(o.collect)}</span></div>}
       {(assign || (canAct && !noDone)) && (
         <div className="dq-row">
@@ -720,7 +720,8 @@ export default function DispatchBoard() {
     const ready = all.filter((o) => awbGroup(o) === 'ready').length;
     const side = data.handover ? data.handover[pv] : null;
     const couriers = (side && side.couriers) || [];
-    const canMake = actor && couriers.length > 0;
+    const ownManifest = pv !== 'shiprocket'; // Shiprocket makes its own manifest: nothing to create here
+    const canMake = ownManifest && actor && couriers.length > 0;
     const eligible = list.filter((o) => awbOf(o) && awbCourierOf(o)); // only an order with an AWB and a courier name can go on a manifest
     const mineSel = selMan.filter((id) => eligible.some((o) => o.orderId === id));
     return (
@@ -730,14 +731,15 @@ export default function DispatchBoard() {
           <span className="muted">{all.length} {all.length === 1 ? 'order' : 'orders'} · {ready} with AWB</span>
           {notConnected(side, pl)}
           <span className="grow" style={{ flex: 1 }} />
-          {actor && <button className="btn good" disabled={!canMake} onClick={() => setMaking(pv)} title={canMake ? '' : 'An order needs an AWB and a courier name first'}>Create {pl} manifest{canMake ? ` (${couriers.reduce((n, x) => n + x.count, 0)})` : ''}</button>}
+          {actor && ownManifest && <button className="btn good" disabled={!canMake} onClick={() => setMaking(pv)} title={canMake ? '' : 'An order needs an AWB and a courier name first'}>Create {pl} manifest{canMake ? ` (${couriers.reduce((n, x) => n + x.count, 0)})` : ''}</button>}
         </div>
+        {!ownManifest && <div className="banner">{pl} creates its own manifest, so nothing is created here. An order moves to Order packed by itself as soon as its AWB is fetched from {pl}. Orders below are still waiting for an AWB: press Fetch, or type it.</div>}
         {all.length > 0 && <PackedBar pl={pl} items={all} filter={filt} setFilter={(v) => setShipFilters((f) => ({ ...f, [pv]: v }))} onCheck={() => runCheck(pv)} checking={checking === pv} canCheck={actor} />}
         {list.length === 0
           ? <Empty title={filt ? 'No orders in this filter' : `No ${pl} orders here`}>{filt ? 'Pick another filter above, or press “All”.' : q ? 'No orders match this search.' : `Orders whose slip was marked ${pl} appear here.`}</Empty>
           : <>
-            {actor && <SelectBar total={eligible.length} count={mineSel.length} onAll={() => setSelMan((v) => [...new Set([...v, ...eligible.map((o) => o.orderId)])])} onClear={() => setSelMan((v) => v.filter((id) => !eligible.some((o) => o.orderId === id)))} actionLabel={`Create ${pl} manifest`} onAction={() => setMaking(pv)} hint="Tick the orders for one manifest. Orders still without an AWB cannot be ticked." />}
-            <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
+            {actor && ownManifest && <SelectBar total={eligible.length} count={mineSel.length} onAll={() => setSelMan((v) => [...new Set([...v, ...eligible.map((o) => o.orderId)])])} onClear={() => setSelMan((v) => v.filter((id) => !eligible.some((o) => o.orderId === id)))} actionLabel={`Create ${pl} manifest`} onAction={() => setMaking(pv)} hint="Tick the orders for one manifest. Orders still without an AWB cannot be ticked." />}
+            <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && ownManifest && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
           </>}
       </section>
     );
@@ -756,7 +758,7 @@ export default function DispatchBoard() {
           {notConnected(side, pl)}
         </div>
         {all.length === 0
-          ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : `Orders appear here once their ${pl} manifest is created.`}</Empty>
+          ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : (pv === 'shiprocket' ? `Orders appear here as soon as their AWB is fetched from ${pl}.` : `Orders appear here once their ${pl} manifest is created.`)}</Empty>
           : <div className="dq-grid">{all.map((o) => cardFor(o, COLS[2]))}</div>}
       </section>
     );
@@ -787,9 +789,9 @@ export default function DispatchBoard() {
           ? <Empty title="Nothing to hand over">{q ? 'No orders match this search.' : `Packed ${pl} orders wait here, grouped by manifest, for the courier.`}</Empty>
           : groups.length > 0 && <div className="dq-grid">{groups.map((g) => <ManifestGroup key={g.manifestId} g={g} canAct={actor} selected={selM === g.manifestId} onSelect={selectManifest} onOpen={setOpen} notPacked={stillPacking(g)} />)}</div>}
         {actor && loose.length > 0 && (
-          <details className="dq-direct">
-            <summary>Orders without a manifest ({loose.length})</summary>
-            <p className="muted">Older orders that reached handover before manifests came first. Tick them, then press Handover selected.</p>
+          <details className="dq-direct" open={pv === 'shiprocket'}>
+            <summary>{pv === 'shiprocket' ? `Orders to hand over (${loose.length})` : `Orders without a manifest (${loose.length})`}</summary>
+            <p className="muted">{pv === 'shiprocket' ? 'Shiprocket creates the manifest itself. Tick the orders on the manifest the courier is taking, then press Handover selected and add a photo of that manifest.' : 'Older orders that reached handover before manifests came first. Tick them, then press Handover selected.'}</p>
             <button className="btn ghost" onClick={() => { setSelM(''); setPicked(allPicked ? picked.filter((id) => !loose.some((o) => o.orderId === id)) : [...new Set([...picked, ...loose.map((o) => o.orderId)])]); }}>{allPicked ? 'Clear' : 'Select all'}</button>
             <ul className="dq-list">{loose.map((o) => <li key={o.orderId}><label className="dq-tick"><input type="checkbox" checked={picked.includes(o.orderId)} onChange={() => pick(o.orderId)} aria-label={`Select ${o.orderName} for handover`} /><b>{o.orderName}</b></label><span>AWB {(o.dq.packed && o.dq.packed.awb) || '—'}</span></li>)}</ul>
           </details>

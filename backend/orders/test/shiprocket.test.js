@@ -42,9 +42,9 @@ const packed = (id, courier, provider, extra = {}) => ({ orderId: id, stage: 'di
 
 test('manifestCouriers lists each provider separately', () => {
   const docs = [packed(1, 'Delhivery', 'shipway'), packed(2, 'Delhivery', 'shiprocket'), packed(3, 'Delhivery', 'shiprocket'), packed(4, 'Bluedart', null)];
-  assert.deepEqual(P.manifestCouriers(docs, 'shiprocket').map((c) => [c.courier, c.count]), [['Delhivery', 2]]);
+  assert.deepEqual(P.manifestCouriers(docs, 'shiprocket'), []); // Shiprocket makes its own manifest: nothing to create here
   assert.deepEqual(P.manifestCouriers(docs, 'shipway').map((c) => [c.courier, c.count]), [['Bluedart', 1], ['Delhivery', 1]]); // no choice recorded = Shipway
-  assert.equal(P.manifestCouriers(docs).reduce((n, c) => n + c.count, 0), 4); // no provider asked = everything
+  assert.equal(P.manifestCouriers(docs).reduce((n, c) => n + c.count, 0), 2); // only the Shipway orders
 });
 
 test('a manifest always belongs to the provider of its order', () => {
