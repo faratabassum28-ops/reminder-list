@@ -258,6 +258,13 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Delete many Task List tasks at once (and all their Master occurrences). Admin only.
+  removeTasksBulk: (ids) =>
+    writeThen(["/tasks"], "/tasks/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+
   // ============================================================
   // MASTER / REMINDER LOG
   // ============================================================
@@ -569,6 +576,7 @@ export const api = {
   wsCompleteTask: (id, data = {}) => request(`/workshops/tasks/${id}/complete`, { method: "POST", body: JSON.stringify(data) }),
   wsReopenTask: (id) => request(`/workshops/tasks/${id}/reopen`, { method: "POST" }),
   wsUpdateTask: (id, data) => request(`/workshops/tasks/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  wsDeleteTasksBulk: (ids) => request("/workshops/tasks/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) }),
 
   wsTemplates: () => request("/workshops/templates"),
   wsSaveTemplate: (code, data) => request(`/workshops/templates/${code}`, { method: "PUT", body: JSON.stringify(data) }),

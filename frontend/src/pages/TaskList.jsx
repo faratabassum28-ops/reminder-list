@@ -37,6 +37,9 @@ export default function TaskList() {
   const [colFilters, setColFilters] = useState({ department: "", assignee: "" });
   const setColFilter = (key, value) => setColFilters((f) => ({ ...f, [key]: value }));
   const toast = useToast();
+  // Multi-select delete (admins): ids of ticked tasks.
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const tableRef = useRef(null);
   useTableHotkeys(tableRef);
   const debouncedQ = useDebouncedValue(q, 200);
@@ -85,10 +88,29 @@ export default function TaskList() {
     try {
       const res = await api.removeTask(t._id);
       setTasks((prev) => prev.filter((x) => x._id !== t._id));
+      setSelected((prev) => { const n = new Set(prev); n.delete(t._id); return n; });
       const n = res?.deletedOccurrences;
       toast(`Deleted "${t.taskName}"${n != null ? ` and its ${n} Master occurrence${n === 1 ? "" : "s"}` : ""}`, "bad");
     } catch (err) {
       toast(err.message, "bad");
+    }
+  };
+
+  const toggleOne = (id) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  const removeSelected = async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.removeTasksBulk(ids);
+      setTasks((prev) => prev.filter((x) => !selected.has(x._id)));
+      setSelected(new Set());
+      toast(`Deleted ${res.deletedTasks} task${res.deletedTasks === 1 ? "" : "s"} and ${res.deletedOccurrences} Master occurrence${res.deletedOccurrences === 1 ? "" : "s"}`, "bad");
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -111,6 +133,14 @@ export default function TaskList() {
     if (assigneeNeedle) rows = rows.filter((t) => t.defaultAssignee?.name?.toLowerCase().includes(assigneeNeedle));
     return sortRows(rows, sort);
   }, [tasks, debouncedQ, sort, colFilters, scheduledIds]);
+
+  const allVisibleSelected = visibleTasks.length > 0 && visibleTasks.every((t) => selected.has(t._id));
+  const toggleAllVisible = () => setSelected((prev) => {
+    const n = new Set(prev);
+    if (allVisibleSelected) visibleTasks.forEach((t) => n.delete(t._id));
+    else visibleTasks.forEach((t) => n.add(t._id));
+    return n;
+  });
 
   const exportCsv = () => {
     downloadCsv(
@@ -151,11 +181,30 @@ export default function TaskList() {
         </>
       )}
 
+      {isAdmin && selected.size > 0 && (
+        <div className="toolbar" style={{ flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+          <span className="chip"><strong>{selected.size}</strong> selected</span>
+          <button type="button" className="link-btn" onClick={() => setSelected(new Set())}>Clear selection</button>
+          <span style={{ opacity: bulkBusy ? 0.5 : 1, pointerEvents: bulkBusy ? "none" : "auto" }}>
+            <ConfirmDeleteButton
+              onConfirm={removeSelected}
+              label={`🗑 Delete ${selected.size} selected`}
+              confirmLabel={`Click again to delete ${selected.size} (and their Master rows)`}
+            />
+          </span>
+        </div>
+      )}
+
       <div className="table-panel">
         <div className="table-wrap" ref={tableRef}>
           <table className="table">
             <thead>
               <tr>
+                {isAdmin && (
+                  <th style={{ width: 32 }}>
+                    <input type="checkbox" aria-label="Select all tasks shown" checked={allVisibleSelected} onChange={toggleAllVisible} />
+                  </th>
+                )}
                 <th className="col-sno">S.No</th>
                 <SortableTh label="ID" sortKey="taskId" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                 <SortableTh label="Task" sortKey="taskName" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} className="col-task" />
@@ -174,9 +223,9 @@ export default function TaskList() {
               </tr>
             </thead>
             <tbody>
-              {!tasks && <TableSkeleton columns={9} rows={8} />}
+              {!tasks && <TableSkeleton columns={isAdmin ? 10 : 9} rows={8} />}
               {tasks && visibleTasks.length === 0 && (
-                <tr><td colSpan={9} className="empty-state">
+                <tr><td colSpan={isAdmin ? 10 : 9} className="empty-state">
                   {debouncedQ
                     ? `No tasks match “${debouncedQ}”.`
                     : dateFilter.range
@@ -186,6 +235,11 @@ export default function TaskList() {
               )}
               {visibleTasks.map((t, i) => (
                 <tr key={t._id} className={t.active === false ? "row-inactive" : ""}>
+                  {isAdmin && (
+                    <td>
+                      <input type="checkbox" aria-label={`Select ${t.taskName}`} checked={selected.has(t._id)} onChange={() => toggleOne(t._id)} />
+                    </td>
+                  )}
                   <td>{i + 1}</td>
                   <td>{t.taskId}</td>
                   <td className="col-task truncate-cell" title={t.taskName}>{t.taskName}</td>
