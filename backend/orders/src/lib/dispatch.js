@@ -143,11 +143,15 @@ function cleanAwb(raw) {
 }
 const cleanCourier = (raw) => String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 
-// The AWB and courier of an order: what the packing team typed or the service gave (dq.awb), else what was saved when it was packed (older orders).
+// The AWB and courier of an order: what the packing team typed or the service gave (dq.awb).
+// At Packing slip and Create manifest ONLY dq.awb counts: a stale dq.packed.awb left from an earlier trip through the queue (or from before a service switch)
+// must never make an order look like it has an AWB, or it would never be sent back to Packing slip. From Pack Orders on, the AWB saved when it was packed counts too (older orders).
 const awbOf = (doc) => {
-  const a = (doc && doc.dq && doc.dq.awb && doc.dq.awb.awb) || (doc && doc.dq && doc.dq.packed && doc.dq.packed.awb) || '';
-  const c = (doc && doc.dq && doc.dq.awb && doc.dq.awb.courier) || (doc && doc.dq && doc.dq.packed && doc.dq.packed.courier) || '';
-  return { awb: a, courier: c };
+  const dq = (doc && doc.dq) || {};
+  const own = dq.awb || {};
+  const early = !stepOf(doc) || stepOf(doc) === 'slip' || stepOf(doc) === 'manifest';
+  const pk = early ? {} : (dq.packed || {});
+  return { awb: own.awb || pk.awb || '', courier: own.courier || pk.courier || '' };
 };
 
 // input: { provider, awb, courier, source? } = which service books this order, and the AWB that service gave. The AWB is REQUIRED: without one the order stays at
