@@ -49,7 +49,8 @@ export default function PasteAttendance({ d, cfg, workshops, workshop, toast, on
   // a day that was never set up starts with every caller ticked, equal shares.
   useEffect(() => {
     if (!team) return;
-    const people = team.filter((p) => p.active && p.leadName).filter((p, i, a) => a.findIndex((x) => x.leadName.toLowerCase() === p.leadName.toLowerCase()) === i);
+    // a blank caller name means "use the account name" (same rule as the server), so nobody is dropped for having it blank
+    const people = team.filter((p) => p.active).map((p) => ({ ...p, leadName: (p.leadName || p.name || "").trim() })).filter((p) => p.leadName).filter((p, i, a) => a.findIndex((x) => x.leadName.toLowerCase() === p.leadName.toLowerCase()) === i);
     const saved = cfg?.assign?.queues?.["d" + d]?.people || [];
     setRows(people.map((p) => {
       const s = saved.find((x) => x.name.toLowerCase() === p.leadName.toLowerCase());
@@ -276,6 +277,7 @@ export default function PasteAttendance({ d, cfg, workshops, workshop, toast, on
                 <>
                   <p className="ld-small" style={{ margin: "6px 0" }}>Tick the people who are working today. The {n0(total)} calls are shared <b>equally</b> between them. The numbers on the right show how many calls each person gets.</p>
                   {team === null && <div className="ld-small">Loading your team…</div>}
+                  {team !== null && !rows.length && <div className="ld-callout bad" style={{ marginTop: 6 }}>⚠ No callers found. Open the hub's Users page, tick Lead FMS for each caller (and make sure they are active), then press Start again. Or tick “Do not change callers” above to save without sharing.</div>}
                   <div className="ld-deal">
                     {rows.map((r) => {
                       const n = countOf(r.name), pc = r.on && sum ? Math.round((chosen.find((c) => c.name === r.name)?.share / sum) * 100) : 0;
