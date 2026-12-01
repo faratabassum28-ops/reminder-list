@@ -186,7 +186,12 @@ export async function sendDay1(leadId, { callerName = "", by = "System", force =
   const lead = await Lead.findById(leadId);
   if (!lead) throw fail("Lead not found", 404);
   const base = { kind: "day1", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: d.campaignName, by };
-  const skip = async (reason) => { await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
+  const skip = async (reason) => {
+    await record({ ...base, status: "skipped", error: reason });
+    // also on the lead's own history, so the admin / caller can see WHY this person got nothing
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 2 invitation WhatsApp not sent — ${String(reason).replace(/^Skipped — /, "")}`, "AiSensy") } }).catch(() => {});
+    return { status: "skipped", reason };
+  };
 
   if (!force && lead.waD1At) return { status: "skipped", reason: "Day 1 message already sent to this lead" };
   if (!force) {
@@ -213,6 +218,20 @@ export async function sendDay1(leadId, { callerName = "", by = "System", force =
   await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waD1At: before } } : { $unset: { waD1At: 1 } }), $push: { trail: S.trailOp("whatsapp", `Day 2 invitation WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
   await record({ ...base, status: "failed", params, error: r.error });
   return { status: "failed", reason: r.error };
+}
+// Catch-up: callers saved Day 1 calls as Connected BEFORE the settings were ready (or the message was off), so those leads got nothing.
+// This queues the message for every lead whose Day 1 call is already Connected and who has not received it. The date / cutoff
+// rules still apply, so nothing goes out on the wrong day — if the window is closed the admin is told why and nothing is queued.
+export async function catchUpDay1({ by = "Admin", now = new Date() } = {}) {
+  const d = d1Cfg({ aisensy: aiCfg(await S.getCfg()) }), t = istNow(now);
+  if (!d.enabled) throw fail("Switch the Day 1 message on and press Save settings first");
+  if (!d.campaignName || !d.recordingLink || !d.joinLink) throw fail("Fill the campaign name, recording link and joining link, then press Save settings first");
+  if (!d.day2Date) throw fail("Set the Day 2 date and press Save settings first");
+  if (t.date !== d.day2Date) throw fail(`Today is not the Day 2 date (${d.day2Date}). The message says “today at 4:00 PM”, so it can only be sent on that day`);
+  if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the recording link has expired and nothing is sent`);
+  const leads = await Lead.find({ d1Fus: { $elemMatch: { status: "Connected" } }, waD1At: null }).select("_id d1Assigned assignedTo").limit(3000).lean();
+  for (const l of leads) day1Soon(l._id, { callerName: l.d1Assigned || l.assignedTo || "", by });
+  return { queued: leads.length };
 }
 export const triggerDay1 = (leadId, opts = {}) => enqueue(() => sendDay1(leadId, opts));
 // fire-and-forget: never slows the caller down and never throws
@@ -264,7 +283,11 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
   const lead = await Lead.findById(leadId);
   if (!lead) throw fail("Lead not found", 404);
   const base = { kind: "day2", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: d.campaignName, by };
-  const skip = async (reason) => { await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
+  const skip = async (reason) => {
+    await record({ ...base, status: "skipped", error: reason });
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp not sent — ${String(reason).replace(/^Skipped — /, "")}`, "AiSensy") } }).catch(() => {});
+    return { status: "skipped", reason };
+  };
 
   if (!force && lead.waD2At) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
   if (!force) {
@@ -291,6 +314,18 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
   await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waD2At: before } } : { $unset: { waD2At: 1 } }), $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
   await record({ ...base, status: "failed", params, error: r.error });
   return { status: "failed", reason: r.error };
+}
+export async function catchUpDay2({ by = "Admin", now = new Date() } = {}) {
+  const d = d2Cfg({ aisensy: aiCfg(await S.getCfg()) }), t = istNow(now);
+  if (!d.enabled) throw fail("Switch the Day 3 live message on and press Save settings first");
+  if (!d.campaignName || !d.sessionText) throw fail("Fill the campaign name and the “Join Session” line, then press Save settings first");
+  if (!d.day3Date) throw fail("Set the Day 3 date and press Save settings first");
+  if (t.date !== d.day3Date) throw fail(`Today is not the Day 3 date (${d.day3Date}). The message says Day 3 has started, so it can only be sent on that day`);
+  if (t.hhmm < d.from) throw fail(`Day 3 is not live yet — the message goes out from ${d.from}`);
+  if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the Day 3 session is over and nothing is sent`);
+  const leads = await Lead.find({ d2Fus: { $elemMatch: { status: "Connected" } }, waD2At: null }).select("_id d2Assigned assignedTo").limit(3000).lean();
+  for (const l of leads) day2Soon(l._id, { callerName: l.d2Assigned || l.assignedTo || "", by });
+  return { queued: leads.length };
 }
 export const triggerDay2 = (leadId, opts = {}) => enqueue(() => sendDay2(leadId, opts));
 export const day2Soon = (leadId, opts) => triggerDay2(leadId, opts).catch((e) => console.error("[whatsapp] day2 failed:", e.message));

@@ -354,6 +354,18 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
     } catch (e) { toast(e.message, "bad"); }
     setD1Testing(false); loadLog();
   };
+  // catch-up: send to everyone whose call is ALREADY saved as Connected but who never got the message (window rules still apply)
+  const [catching, setCatching] = useState("");
+  const catchUp = async (day) => {
+    const what = day === 1 ? "the Day 2 invitation + replay to every Day 1 lead already marked Connected" : "the Day 3 live message to every Day 2 lead already marked Connected";
+    if (!window.confirm(`Send ${what} who has not received it yet?\n\nThis uses the saved settings, so press Save settings first.`)) return;
+    setCatching("d" + day);
+    try {
+      const r = await (day === 1 ? api.ldWaDay1CatchUp() : api.ldWaDay2CatchUp());
+      toast(r.queued ? `${r.queued} message${r.queued === 1 ? "" : "s"} queued — watch the list below` : "Nobody is waiting — everyone who is Connected already got it", "good");
+    } catch (e) { toast(e.message, "bad"); }
+    setCatching(""); setTimeout(loadLog, 4000);
+  };
   const [log, setLog] = useState(null), [phone, setPhone] = useState(""), [testing, setTesting] = useState(false);
   const loadLog = useCallback(() => api.ldWaLog().then(setLog).catch(() => setLog([])), []);
   useEffect(() => { loadLog(); }, [loadLog]);
@@ -433,6 +445,10 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <button type="button" className="ld-btn" disabled={d1Testing || saving || String(d1Phone).replace(/\D/g, "").length < 10} onClick={testD1}>{d1Testing ? "Sending…" : "Send a Day 1 test"}</button>
         <span className="ld-small">Ignores the date window. Press Save settings first.</span>
       </div>
+      <div className="ld-row" style={{ marginTop: 6 }}>
+        <button type="button" className="ld-btn" disabled={!!catching || saving} onClick={() => catchUp(1)}>{catching === "d1" ? "Queuing…" : "Send to everyone already connected (Day 1)"}</button>
+        <span className="ld-small">For Day 1 calls saved as Connected before this was ready. Only works on the Day 2 date, before the cutoff.</span>
+      </div>
       <div className="ld-subhead">Day 2 call connected → Day 3 is live <span className="ld-small">(template ut_utw_day3_live_ft)</span></div>
       <p className="ld-small" style={{ marginTop: 0 }}>
         When a caller saves a <b>Day 2 attendee call</b> as <b>Connected</b>, the lead gets “Day 3 has started — join now”. Once per lead.
@@ -465,6 +481,10 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <input className="ld-input" style={{ maxWidth: 220 }} value={d2Phone} onChange={(e) => setD2Phone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the Day 3 test message" />
         <button type="button" className="ld-btn" disabled={d2Testing || saving || String(d2Phone).replace(/\D/g, "").length < 10} onClick={testD2}>{d2Testing ? "Sending…" : "Send a Day 3 test"}</button>
         <span className="ld-small">Ignores the date window. Press Save settings first.</span>
+      </div>
+      <div className="ld-row" style={{ marginTop: 6 }}>
+        <button type="button" className="ld-btn" disabled={!!catching || saving} onClick={() => catchUp(2)}>{catching === "d2" ? "Queuing…" : "Send to everyone already connected (Day 2)"}</button>
+        <span className="ld-small">For Day 2 calls saved as Connected before this was ready. Only works on the Day 3 date, inside the live window.</span>
       </div>
       <div className="ld-row">
         <input className="ld-input" style={{ maxWidth: 220 }} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the test message" />
