@@ -124,7 +124,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
       {manifestCol && (awb
         ? <div className={`ship-line ${courier ? 'ok' : 'wait'}`}><span>{courier ? '✓' : '⚠'} <b>AWB {awb}</b>{courier ? ` · ${courier}` : ' · courier name missing'}{o.dq.awb && o.dq.awb.source === 'manual' ? ' · typed' : ''}</span>
           {canAct && onType && <button className="btn ghost ship-act" disabled={busy} onClick={() => onType(o)}>{courier ? '✎ Change' : '✎ Add courier'}</button>}</div>
-        : <ShipLine o={o} prov={prov} canAct={canAct} busy={busy} fetching={fetching} onFetch={onFetch} onCancel={onCancel} onSwitch={onSwitch} onType={onType} />)}
+        : <div className="ship-line bad"><span><b>No AWB.</b> This order goes back to {L('stepSlip')}: the AWB has to be fetched there first.</span></div>)}
       {packedCol && <div className="sd-foot"><span>AWB <b>{awb || '—'}</b>{courier ? ` · ${courier}` : ''}{mid ? <> · Manifest <b>{mid}</b></> : ''}</span></div>}
       {handoverCol && (awb ? <div className="sd-foot"><span>AWB <b>{awb}</b>{courier ? ` · ${courier}` : ''}</span></div> : <div className="sd-foot warn"><span>No AWB saved</span></div>)}
       {manifestCol && o.dq.query && <div className="sd-foot warn" role="alert"><span>⚠ <b>Query: {o.dq.query.label || 'Manifest Missing'}</b> · {o.dq.query.message}{o.dq.query.at ? <span className="muted"> · raised {agoLabel(o.dq.query.at)}</span> : null}</span></div>}

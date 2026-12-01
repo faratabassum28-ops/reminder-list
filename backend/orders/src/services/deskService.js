@@ -534,6 +534,7 @@ async function syncShiprocketManifests(user = null, { force = false, limit = 40 
   if (!rocket.isConfigured()) return { checked: 0, found: 0, missing: 0, groups: [], pending: 0, configured: false };
   if (manifestRunning) return manifestRunning;
   manifestRunning = (async () => {
+    await sendBackStrays(user || null).catch(() => {}); // Create manifest: an order with no AWB goes back to Packing slip first
     const raw = await DeskOrder.find({ stage: 'dispatch', 'dq.step': 'manifest' }).select('orderId rev dq').sort({ confirmedAt: 1 }).lean();
     await hydrateAwbs(raw).catch(() => {});
     const docs = raw.filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d) && !DP.manifestOf(d) && !!DP.awbOf(d).awb);
@@ -817,6 +818,7 @@ async function createManifest(user, { courier, orderIds, provider }) {
     const r = await syncShiprocketManifests(user, { force: true });
     return { provider: prov, providerLabel: label, manifestId: null, manifestUrl: '', courier: String(courier || ''), created: r.groups || [], found: r.found || 0, missing: r.missing || 0, rejected: [], failed: [], skipped: [], leftOver: 0, shipwayMessage: r.message || '', viaProvider: true };
   }
+  await sendBackStrays(user || null).catch(() => {}); // Create manifest: an order with no AWB goes back to Packing slip before anything is created
   const want = String(courier || '').trim();
   if (!want) throw httpErr(400, 'Pick a courier first');
   const client = providerClient(prov);
