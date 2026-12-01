@@ -242,13 +242,31 @@ test('no AWB from the service yet: the packing team types the AWB and courier fo
   assert.deepEqual(b.handover.shipway.couriers.map((c) => [c.courier, c.count]), [['Xpress', 1]]);
 });
 
-test('the AWB can be typed in the same request that marks the slip done', async () => {
-  reset(); desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'slip', stepAt: T0 } });
-  await svc.dispatchSlip(packer, 1, { provider: 'shiprocket', awb: 'SR1234567', courier: 'Bluedart' });
+const slipOrder = (orderId) => desk(orderId, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'slip', stepAt: T0 } });
+
+test('Packing slip DONE fetches the AWB from the chosen service; with no AWB the order stays at Packing slip and nothing is saved', async () => {
+  reset(); slipOrder(1); slipOrder(2);
+  await rejects(svc.dispatchSlip(packer, 1, { provider: 'shiprocket' }), 422, /stays at Packing slip/);
+  assert.equal(get1(1).dq.step, 'slip'); assert.equal(get1(1).dq.provider, undefined); assert.equal(get1(1).dq.awb, undefined); assert.equal((get1(1).log || []).length, 0);
+  models.ShipwayShipment.docs.push({ orderId: 1, found: true, awb: 'SR1234567', carrier: 'Bluedart', provider: 'shiprocket' });
+  const r = await svc.dispatchSlip(packer, 1, { provider: 'shiprocket' });
   const d = get1(1);
-  assert.equal(d.dq.step, 'manifest'); assert.equal(d.dq.provider.name, 'shiprocket'); assert.equal(d.dq.awb.awb, 'SR1234567'); assert.equal(d.dq.awb.courier, 'Bluedart');
-  desk(2, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'slip', stepAt: T0 } });
-  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'SR1234567', courier: 'Bluedart' }), 409, /already on order #1/);
+  assert.equal(r.awb, 'SR1234567');
+  assert.equal(d.dq.step, 'manifest'); assert.equal(d.dq.provider.name, 'shiprocket'); assert.equal(d.dq.awb.awb, 'SR1234567'); assert.equal(d.dq.awb.courier, 'Bluedart'); assert.equal(d.dq.awb.source, 'provider');
+  // an AWB typed in the request is ignored: only what the service gave counts
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'TYPED12345', courier: 'X' }), 422, /Packing slip/);
+  assert.equal(get1(2).dq.step, 'slip');
+  // a shipment that exists only at the OTHER service does not count
+  models.ShipwayShipment.docs.push({ orderId: 2, found: true, awb: 'SW7654321', carrier: 'Xpress', provider: 'shipway' });
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shiprocket' }), 422, /Packing slip/);
+  assert.equal(get1(2).dq.step, 'slip');
+  // a shipment cancelled at the service will never get an AWB
+  const ship2 = models.ShipwayShipment.docs.find((x) => x.orderId === 2);
+  ship2.status = 'Cancelled';
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway' }), 422, /cancelled/);
+  // the same AWB on two orders is refused, and the second order stays at the slip
+  Object.assign(ship2, { status: 'In transit', awb: 'SR1234567', provider: 'shiprocket' });
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shiprocket' }), 409, /already on order #1/);
   assert.equal(get1(2).dq.step, 'slip');
 });
 
@@ -269,28 +287,48 @@ test('an AWB the service already gave is saved on the order by the board, so the
   assert.deepEqual(b.handover.shipway.couriers.map((c) => [c.courier, c.count]), [['Bluedart', 1]]);
 });
 
-test('Shiprocket orders with an AWB go to Order packed by themselves on a board load, clearing an old "manifest rejected" message; Shipway orders wait', async () => {
-  reset();
-  slipped(1, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, awb: { awb: 'SR1234567', courier: 'Delhivery Surface', source: 'provider' }, manifestError: { message: 'Unauthorized!' } } });
-  slipped(2, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' } } }); // no AWB yet: stays
+test('Create manifest: a Shiprocket order that is part of a manifest goes ahead; one that is not gets the query "Manifest Missing" and stays; an order with no AWB goes back to Packing slip', async () => {
+  reset(); process.env.SHIPROCKET_MOCK = '1';
+  const sr = (id, awb) => slipped(id, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, ...(awb ? { awb: { awb, courier: 'Delhivery Surface', source: 'provider' } } : {}) } });
+  sr(1, 'SRMOCK1'); sr(10, 'SRMOCK10'); sr(2, ''); // 10 is not manifested in the demo Shiprocket; 2 has no AWB
   slipped(3, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shipway' }, awb: { awb: 'SW1234567', courier: 'Xpress', source: 'provider' } } });
-  const b = await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
+  const admin = { id: 'adm', name: 'Admin', role: 'admin' };
+  const r = await svc.createManifest(admin, { provider: 'shiprocket', courier: 'x' });
+  assert.equal(r.manifestId, null); assert.equal(r.viaProvider, true); assert.equal(r.found, 1); assert.equal(r.missing, 1);
+  assert.equal(get1(1).dq.step, 'packed'); assert.equal(get1(1).dq.manifest.id, 'SR-9000000');
+  assert.equal(get1(10).dq.step, 'manifest'); assert.equal(get1(10).dq.query.type, 'manifest_missing'); assert.equal(get1(10).dq.query.label, 'Manifest Missing');
+  assert.equal(get1(10).log.filter((l) => l.action === 'query').length, 1);
+  await svc.createManifest(admin, { provider: 'shiprocket', courier: 'x' }); // asked again: still one query, not two
+  assert.equal(get1(10).log.filter((l) => l.action === 'query').length, 1);
+  const b = await svc.dispatchBoard({ viewer: admin });
+  assert.deepEqual(b.columns.slip.map((c) => c.orderId), [2], 'no AWB: brought back to Packing slip');
   assert.deepEqual(b.columns.packed.map((c) => c.orderId), [1]);
-  assert.deepEqual(b.columns.manifest.map((c) => c.orderId).sort(), [2, 3]);
-  assert.equal(get1(1).dq.manifestError, null);
-  const r = await svc.createManifest({ id: 'adm', name: 'Admin', role: 'admin' }, { provider: 'shiprocket', courier: 'x' });
-  assert.equal(r.manifestId, null); assert.equal(r.viaProvider, true);
+  assert.deepEqual(b.columns.manifest.map((c) => c.orderId).sort((a, c) => a - c), [3, 10]);
+  assert.equal(b.columns.manifest.find((c) => c.orderId === 10).dq.query.label, 'Manifest Missing');
+  assert.equal(b.counts.queries, 1);
+  delete process.env.SHIPROCKET_MOCK;
 });
 
-test('orders left at Packed / Handover by the old three-step queue go back to Create manifest, keeping their AWB', async () => {
+test('orders left at Packed / Handover by the old queue: with an AWB they go back to Create manifest, without one back to Packing slip, on a manifest they are left alone', async () => {
   reset();
   desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, slip: { at: T0 } } });
   desk(2, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: 'OLD123456', courier: 'Delhivery' } } });
   desk(3, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: 'OLD777777', courier: 'Delhivery' }, manifest: { id: 'M9', courier: 'Delhivery' } } });
+  desk(4, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, manifest: { id: 'M9', courier: 'Delhivery' } } }); // on a manifest but never had an AWB
   const b = await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
-  assert.deepEqual(b.columns.manifest.map((c) => c.orderId).sort(), [1, 2]);
+  assert.deepEqual(b.columns.slip.map((c) => c.orderId).sort(), [1, 4]);
+  assert.deepEqual(b.columns.manifest.map((c) => c.orderId), [2]);
   assert.equal(get1(2).dq.awb.awb, 'OLD123456');
-  assert.deepEqual(b.columns.handover.map((c) => c.orderId), [3]); // already on a manifest: left alone
+  assert.deepEqual(b.columns.handover.map((c) => c.orderId), [3]);
+  assert.equal(get1(4).dq.manifest, null);
+  assert.match(get1(4).log.at(-1).label, /Brought back to “Packing slip”/);
+});
+
+test('an order on hold with no AWB is left where it is until it is resumed', async () => {
+  reset();
+  desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0, provider: { name: 'shipway' }, hold: { at: T0, note: 'wait', step: 'manifest' } } });
+  await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
+  assert.equal(get1(1).dq.step, 'manifest');
 });
 
 test('handover keeps every manifest photo for every order on the manifest', async () => {
@@ -306,42 +344,63 @@ test('handover keeps every manifest photo for every order on the manifest', asyn
 // ---------------------------------------------------------------- Shiprocket: AWB + manifest are fetched at Order packed only, orders group by manifest, one photo packs a group
 const srPacked = (orderId, extra = {}) => desk(orderId, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, awb: { awb: `SRMOCK${orderId}`, courier: 'Delhivery Surface' } }, ...extra });
 
-test('Shiprocket manifests are fetched for orders at Order packed, never at Order handover', async () => {
+test('Shiprocket manifests are looked up for orders at Create manifest only, never at Pack Orders or Handover Orders', async () => {
   reset(); process.env.SHIPROCKET_MOCK = '1';
-  srPacked(1); srPacked(2); srPacked(10); // 10 is not manifested in the demo Shiprocket
+  const w = (id) => desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, awb: { awb: `SRMOCK${id}`, courier: 'Delhivery Surface' } } });
+  w(1); w(2); w(10); // 10 is not manifested in the demo Shiprocket
   desk(3, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, packed: { awb: 'SRMOCK3', courier: 'D' } } });
   const r = await svc.syncShiprocketManifests(packer, { force: true });
-  assert.equal(r.found, 2); assert.deepEqual(r.groups, ['SR-9000000']);
+  assert.equal(r.found, 2); assert.equal(r.missing, 1); assert.deepEqual(r.groups, ['SR-9000000']);
   assert.equal(get1(1).dq.manifest.id, 'SR-9000000'); assert.equal(get1(2).dq.manifest.id, 'SR-9000000');
-  assert.equal(get1(10).dq.manifest, undefined);
+  assert.equal(get1(1).dq.step, 'packed', 'part of a manifest: it goes ahead to Pack Orders');
+  assert.equal(get1(10).dq.manifest, undefined); assert.equal(get1(10).dq.step, 'manifest'); assert.equal(get1(10).dq.query.label, 'Manifest Missing');
   assert.equal(get1(3).dq.manifest, undefined, 'an order already at handover is not looked up');
-  assert.equal(get1(1).dq.step, 'packed', 'fetching only saves the manifest: the order stays at Order packed');
   delete process.env.SHIPROCKET_MOCK;
 });
 
-test('the board groups Shiprocket orders at Order packed by manifest', async () => {
+test('the board groups the orders at Pack Orders by manifest, for either service; an order on no manifest goes back to Create manifest', async () => {
   reset(); srPacked(1, {}); srPacked(2); srPacked(10);
   for (const id of [1, 2]) models.DeskOrder.docs.find((d) => d.orderId === id).dq.manifest = { id: 'SR-77', courier: 'Delhivery Surface', provider: 'shiprocket' };
+  manifested(5); manifested(6);
   const b = await svc.dispatchBoard({ viewer: { id: 'adm', role: 'admin' } });
   const side = b.handover.shiprocket;
   assert.equal(side.packedGroups.length, 1); assert.equal(side.packedGroups[0].manifestId, 'SR-77'); assert.deepEqual(side.packedGroups[0].orders.sort(), [1, 2]);
-  assert.deepEqual(side.packedLoose, [10]);
+  assert.deepEqual(side.packedLoose, []);
+  assert.equal(b.handover.shipway.packedGroups.length, 1); assert.equal(b.handover.shipway.packedGroups[0].manifestId, 'MF-1'); assert.deepEqual(b.handover.shipway.packedGroups[0].orders.sort(), [5, 6]);
+  assert.deepEqual(b.columns.manifest.map((c) => c.orderId), [10]);
 });
 
-test('a Shiprocket order cannot be packed alone until it is on a manifest', async () => {
+test('an order cannot be packed until it is on a manifest (either service)', async () => {
   reset(); srPacked(10);
-  await rejects(svc.dispatchPacked(packer, 10, { files: [] }), 409, /not on a Shiprocket manifest/);
+  await rejects(svc.dispatchPacked(packer, 10, { files: [] }), 409, /not on a manifest/);
 });
 
-test('one photo packs every order on a Shiprocket manifest, and a photo is required', async () => {
+test('DONE on a manifest packs every order on it and moves them all to Handover Orders; a photo is only needed when Settings ask for one', async () => {
   reset(); srPacked(1); srPacked(2); srPacked(3);
   for (const id of [1, 2, 3]) models.DeskOrder.docs.find((d) => d.orderId === id).dq.manifest = { id: id === 3 ? 'SR-OTHER' : 'SR-77', courier: 'D', provider: 'shiprocket' };
-  await rejects(svc.dispatchPackedGroup(packer, [1, 2], { files: [], manifestRef: 'SR-77' }), 400, /Upload a photo/);
+  await svc.saveDispatchConfig({ stages: { packed: { requirePhoto: true } } });
+  await rejects(svc.dispatchPackedGroup(packer, [1, 2], { files: [], manifestRef: 'SR-77' }), 409, /at least one photo/);
+  await svc.saveDispatchConfig({ stages: { packed: { requirePhoto: false } } });
   await rejects(svc.dispatchPackedGroup(packer, [1, 3], { files: [photo], manifestRef: 'SR-77' }), 409, /not on manifest SR-77/);
   assert.equal(models.DispatchProof.docs.length, 0); assert.equal(get1(1).dq.step, 'packed');
-  const r = await svc.dispatchPackedGroup(packer, [1, 2], { files: [photo], manifestRef: 'SR-77' });
+  const r = await svc.dispatchPackedGroup(packer, [1, 2], { files: [], manifestRef: 'SR-77' });
   assert.equal(r.done.length, 2);
-  for (const id of [1, 2]) { assert.equal(get1(id).dq.step, 'handover'); assert.equal(get1(id).dq.packed.photoIds.length, 1); }
-  assert.deepEqual(get1(1).dq.packed.photoIds, get1(2).dq.packed.photoIds);
+  for (const id of [1, 2]) { assert.equal(get1(id).dq.step, 'handover'); assert.equal(get1(id).dq.packed.photoIds.length, 0); }
   assert.equal(get1(3).dq.step, 'packed');
+  // a Shipway manifest works the same way
+  manifested(5); manifested(6);
+  const r2 = await svc.dispatchPackedGroup(packer, [5, 6], { files: [photo], manifestRef: 'MF-1' });
+  assert.equal(r2.done.length, 2); assert.equal(get1(5).dq.step, 'handover'); assert.deepEqual(get1(5).dq.packed.photoIds, get1(6).dq.packed.photoIds);
+});
+
+test('Handover Orders: a grouped manifest needs exactly ONE image, and it hands over every order on it', async () => {
+  reset();
+  for (const id of [1, 2]) desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: `AWB${id}2345`, courier: 'D' }, manifest: { id: 'MF-5', courier: 'D', provider: 'shipway' } } });
+  await rejects(svc.dispatchHandover(packer, [1, 2], { files: [], manifestRef: 'MF-5' }), 400, /exactly one image/);
+  await rejects(svc.dispatchHandover(packer, [1, 2], { files: [photo, photo], manifestRef: 'MF-5' }), 400, /exactly one image/);
+  assert.equal(get1(1).stage, 'dispatch'); assert.equal(models.DispatchProof.docs.length, 0);
+  const r = await svc.dispatchHandover(packer, [1, 2], { files: [photo], manifestRef: 'MF-5' });
+  assert.equal(r.done.length, 2); assert.equal(get1(1).stage, 'dispatched'); assert.equal(get1(2).stage, 'dispatched');
+  assert.equal(get1(1).dq.handover.manifestIds.length, 1); assert.deepEqual(get1(1).dq.handover.manifestIds, get1(2).dq.handover.manifestIds);
+  assert.equal(models.DispatchProof.docs.length, 1, 'one stored image for the whole group');
 });
