@@ -404,3 +404,12 @@ test('Handover Orders: a grouped manifest needs exactly ONE image, and it hands 
   assert.equal(get1(1).dq.handover.manifestIds.length, 1); assert.deepEqual(get1(1).dq.handover.manifestIds, get1(2).dq.handover.manifestIds);
   assert.equal(models.DispatchProof.docs.length, 1, 'one stored image for the whole group');
 });
+
+test('pressing Create manifest first sends any order without an AWB back to Packing slip, and only to Packing slip', async () => {
+  reset();
+  slipped(1); // no AWB
+  slipped(2, { dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shipway' }, awb: { awb: 'SW1234567', courier: 'Xpress', source: 'provider' } } });
+  await svc.createManifest({ id: 'adm', name: 'Admin', role: 'admin' }, { provider: 'shipway', courier: 'Xpress' }).catch(() => {}); // Shipway is not connected in the test: only the sweep matters here
+  assert.equal(get1(1).dq.step, 'slip'); assert.equal(get1(2).dq.step, 'manifest');
+  assert.match(get1(1).log.at(-1).label, /Brought back to “Packing slip” from “Create manifest”/);
+});
