@@ -13,11 +13,17 @@ import { useDateFilter } from "../../hooks/useDateFilter.js";
 import { QuickRangePills, DateRangeRow } from "../../components/DateFilter.jsx";
 import TaskTable from "../TaskTable.jsx";
 import { Empty } from "../ui.jsx";
+import ConfirmDeleteButton from "../../components/ConfirmDeleteButton.jsx";
+import { useToast } from "../../components/Toast.jsx";
 
 const STATUS = [["", "All"], ["open", "Open"], ["Overdue", "Overdue"], ["Pending", "Upcoming"], ["On Time", "On time"], ["Delayed", "Done late"]];
 
 export default function WsTasks({ onChanged }) {
-  const { canRequestWorkshops } = useAuth();
+  const { canRequestWorkshops, isAdmin } = useAuth();
+  const toast = useToast();
+  // Multi-select delete (admins only): ids of ticked tasks. Survives paging and filtering.
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState(() => localStorage.getItem("ws-task-view") || (canRequestWorkshops ? "sheet" : "cards"));
   const pickView = (v) => { setView(v); localStorage.setItem("ws-task-view", v); };
@@ -68,6 +74,30 @@ export default function WsTasks({ onChanged }) {
   useEffect(load, [status, mine, type, dq, page, rangeKey]);
   usePolling(load, 60000);
 
+  const toggleOne = (id) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAllOnPage = () => setSelected((prev) => {
+    const n = new Set(prev);
+    const all = (tasks || []).length > 0 && tasks.every((t) => n.has(t._id));
+    (tasks || []).forEach((t) => (all ? n.delete(t._id) : n.add(t._id)));
+    return n;
+  });
+  const deleteSelected = async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.wsDeleteTasksBulk(ids);
+      setSelected(new Set());
+      toast(`Deleted ${res.deletedTasks} task${res.deletedTasks === 1 ? "" : "s"}`, "bad");
+      onChanged?.();
+      load();
+    } catch (err) {
+      toast(err.message, "bad");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const owners = useMemo(() => new Set((tasks || []).map((t) => t.owner)).size, [tasks]);
   const change = (next) => { setTasks(next); onChanged?.(); };
 
@@ -108,13 +138,27 @@ export default function WsTasks({ onChanged }) {
       {error && <p className="error">{error}</p>}
       {tasks && <p className="muted ws-count">{meta.total.toLocaleString()} task{meta.total === 1 ? "" : "s"} · showing {tasks.length ? (meta.page - 1) * PAGE_SIZE + 1 : 0}–{(meta.page - 1) * PAGE_SIZE + tasks.length}{owners > 0 ? ` · ${owners} owner${owners === 1 ? "" : "s"} on this page` : ""}</p>}
 
+      {isAdmin && selected.size > 0 && (
+        <div className="toolbar" style={{ flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+          <span className="chip"><strong>{selected.size}</strong> selected</span>
+          <button type="button" className="link-btn" onClick={() => setSelected(new Set())}>Clear selection</button>
+          <span style={{ opacity: bulkBusy ? 0.5 : 1, pointerEvents: bulkBusy ? "none" : "auto" }}>
+            <ConfirmDeleteButton
+              onConfirm={deleteSelected}
+              label={`🗑 Delete ${selected.size} selected`}
+              confirmLabel={`Click again to delete ${selected.size} task${selected.size === 1 ? "" : "s"}`}
+            />
+          </span>
+        </div>
+      )}
+
       {!tasks ? (
         <div className="table-wrap"><table className="table ws-table"><tbody><TableSkeleton rows={8} columns={7} /></tbody></table></div>
       ) : tasks.length === 0 ? (
         <Empty icon="🔎" title="No tasks match">Change the filters, or approve a workshop to generate its task list.</Empty>
       ) : (
         <>
-          <TaskTable tasks={tasks} onChange={change} view={canRequestWorkshops ? view : "cards"} showWorkshop />
+          <TaskTable tasks={tasks} onChange={change} view={canRequestWorkshops ? view : "cards"} showWorkshop selectable={isAdmin} selected={selected} onToggle={toggleOne} onToggleAll={toggleAllOnPage} />
           {meta.pages > 1 && (
             <div className="ws-pager">
               <button type="button" className="btn-ghost ws-small-btn" disabled={meta.page <= 1} onClick={() => setPage(1)}>« First</button>

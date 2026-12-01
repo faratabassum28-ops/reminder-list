@@ -32,10 +32,15 @@ export default function ProgramPage() {
     <>
       <div className="page-head">
         <div><h1>{program.name}</h1><div className="emi-muted">{batch ? `${batch.batch_name} · ${batch.status}` : 'No batches yet'}</div></div>
-        {batch && can.write && (
-          <div className="actions">
-            <Link className="btn primary" to={`/p/${programId}/${batchId}/enroll`}>+ New Enrollment</Link>
-            <button className="primary" onClick={() => setPay(true)}>+ Record Payment</button>
+        {batch && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+            {can.write && (
+              <div className="actions">
+                <Link className="btn primary" to={`/p/${programId}/${batchId}/enroll`}>+ New Enrollment</Link>
+                <button className="primary" onClick={() => setPay(true)}>+ Record Payment</button>
+              </div>
+            )}
+            <BatchCounts key={batchId + version} batchId={batchId} base={`/p/${programId}/${batchId}`} />
           </div>
         )}
       </div>
@@ -51,6 +56,23 @@ export default function ProgramPage() {
       )}
       {pay && <RecordPayment batchId={batchId} onClose={() => setPay(false)} onDone={() => { setPay(false); setVersion((v) => v + 1); }} />}
     </>
+  );
+}
+
+/* ---------------- Batch headline counts: total students + defaulters, shown under New Enrollment / Record Payment ---------------- */
+function BatchCounts({ batchId, base }) {
+  const { data } = useFetch(() => api.get(`/batches/${batchId}/dashboard`), [batchId]);
+  if (!data) return null;
+  const k = data.kpis;
+  return (
+    <div className="pill-row">
+      <Link className="emi-chip" to={`${base}/students?filter=all`} title="All students in this batch">
+        <Icon name="users" size={13} /> Total students: <b>{k.total_students}</b>
+      </Link>
+      <Link className={`emi-chip ${k.defaulters ? 'bad' : 'good'}`} to={`${base}/students?filter=defaulter`} title="Students marked as defaulters">
+        <Icon name="alert" size={13} /> Defaulters: <b>{k.defaulters}</b>
+      </Link>
+    </div>
   );
 }
 

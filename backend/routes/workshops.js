@@ -377,6 +377,31 @@ router.post("/tasks/:id/reopen", requireAdmin, async (req, res) => {
   res.json(withStatus(task));
 });
 
+// BULK DELETE — admins tick several workshop tasks and remove them in one go.
+// Also removes each task's form response, and refreshes the workshops' task counts.
+// POST /api/workshops/tasks/bulk-delete  { ids: [workshopTaskObjectId, ...] }
+router.post("/tasks/bulk-delete", requireAdmin, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
+    if (!ids.length) return res.status(400).json({ error: "Select at least one task" });
+    if (ids.length > 5000) return res.status(400).json({ error: "Too many tasks at once (max 5000)" });
+    if (ids.some((id) => !isId(id))) return res.status(400).json({ error: "Invalid task id in selection" });
+    const rows = await WorkshopTask.find({ _id: { $in: ids } }).select("_id workshop").lean();
+    const taskIds = rows.map((r) => r._id);
+    const workshopIds = [...new Set(rows.map((r) => String(r.workshop)))];
+    await WorkshopResponse.deleteMany({ task: { $in: taskIds } });
+    const { deletedCount } = await WorkshopTask.deleteMany({ _id: { $in: taskIds } });
+    // keep each workshop's "tasks generated" figure honest
+    await Promise.all(workshopIds.map(async (wid) => {
+      const n = await WorkshopTask.countDocuments({ workshop: wid });
+      await Workshop.updateOne({ _id: wid }, { $set: { tasksGenerated: n } });
+    }));
+    res.json({ ok: true, deletedTasks: deletedCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Admin edits: move the due time, reassign, change the score.
 router.put("/tasks/:id", requireAdmin, async (req, res) => {
   try {

@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import Task from "../models/Task.js";
 import Holiday from "../models/Holiday.js";
 import TaskInstance from "../models/TaskInstance.js";
@@ -153,6 +154,28 @@ router.delete("/:id", requireAdmin, async (req, res) => {
     await Task.findByIdAndDelete(task._id);
     await cacheDel("tasks:all");
     res.json({ ok: true, deletedOccurrences: deletedCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// BULK DELETE — admins tick several tasks on the Task List and remove them in
+// one go (no developer needed). Same rule as the single delete: every Master
+// occurrence of each task goes too, so no orphan rows are left behind.
+// POST /api/tasks/bulk-delete  { ids: [taskObjectId, ...] }
+router.post("/bulk-delete", requireAdmin, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
+    if (!ids.length) return res.status(400).json({ error: "Select at least one task" });
+    if (ids.length > 2000) return res.status(400).json({ error: "Too many tasks at once (max 2000)" });
+    if (ids.some((id) => !mongoose.isValidObjectId(id))) return res.status(400).json({ error: "Invalid task id in selection" });
+    const found = await Task.find({ _id: { $in: ids } }).select("_id").lean();
+    const foundIds = found.map((t) => t._id);
+    // Occurrences first, so a failure part-way never leaves a Master row pointing at a missing task.
+    const { deletedCount: deletedOccurrences } = await TaskInstance.deleteMany({ task: { $in: foundIds } });
+    const { deletedCount: deletedTasks } = await Task.deleteMany({ _id: { $in: foundIds } });
+    await cacheDel("tasks:all");
+    res.json({ ok: true, deletedTasks, deletedOccurrences });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

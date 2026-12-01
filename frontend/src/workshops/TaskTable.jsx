@@ -89,7 +89,7 @@ function DueModal({ task, onClose, onDone }) {
   );
 }
 
-export default function TaskTable({ tasks, onChange, showWorkshop = true, compact = false, view = "cards" }) {
+export default function TaskTable({ tasks, onChange, showWorkshop = true, compact = false, view = "cards", selectable = false, selected, onToggle, onToggleAll }) {
   const { user, isAdmin } = useAuth();
   const toast = useToast();
   const [completing, setCompleting] = useState(null);
@@ -106,6 +106,14 @@ export default function TaskTable({ tasks, onChange, showWorkshop = true, compac
     }
   };
 
+  const allTicked = selectable && tasks.length > 0 && tasks.every((t) => selected?.has(t._id));
+  const tickHead = selectable && (
+    <th style={{ width: 32 }}><input type="checkbox" aria-label="Select all tasks on this page" checked={allTicked} onChange={onToggleAll} /></th>
+  );
+  const tickCell = (t) => selectable && (
+    <td><input type="checkbox" aria-label={`Select ${t.taskId}`} checked={!!selected?.has(t._id)} onChange={() => onToggle(t._id)} /></td>
+  );
+
   if (view === "sheet") {
     return (
       <>
@@ -113,6 +121,7 @@ export default function TaskTable({ tasks, onChange, showWorkshop = true, compac
           <table className="table ws-table ws-sheet">
             <thead>
               <tr>
+                {tickHead}
                 <th />
                 <th>Workshop Task ID</th><th>Workshop Date</th><th>Task</th><th>Timeline</th><th>Task Owner</th>
                 <th className="ws-num">Task Score</th><th>Planned Date</th><th>Actual Date</th><th>Status</th><th className="ws-num">Owner Score</th>
@@ -124,6 +133,7 @@ export default function TaskTable({ tasks, onChange, showWorkshop = true, compac
                 const canComplete = !t.actual && (isAdmin || mine);
                 return (
                   <tr key={t._id} className={t.status === "Overdue" ? "ws-row-overdue" : t.actual ? "ws-row-done" : ""}>
+                    {tickCell(t)}
                     <td className="ws-actions ws-actions-front">
                       {canComplete && <button type="button" className="btn-pill" onClick={() => setCompleting(t)}>Done</button>}
                       {isAdmin && !t.actual && <button type="button" className="link-btn" onClick={() => setEditingDue(t)}>Reschedule</button>}
@@ -160,6 +170,7 @@ export default function TaskTable({ tasks, onChange, showWorkshop = true, compac
         <table className="table ws-table">
           <thead>
             <tr>
+              {tickHead}
               {showWorkshop && <th>Workshop</th>}
               <th>Task</th>
               {!compact && <th>Timeline</th>}
@@ -177,6 +188,7 @@ export default function TaskTable({ tasks, onChange, showWorkshop = true, compac
               const canComplete = !t.actual && (isAdmin || mine);
               return (
                 <tr key={t._id} className={t.status === "Overdue" ? "ws-row-overdue" : t.actual ? "ws-row-done" : ""}>
+                  {tickCell(t)}
                   {showWorkshop && (
                     <td>
                       <div className="ws-cell-stack">
