@@ -1,6 +1,6 @@
 import { Lead, WaMessage } from "../models/Lead.js";
 import * as S from "./leadService.js";
-import { buildBody, cleanKey, destinationFor, postCampaign, welcomeParams } from "./aisensy.js";
+import { buildBody, cleanKey, destinationFor, firstName, postCampaign, welcomeParams } from "./aisensy.js";
 import { env } from "../env.js";
 
 // "We just connected" WhatsApp, sent through AiSensy the first time a lead's call is saved as Connected.
