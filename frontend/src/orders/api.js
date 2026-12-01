@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Order Analytics lives inside the hub's own backend, under /api/orders, and uses the hub's own login token.
 import { API_BASE } from '../api.js';
@@ -88,18 +88,22 @@ export function useApi(path, params, enabled = true) {
     return () => { live = false; window.removeEventListener('data-updated', on); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+  const inflight = useRef(false); const pending = useRef(false); const seq = useRef(0);
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
+    const id = ++seq.current; inflight.current = true; pending.current = false;
     setState((s) => ({ ...s, loading: true, error: null }));
+    // a request that is still running is never thrown away by a refresh: the refresh waits for it and runs once it has finished
+    const finish = () => { if (id !== seq.current) return; inflight.current = false; if (live && pending.current) { pending.current = false; setTick((t) => t + 1); } };
     api.get(path, params).then(
-      (data) => live && setState({ data, error: null, loading: false }),
-      (error) => live && setState({ data: null, error: error.message, loading: false })
+      (data) => { if (live) setState({ data, error: null, loading: false }); finish(); },
+      (error) => { if (live) setState({ data: null, error: error.message, loading: false }); finish(); }
     );
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tick]);
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  return { ...state, reload: () => { if (inflight.current) pending.current = true; else setTick((t) => t + 1); } };
 }
 
 // Payment screenshots of the Shopify Desk need the sign-in header too.
