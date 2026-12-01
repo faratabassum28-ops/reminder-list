@@ -599,7 +599,9 @@ async function dispatchBoard(opts = {}) {
   const t0 = Date.now(); const lap = {}; const tick = (k) => { lap[k] = Date.now() - t0; };
   await ingestIfStale(); tick('ingest');
   await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message)); tick('upgrade');
-  await sendBackStrays().catch((e) => console.warn('[desk] sending strays back failed:', e.message)); tick('strays');
+  // the clean-up pass never holds the board back: the board waits for it at most 1.5 s, then shows what it has (the pass carries on and the next refresh shows the result)
+  const sweep = sendBackStrays().catch((e) => console.warn('[desk] sending strays back failed:', e.message));
+  let sweepTimer; await Promise.race([sweep, new Promise((r) => { sweepTimer = setTimeout(r, 1500); })]); clearTimeout(sweepTimer); tick('strays');
   const logSlow = () => { const total = Date.now() - t0; if (total > 2000) console.warn(`[desk] slow dispatch board: ${total} ms (cumulative ms: ${JSON.stringify(lap)})`); };
   syncShiprocketManifests().catch((e) => console.warn('[desk] Shiprocket manifest fetch failed:', e.message));
   const now = new Date();
