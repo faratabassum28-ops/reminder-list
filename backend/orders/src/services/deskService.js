@@ -453,7 +453,7 @@ async function callBoard(kind, opts = {}) {
   return { now, kind, counts: c, columns, shown: cards.length, assign: assignBrief(acfg, [1, 2, 3].map((n) => `${kind}${n}`)) };
 }
 
-// ---------------------------------------------------------------- Dispatch queue: packing slip -> order packed -> order handover -> in-transit
+// ---------------------------------------------------------------- Dispatch queue: packing slip -> create manifest -> pack orders -> handover orders -> in-transit
 async function getDispatchConfig() {
   const s = await Setting.findOne({ key: 'desk.dispatch' }).lean();
   return DP.normaliseDispatchConfig((s && s.value) || {}, DP.DEFAULT_DISPATCH_CONFIG);
@@ -482,7 +482,6 @@ async function liveAwb(orderId, { refresh = true } = {}) {
   if (ship && ship.awb && (ship.provider || 'shipway') === provider) {
     const out = { ...base, awb: ship.awb, courier: ship.carrier || '', source: PR.labelOf(provider) };
     await keepAwb(orderId, out.awb, out.courier);
-    if (provider === 'shiprocket') await advanceShiprocket(null, orderId).catch(() => {}); // Shiprocket makes its own manifest: the order goes on to Order packed
     return out;
   }
   return { ...base, awb: '', courier: '', source: null };
@@ -525,66 +524,70 @@ async function upgradeOldOrders() {
   }
 }
 
-// Shiprocket creates its own manifest, so this app never does for those orders: one that has its AWB moves straight from "Create manifest" to "Order packed".
-// Runs on every board load (and after an AWB is typed), so orders that were stuck with a "manifest rejected" message move on by themselves.
-async function advanceShiprocket(user = null, onlyId = null) {
-  const filter = { stage: 'dispatch', 'dq.step': 'manifest' };
-  if (onlyId) filter.orderId = onlyId;
-  const docs = (await DeskOrder.find(filter).lean()).filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d));
-  if (!docs.length) return [];
-  await hydrateAwbs(docs).catch((e) => console.warn('[desk] AWB save failed:', e.message));
-  const moved = [];
-  for (const d of docs) {
-    if (!DP.skipsManifest(d)) continue;
-    try { await applyTransition(d, DP.manifestSkipped(d, user || undefined), { assign: false }); moved.push(d.orderId); }
-    catch (e) { console.warn(`[desk] Shiprocket order #${d.orderId} could not move to Order packed:`, e.message); }
-  }
-  return moved;
-}
-
-// Shiprocket manifests are made in the Shiprocket panel. They are read back ONLY at "Order packed" (never at Order handover): the AWB and the manifest of each
-// Shiprocket order are fetched there, the orders group by manifest, and one photo marks the whole group packed. Order handover just uses the saved manifest ids.
-// An order Shiprocket has not manifested is asked again only every 10 minutes (or at once when someone presses "Fetch AWB & manifest"), and a run handles at most
-// 40 orders, so a board load never turns into a flood of calls.
+// CREATE MANIFEST CHECK: is this order part of a manifest? Shiprocket manifests are made in the Shiprocket panel, so each Shiprocket order that is waiting at Create manifest
+// (and has its AWB) is looked up there. Found = it goes ahead to Pack Orders with the manifest saved. Not found = the query \"Manifest Missing\" is raised on the order (once),
+// and the order stays at Create manifest until it is on a manifest. (Shipway orders are put on a manifest by createManifest below: a refusal raises the same query.)
+// An order is asked again only every 10 minutes (or at once when someone presses \"Check manifests\"), and a run handles at most 40 orders, so a board load never floods Shiprocket.
 const manifestTried = new Map(); let manifestRunning = null;
 async function syncShiprocketManifests(user = null, { force = false, limit = 40 } = {}) {
   const rocket = require('./shiprocketClient');
-  if (!rocket.isConfigured()) return { checked: 0, found: 0, groups: [], pending: 0, configured: false };
+  if (!rocket.isConfigured()) return { checked: 0, found: 0, missing: 0, groups: [], pending: 0, configured: false };
   if (manifestRunning) return manifestRunning;
   manifestRunning = (async () => {
-    const docs = (await DeskOrder.find({ stage: 'dispatch', 'dq.step': 'packed' }).select('orderId rev dq').sort({ confirmedAt: 1 }).lean())
-      .filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d) && !DP.manifestOf(d));
+    const raw = await DeskOrder.find({ stage: 'dispatch', 'dq.step': 'manifest' }).select('orderId rev dq').sort({ confirmedAt: 1 }).lean();
+    await hydrateAwbs(raw).catch(() => {});
+    const docs = raw.filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d) && !DP.manifestOf(d) && !!DP.awbOf(d).awb);
     const now = Date.now();
     const todo = docs.filter((d) => force || now - (manifestTried.get(d.orderId) || 0) > 10 * 60000).slice(0, limit);
-    let found = 0; let awbs = 0; const groups = new Set(); const problems = [];
+    let found = 0; let missing = 0; let awbs = 0; const groups = new Set(); const problems = [];
     for (const d of todo) {
       manifestTried.set(d.orderId, Date.now());
       try {
         const r = await rocket.getOrderManifest(d.orderId);
-        if (!r.found) continue;
-        // the AWB is fetched here too: save it when the order has none yet, or when Shiprocket now shows a different one (a typed AWB is never overwritten)
+        // a different AWB shown by Shiprocket is saved (a typed AWB is never overwritten)
         const cur = d.dq && d.dq.awb;
-        if (r.awb && !(cur && cur.source === 'manual') && !(cur && cur.awb === r.awb)) {
-          await DeskOrder.updateOne({ orderId: d.orderId, stage: 'dispatch', 'dq.step': 'packed' }, { $set: { 'dq.awb': { awb: r.awb, courier: r.courier || (cur && cur.courier) || '', source: 'provider', at: new Date(), byName: 'Auto', byId: 'system' } } });
+        if (r.found && r.awb && !(cur && cur.source === 'manual') && !(cur && cur.awb === r.awb)) {
+          await DeskOrder.updateOne({ orderId: d.orderId, stage: 'dispatch', 'dq.step': 'manifest' }, { $set: { 'dq.awb': { awb: r.awb, courier: r.courier || (cur && cur.courier) || '', source: 'provider', at: new Date(), byName: 'Auto', byId: 'system' } } });
           awbs++;
         }
-        if (!r.manifest || !r.manifest.id) continue;
-        const fresh = await DeskOrder.findOne({ orderId: d.orderId }).select('orderId rev dq stage').lean() || d;
-        const t = DP.manifestFetched(fresh, { manifestId: r.manifest.id, url: r.manifest.url, courier: r.courier }, user || undefined);
-        if (!t.entries.length) continue;
-        await applyTransition(fresh, t, { assign: false });
-        found++; groups.add(r.manifest.id);
+        const fresh = (await DeskOrder.findOne({ orderId: d.orderId }).select('orderId rev dq stage').lean()) || d;
+        if (r.found && r.manifest && r.manifest.id) {
+          await applyTransition(fresh, DP.manifestChecked(fresh, { manifestId: r.manifest.id, url: r.manifest.url, courier: r.courier }, user || undefined), { assign: false });
+          found++; groups.add(r.manifest.id);
+        } else {
+          const t = DP.manifestMissing(fresh, { reason: r.found ? 'Shiprocket has no manifest for this order' : 'Shiprocket does not have this order', courier: r.courier }, user || undefined);
+          if (t.entries.length) await applyTransition(fresh, t, { assign: false });
+          missing++;
+        }
       } catch (e) { if (e.code === 'auth') { problems.push(e.message); break; } console.warn(`[manifest] Shiprocket manifest lookup for #${d.orderId} failed:`, e.message); }
     }
-    return { checked: todo.length, found, awbs, groups: [...groups], pending: docs.length - found, configured: true, message: problems[0] || '' };
+    return { checked: todo.length, found, missing, awbs, groups: [...groups], pending: docs.length - found, configured: true, message: problems[0] || '' };
   })().finally(() => { manifestRunning = null; });
   return manifestRunning;
+}
+
+// Orders that cannot be where they are. 1) At Create manifest, Pack Orders or Handover Orders with NO AWB: back to Packing slip, where the AWB has to be fetched first.
+// 2) At Pack Orders but on no manifest (the old Shiprocket shortcut): back to Create manifest, where it is checked for a manifest. Orders on hold are left alone until resumed.
+async function sendBackStrays(user = null) {
+  const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev dq').lean();
+  await hydrateAwbs(docs.filter((d) => DP.stepOf(d) === 'manifest')).catch(() => {}); // an AWB the service already gave is saved first, so it is not lost
+  const moved = [];
+  for (const d of docs) {
+    if (DP.isHeld(d)) continue;
+    try {
+      if (!DP.awbOf(d).awb) await applyTransition(d, DP.movedBack(d, 'slip', 'no AWB yet', user || undefined));
+      else if (DP.stepOf(d) === 'packed' && !DP.manifestOf(d)) await applyTransition(d, DP.movedBack(d, 'manifest', 'not on any manifest', user || undefined), { assign: false });
+      else continue;
+      moved.push(d.orderId);
+    } catch (e) { console.warn(`[desk] order #${d.orderId} could not be brought back:`, e.message); }
+  }
+  return moved;
 }
 
 async function dispatchBoard(opts = {}) {
   await ingestIfStale();
   await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
-  await advanceShiprocket().catch((e) => console.warn('[desk] Shiprocket advance failed:', e.message));
+  await sendBackStrays().catch((e) => console.warn('[desk] sending strays back failed:', e.message));
   syncShiprocketManifests().catch((e) => console.warn('[desk] Shiprocket manifest fetch failed:', e.message));
   const now = new Date();
   const [dconf, acfg] = await Promise.all([getDispatchConfig(), getAssignConfig()]);
@@ -615,6 +618,7 @@ async function dispatchBoard(opts = {}) {
         suggestedCourier: (c.shipway && (c.shipway.provider || 'shipway') === PR.providerOf(d) && c.shipway.carrier) || '',
         manifest: (d.dq && d.dq.manifest && d.dq.manifest.id) ? d.dq.manifest : null,
         manifestError: DP.manifestError(d),
+        query: DP.queryOf(d),
       },
     });
   });
@@ -639,15 +643,35 @@ async function dispatchBoard(opts = {}) {
   return { now, config: dconf, cancelReasons: (await getConfig()).cancelReasons, columns, manifests: groups, looseHandover: loose.map((c) => c.orderId), manifestCouriers: DP.manifestCouriers(everyone), handover: { shipway: sideOf('shipway'), shiprocket: sideOf('shiprocket') }, hold, counts: DP.stepCounts(all, dconf, now), collectTotal: D.rupees(collect), shown: cards.length, assign: assignBrief(acfg, ['slip', 'manifest', 'packed', 'handover']) };
 }
 
-// provider: 'shipway' | 'shiprocket'. The packing team must say which one this order ships from before the slip can be marked done.
-// awb / courier: optional, only when the service had no AWB to fetch and the person typed it right away.
-async function dispatchSlip(user, orderId, { provider, awb, courier } = {}) {
+// The AWB of an order from ONE service, asked right now (the label may have been made a minute ago). Falls back to what the background sync saved.
+// -> { awb, courier, configured }. awb is '' when the service has none (or cannot be reached).
+async function fetchAwbFrom(orderId, provider) {
+  const client = providerClient(provider);
+  const configured = !!client.isConfigured();
+  if (configured) { try { await require('./shipwaySync').refreshOne(orderId, provider); } catch (e) { /* offline or busy: use what is saved */ } }
+  const ship = await ShipwayShipment.findOne({ orderId, found: true }).select('awb carrier provider status group').lean();
+  const mine = ship && (ship.provider || 'shipway') === provider;
+  if (mine && ship.awb && !/cancel/i.test(String(ship.status || '')) && ship.group !== 'cancelled') return { awb: ship.awb, courier: ship.carrier || '', configured };
+  return { awb: '', courier: '', configured, cancelled: !!(mine && (/cancel/i.test(String(ship.status || '')) || ship.group === 'cancelled')) };
+}
+
+// Packing slip DONE. provider: 'shipway' | 'shiprocket' (required). The AWB is fetched from that service FIRST. No AWB = nothing is saved: the order stays at Packing slip
+// and the error (HTTP 422, code no_awb) says why. Only an order with an AWB moves on to Create manifest.
+async function dispatchSlip(user, orderId, { provider } = {}) {
   const chosen = DP.cleanProvider(provider);
   const { doc } = await loadForAction(orderId, user);
-  const input = { provider: chosen };
-  if (awb) { input.awb = awb; input.courier = courier; await assertAwbFree(orderId, awb, chosen); }
-  const t = DP.slipDone(doc, await getDispatchConfig(), user, new Date(), input);
-  return brief(await applyTransition(doc, t));
+  const dconf = await getDispatchConfig();
+  DP.slipDone(doc, dconf, user, new Date(), { provider: chosen, awb: 'DRYRUN00' }); // dry run: right step, not on hold, provider valid, before the service is asked
+  const got = await fetchAwbFrom(orderId, chosen);
+  const pl = PR.labelOf(chosen);
+  if (!got.awb) {
+    throw httpErr(422, got.cancelled ? `${pl} shows order #${orderId} as cancelled, so it will never get an AWB. It stays at Packing slip.`
+      : got.configured ? `${pl} has no AWB for order #${orderId} yet. It stays at Packing slip: create the shipment in ${pl}, then press DONE again.`
+        : `${pl} is not connected on the server, so no AWB could be fetched. The order stays at Packing slip.`, { code: 'no_awb', provider: chosen });
+  }
+  await assertAwbFree(orderId, got.awb, chosen);
+  const t = DP.slipDone(doc, dconf, user, new Date(), { provider: chosen, awb: got.awb, courier: got.courier, source: 'provider' });
+  return { ...brief(await applyTransition(doc, t)), awb: got.awb, courier: got.courier, provider: chosen };
 }
 
 const awbClash = async (orderId, raw) => {
@@ -666,7 +690,7 @@ async function dispatchAwb(user, orderId, { awb, courier } = {}) {
   await assertAwbFree(orderId, awb, PR.providerOf(doc));
   const t = DP.awbSaved(doc, { awb, courier, source: 'manual' }, user);
   const saved = await applyTransition(doc, t, { assign: false });
-  if (PR.providerOf(doc) === 'shiprocket') await advanceShiprocket(user, orderId).catch(() => {});
+  if (PR.providerOf(doc) === 'shiprocket') syncShiprocketManifests(user, { force: true }).catch(() => {}); // a corrected AWB: check for the manifest again
   return brief(saved);
 }
 
@@ -722,7 +746,7 @@ const dropProofs = (proofs) => (proofs.length ? DispatchProof.deleteMany({ _id: 
 // Order packed: the box is packed. The AWB and the manifest were settled in the steps before. Photos of the box are optional (Settings can require them).
 async function dispatchPacked(user, orderId, { files = [] } = {}) {
   const { doc } = await loadForAction(orderId, user);
-  if (PR.providerOf(doc) === 'shiprocket' && !DP.manifestOf(doc)) throw httpErr(409, `Order #${orderId} is not on a Shiprocket manifest yet. Press “Fetch AWB & manifest” first: orders are packed per manifest, with one photo.`);
+  if (!DP.manifestOf(doc)) throw httpErr(409, `Order #${orderId} is not on a manifest (${DP.MANIFEST_MISSING_LABEL}). Orders are packed per manifest: it has to pass Create manifest first.`);
   const dconf = await getDispatchConfig();
   checkPhotos(files);
   DP.packedDone(doc, { photoIds: files.map((_, i) => `pending${i}`) }, dconf, user); // dry run: every rule is checked before anything is stored
@@ -734,7 +758,7 @@ async function dispatchPacked(user, orderId, { files = [] } = {}) {
   } catch (e) { await dropProofs(proofs); throw e; }
 }
 
-// Order packed for a whole Shiprocket manifest: ONE photo (at least one is required) marks every order on that manifest packed.
+// Pack Orders for a whole manifest (either service): DONE on the manifest marks every order on it packed and moves them all to Handover Orders. A photo is added when Settings ask for one.
 // All orders are checked first, then saved, so a problem with one order saves nothing.
 async function dispatchPackedGroup(user, orderIds, { files = [], manifestRef = '' } = {}) {
   const ids = [...new Set((orderIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -742,7 +766,6 @@ async function dispatchPackedGroup(user, orderIds, { files = [], manifestRef = '
   if (ids.length > DP.MAX_HANDOVER_BATCH) throw httpErr(400, `Pack at most ${DP.MAX_HANDOVER_BATCH} orders on one manifest at a time`);
   const ref = String(manifestRef || '').trim();
   if (!ref) throw httpErr(400, 'Pick the manifest these orders are on');
-  if (!files.length) throw httpErr(400, 'Upload a photo first');
   checkPhotos(files);
   const dconf = await getDispatchConfig();
   const docs = await DeskOrder.find({ orderId: { $in: ids } }).lean();
@@ -751,7 +774,6 @@ async function dispatchPackedGroup(user, orderIds, { files = [], manifestRef = '
   for (const id of ids) {
     const d = by.get(id);
     if (!d) { problems.push(`#${id}: not in the Shopify Desk`); continue; }
-    if (PR.providerOf(d) !== 'shiprocket') { problems.push(`#${id}: is not a Shiprocket order.`); continue; }
     if (DP.manifestOf(d) !== ref) { problems.push(`#${id}: is not on manifest ${ref}. Refresh the board.`); continue; }
     try { await assertCanWork(user, d); DP.packedDone(d, { photoIds: dry }, dconf, user); } catch (e) { problems.push(`#${id}: ${e.message}`); }
   }
@@ -777,9 +799,10 @@ async function createManifest(user, { courier, orderIds, provider }) {
   const prov = DP.cleanProvider(provider);
   const label = PR.labelOf(prov);
   if (prov === 'shiprocket') {
-    // Shiprocket makes its own manifest. Nothing is created or asked here: orders that already have an AWB just move on to Order packed.
-    const moved = await advanceShiprocket(user);
-    return { provider: prov, providerLabel: label, manifestId: null, manifestUrl: '', courier: String(courier || ''), created: moved, rejected: [], failed: [], skipped: [], leftOver: 0, shipwayMessage: '', viaProvider: true };
+    // Shiprocket makes its own manifest in its panel. Nothing is created here: every waiting Shiprocket order is CHECKED. Part of a manifest = it goes ahead to Pack Orders;
+    // not part of one = the query "Manifest Missing" is raised on it.
+    const r = await syncShiprocketManifests(user, { force: true });
+    return { provider: prov, providerLabel: label, manifestId: null, manifestUrl: '', courier: String(courier || ''), created: r.groups || [], found: r.found || 0, missing: r.missing || 0, rejected: [], failed: [], skipped: [], leftOver: 0, shipwayMessage: r.message || '', viaProvider: true };
   }
   const want = String(courier || '').trim();
   if (!want) throw httpErr(400, 'Pick a courier first');
@@ -888,7 +911,7 @@ async function createManifest(user, { courier, orderIds, provider }) {
   } finally { manifestBusy.delete(key); }
 }
 
-// One manifest (one or more photos of it) can cover a whole courier pickup: orderIds is every order on it. All are checked first, then saved.
+// Handover Orders: ONE image of a grouped manifest hands over every order on it (orderIds is every order on it, manifestRef the manifest). All are checked first, then saved.
 async function dispatchHandover(user, orderIds, { courier, files = [], manifestRef = '' }) {
   const ids = [...new Set((orderIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length) throw httpErr(400, 'Pick at least one order');
@@ -899,6 +922,7 @@ async function dispatchHandover(user, orderIds, { courier, files = [], manifestR
   const by = new Map(docs.map((d) => [d.orderId, d]));
   const dry = files.map((_, i) => `pending${i}`);
   const problems = []; const ref = String(manifestRef || '').trim();
+  if (ref && files.length !== 1) throw httpErr(400, `Upload exactly one image of manifest ${ref}: it hands over every order on it.`); // a grouped manifest = ONE image for the whole group
   for (const id of ids) {
     const d = by.get(id);
     if (!d) { problems.push(`#${id}: not in the Shopify Desk`); continue; }

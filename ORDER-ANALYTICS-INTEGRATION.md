@@ -79,3 +79,12 @@ Opening **Order Analytics** now shows two tabs across the top.
 - Same people, same permissions: whoever has Order Analytics on the Users page sees both tabs, with the same desk roles.
 - Atwaa starts with no sheet, Shopify, Shipway or Shiprocket connected and its background jobs **off**. To build it out, set the `ATWAA_*` variables (see `backend/.env.example`), then `ATWAA_SYNC=1`. Shopify's redirect / webhook addresses for Atwaa use `/api/orders-atwaa/...` instead of `/api/orders/...`.
 - Because it is one codebase loaded twice (`backend/orders/brands.js`), every future fix to Order Analytics applies to both tabs.
+
+## Dispatch queue: updated flow
+
+1. **Packing slip**: pressing DONE and choosing Shipway / Shiprocket fetches the AWB from that service first. No AWB = nothing is saved and the order **stays at Packing slip** (the screen says why and offers "Fetch again"). Typing an AWB at this step is no longer possible. Any order found at Create manifest, Pack Orders or Handover Orders without an AWB is brought back to Packing slip automatically (orders on hold are left until resumed).
+2. **Create manifest**: every order must be part of a manifest. Shiprocket: press **Check manifests** (also runs in the background every 10 minutes): found = the order moves to Pack Orders with the manifest saved. Shipway: **Create Shipway manifest** as before. An order that is not part of a manifest (or that Shipway refuses) stays here with the query **Manifest Missing** on its card; the query closes by itself once the order is on a manifest.
+3. **Pack Orders** (was "Order packed"): the orders are grouped by manifest for both services. DONE on a manifest moves every order on it to Handover Orders. A photo is only needed if "photo of the box" is switched on in Settings.
+4. **Handover Orders** (was "Order handover"): select a manifest and upload **one image**; it hands over every order on that manifest.
+
+Note: if an admin already renamed these steps in Settings, the saved names win over the new defaults.

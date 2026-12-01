@@ -16,7 +16,7 @@ const yes = (v) => (v ? 'Yes' : '');
 
 const ACTION_LABEL = {
   enter_queue: 'Entered queue', dnp: 'Did not pick up', confirm: 'Confirmed', partial_paid: 'Partial payment', cancel: 'Cancelled', auto_cancel: 'Auto-cancelled',
-  restore: 'Restored', dispatch: 'Handed over', slip_done: 'Packing slip done', packed: 'Order packed', shopify_cancel: 'Cancelled in Shopify', move_pending: 'Moved to Pending',
+  restore: 'Restored', dispatch: 'Handed over', slip_done: 'Packing slip done', packed: 'Pack Orders', shopify_cancel: 'Cancelled in Shopify', move_pending: 'Moved to Pending',
 };
 const actionName = (a) => ACTION_LABEL[a] || String(a || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -76,7 +76,7 @@ function summarise(rows) {
     if (e.action === 'Did not pick up') p.calls++;
     else if (e.action === 'Confirmed') { p.confirmed++; p.calls++; } else if (e.action === 'Partial payment') { p.partial++; p.calls++; }
     else if (e.action === 'Cancelled') { p.cancelled++; p.calls++; } else if (e.action === 'Packing slip done') p.slips++;
-    else if (e.action === 'Order packed') p.packed++; else if (e.action === 'Handed over') p.handed++;
+    else if (e.action === 'Pack Orders') p.packed++; else if (e.action === 'Handed over') p.handed++;
     people.set(e.by, p);
   }
   const n = rows.length;

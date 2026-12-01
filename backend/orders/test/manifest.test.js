@@ -57,7 +57,7 @@ test('manifestAssigned saves the id and moves the order on to Order packed', () 
   assert.equal(P.stepOf(next), 'packed');
   assert.equal(P.manifestOf(next), 'MF-1');
   assert.equal(t.entries[0].action, 'manifest');
-  assert.throws(() => P.manifestAssigned(next, { manifestId: 'MF-2' }, who), /at “Order packed”/); // an order is on one manifest only
+  assert.throws(() => P.manifestAssigned(next, { manifestId: 'MF-2' }, who), /at “Pack Orders”/); // an order is on one manifest only
   assert.throws(() => P.manifestAssigned({ ...next, dq: { ...next.dq, step: 'manifest' } }, { manifestId: 'MF-2' }, who), /already on manifest MF-1/);
 });
 
