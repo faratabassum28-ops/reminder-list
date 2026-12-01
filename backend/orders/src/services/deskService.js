@@ -669,23 +669,32 @@ async function fetchAwbFrom(orderId, provider) {
   return { awb: '', courier: '', configured, cancelled: !!(mine && (/cancel/i.test(String(ship.status || '')) || ship.group === 'cancelled')) };
 }
 
-// Packing slip DONE. provider: 'shipway' | 'shiprocket' (required). The AWB is fetched from that service FIRST. No AWB = nothing is saved: the order stays at Packing slip
-// and the error (HTTP 422, code no_awb) says why. Only an order with an AWB moves on to Create manifest.
-async function dispatchSlip(user, orderId, { provider } = {}) {
+// Packing slip DONE. provider: 'shipway' | 'shiprocket' (required). The AWB is fetched from that service FIRST. If the service has none (or cannot be reached) nothing is saved:
+// the order stays at Packing slip and the error (HTTP 422, code no_awb) says why. The person can then TYPE the AWB and courier (awb, courier in the same request): a typed AWB is
+// used as it is, without asking the service. Only an order with an AWB, fetched or typed, moves on to Create manifest.
+async function dispatchSlip(user, orderId, { provider, awb, courier } = {}) {
   const chosen = DP.cleanProvider(provider);
   const { doc } = await loadForAction(orderId, user);
   const dconf = await getDispatchConfig();
   DP.slipDone(doc, dconf, user, new Date(), { provider: chosen, awb: 'DRYRUN00' }); // dry run: right step, not on hold, provider valid, before the service is asked
-  const got = await fetchAwbFrom(orderId, chosen);
   const pl = PR.labelOf(chosen);
-  if (!got.awb) {
-    throw httpErr(422, got.cancelled ? `${pl} shows order #${orderId} as cancelled, so it will never get an AWB. It stays at Packing slip.`
-      : got.configured ? `${pl} has no AWB for order #${orderId} yet. It stays at Packing slip: create the shipment in ${pl}, then press DONE again.`
-        : `${pl} is not connected on the server, so no AWB could be fetched. The order stays at Packing slip.`, { code: 'no_awb', provider: chosen });
+  let got;
+  let source = 'provider';
+  if (awb) {
+    const typedCourier = DP.cleanCourier(courier);
+    if (!typedCourier) throw httpErr(400, 'Enter the courier name too (for example Delhivery). The manifest is made per courier.');
+    got = { awb: DP.cleanAwb(awb), courier: typedCourier }; source = 'manual';
+  } else {
+    got = await fetchAwbFrom(orderId, chosen);
+    if (!got.awb) {
+      throw httpErr(422, got.cancelled ? `${pl} shows order #${orderId} as cancelled, so it will never get an AWB. It stays at Packing slip.`
+        : got.configured ? `${pl} has no AWB for order #${orderId} yet. It stays at Packing slip: type the AWB, or create the shipment in ${pl} and press DONE again.`
+          : `${pl} is not connected on the server, so no AWB could be fetched. It stays at Packing slip: type the AWB instead.`, { code: 'no_awb', provider: chosen });
+    }
   }
   await assertAwbFree(orderId, got.awb, chosen);
-  const t = DP.slipDone(doc, dconf, user, new Date(), { provider: chosen, awb: got.awb, courier: got.courier, source: 'provider' });
-  return { ...brief(await applyTransition(doc, t)), awb: got.awb, courier: got.courier, provider: chosen };
+  const t = DP.slipDone(doc, dconf, user, new Date(), { provider: chosen, awb: got.awb, courier: got.courier, source });
+  return { ...brief(await applyTransition(doc, t)), awb: DP.cleanAwb(got.awb), courier: got.courier, provider: chosen, source };
 }
 
 const awbClash = async (orderId, raw) => {

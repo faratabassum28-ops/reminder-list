@@ -253,21 +253,27 @@ test('Packing slip DONE fetches the AWB from the chosen service; with no AWB the
   const d = get1(1);
   assert.equal(r.awb, 'SR1234567');
   assert.equal(d.dq.step, 'manifest'); assert.equal(d.dq.provider.name, 'shiprocket'); assert.equal(d.dq.awb.awb, 'SR1234567'); assert.equal(d.dq.awb.courier, 'Bluedart'); assert.equal(d.dq.awb.source, 'provider');
-  // an AWB typed in the request is ignored: only what the service gave counts
-  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'TYPED12345', courier: 'X' }), 422, /Packing slip/);
+  // the service had none: the person can TYPE the AWB and courier, and the order moves on (source "manual")
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'TYPED12345', courier: '' }), 400, /courier/i);
+  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'AB', courier: 'X' }), 400, /5 to 40/);
   assert.equal(get1(2).dq.step, 'slip');
+  await svc.dispatchSlip(packer, 2, { provider: 'shipway', awb: 'typed 12345', courier: 'Xpress' });
+  assert.equal(get1(2).dq.step, 'manifest'); assert.equal(get1(2).dq.awb.awb, 'TYPED12345'); assert.equal(get1(2).dq.awb.courier, 'Xpress'); assert.equal(get1(2).dq.awb.source, 'manual'); assert.equal(get1(2).dq.provider.name, 'shipway');
+  slipOrder(3);
+  await rejects(svc.dispatchSlip(packer, 3, { provider: 'shipway', awb: 'TYPED12345', courier: 'X' }), 409, /already on order #2/); // a typed AWB cannot be on two orders
+  assert.equal(get1(3).dq.step, 'slip');
   // a shipment that exists only at the OTHER service does not count
-  models.ShipwayShipment.docs.push({ orderId: 2, found: true, awb: 'SW7654321', carrier: 'Xpress', provider: 'shipway' });
-  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shiprocket' }), 422, /Packing slip/);
-  assert.equal(get1(2).dq.step, 'slip');
+  models.ShipwayShipment.docs.push({ orderId: 3, found: true, awb: 'SW7654321', carrier: 'Xpress', provider: 'shipway' });
+  await rejects(svc.dispatchSlip(packer, 3, { provider: 'shiprocket' }), 422, /Packing slip/);
+  assert.equal(get1(3).dq.step, 'slip');
   // a shipment cancelled at the service will never get an AWB
-  const ship2 = models.ShipwayShipment.docs.find((x) => x.orderId === 2);
-  ship2.status = 'Cancelled';
-  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shipway' }), 422, /cancelled/);
+  const ship3 = models.ShipwayShipment.docs.find((x) => x.orderId === 3);
+  ship3.status = 'Cancelled';
+  await rejects(svc.dispatchSlip(packer, 3, { provider: 'shipway' }), 422, /cancelled/);
   // the same AWB on two orders is refused, and the second order stays at the slip
-  Object.assign(ship2, { status: 'In transit', awb: 'SR1234567', provider: 'shiprocket' });
-  await rejects(svc.dispatchSlip(packer, 2, { provider: 'shiprocket' }), 409, /already on order #1/);
-  assert.equal(get1(2).dq.step, 'slip');
+  Object.assign(ship3, { status: 'In transit', awb: 'SR1234567', provider: 'shiprocket' });
+  await rejects(svc.dispatchSlip(packer, 3, { provider: 'shiprocket' }), 409, /already on order #1/);
+  assert.equal(get1(3).dq.step, 'slip');
 });
 
 test('an AWB that is already on another order is refused', async () => {

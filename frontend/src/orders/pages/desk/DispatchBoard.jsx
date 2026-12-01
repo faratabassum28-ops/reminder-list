@@ -254,6 +254,13 @@ function AwbForm({ order: o, pl, initial, busy, onSave, saveText = 'Save AWB' })
 function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
   const { L } = useLabels();
   const [res, setRes] = useState(null); // after a choice: { provider, phase: 'fetching' | 'ok' | 'none' | 'err', awb, courier, msg }
+  const [saving, setSaving] = useState(false);
+  // The service could not give an AWB: the person types the AWB and courier. The order then moves on like any other.
+  const saveTyped = async (awb, courier) => {
+    setSaving(true);
+    try { const r = await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider: res.provider, awb, courier }); notifyDesk(); setRes({ provider: res.provider, phase: 'ok', awb: r.awb || awb, courier: r.courier || courier, typed: true }); }
+    catch (e) { show(e.message, 'err'); if (e.status === 409 && !/already on order/.test(e.message)) onDone(); } finally { setSaving(false); }
+  };
   const choose = async (provider) => {
     setRes({ provider, phase: 'fetching' });
     try {
@@ -273,22 +280,26 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
             <i>{working ? <span className="dq-spin" aria-hidden="true" /> : res.phase === 'ok' ? '✓' : '⏳'}</i>
             <span>
               {working && <b>Fetching the AWB from {pl}…</b>}
-              {res.phase === 'ok' && <><b>Packing slip done</b> · AWB {res.awb}{res.courier ? ` · ${res.courier}` : ''}</>}
+              {res.phase === 'ok' && <><b>Packing slip done</b> · AWB {res.awb}{res.courier ? ` · ${res.courier}` : ''}{res.typed ? ' · typed' : ''}</>}
               {res.phase === 'none' && <><b>No AWB from {pl} yet.</b> {res.msg}</>}
               {res.phase === 'err' && <><b>Could not get the AWB from {pl}.</b> {res.msg}</>}
             </span>
           </li>
         </ol>
         {res.phase === 'ok' && <><p className="muted">The order is now in {L('stepManifest')}.</p><button className="btn big good" onClick={onGoNext}>{`Go to ${L('stepManifest')}`}</button></>}
-        {(res.phase === 'none' || res.phase === 'err') && <><p className="muted">The order is still in {L('stepSlip')}. It moves on only when {pl} has an AWB for it.</p><button className="btn big good" onClick={() => choose(res.provider)}>↻ Fetch from {pl} again</button></>}
-        <button className="btn ghost" disabled={working} onClick={onDone}>{res.phase === 'ok' ? 'Stay here' : 'Close'}</button>
+        {(res.phase === 'none' || res.phase === 'err') && <>
+          <p className="muted">The order is still in {L('stepSlip')}. It moves on when it has an AWB: fetch again, or type the AWB and courier below.</p>
+          <AwbForm order={o} pl={pl} busy={saving} onSave={saveTyped} saveText={`Save AWB and mark slip done`} />
+          <button className="btn ghost" disabled={saving} onClick={() => choose(res.provider)}>↻ Fetch from {pl} again</button>
+        </>}
+        <button className="btn ghost" disabled={working || saving} onClick={onDone}>{res.phase === 'ok' ? 'Stay here' : 'Close'}</button>
       </Sheet>
     );
   }
   return (
     <Sheet title={`${L('stepSlip')} done · ${o.orderName}`} onClose={onClose}>
       <p className="muted">{o.name || 'No name'} · {inr(o.total)}</p>
-      <p className="sd-q">Which service is shipping this order? <Info>Press one. The AWB is fetched from that service straight away. If it has none yet, the order stays in {L('stepSlip')} and does not move on. Your choice shows on the card from here on and decides where the manifest comes from.</Info></p>
+      <p className="sd-q">Which service is shipping this order? <Info>Press one. The AWB is fetched from that service straight away. If it cannot be fetched, you can type the AWB and courier. With no AWB the order stays in {L('stepSlip')} and does not move on. Your choice shows on the card from here on and decides where the manifest comes from.</Info></p>
       <div className="prov-pick" role="group" aria-label="Shipping service">
         {PROVIDERS.map((p) => (
           <button key={p} className={p} style={providerStyle(p)} onClick={() => choose(p)}>
@@ -331,7 +342,7 @@ function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
                 {r.phase === 'wait' && 'Waiting…'}
                 {r.phase === 'run' && <><span className="dq-spin" aria-hidden="true" /> Fetching AWB…</>}
                 {r.phase === 'ok' && `✓ AWB ${r.awb}${r.courier ? ` · ${r.courier}` : ''}`}
-                {r.phase === 'none' && `⏳ No AWB from ${pl} yet. Stays in ${L('stepSlip')}.`}
+                {r.phase === 'none' && `⏳ No AWB from ${pl} yet. Stays in ${L('stepSlip')}: open the order and type the AWB.`}
                 {r.phase === 'fail' && `⚠ ${r.msg}`}
               </span>
             </li>
