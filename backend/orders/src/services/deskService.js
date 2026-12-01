@@ -568,28 +568,38 @@ async function syncShiprocketManifests(user = null, { force = false, limit = 40 
 
 // Orders that cannot be where they are. 1) At Create manifest, Pack Orders or Handover Orders with NO AWB: back to Packing slip, where the AWB has to be fetched first.
 // 2) At Pack Orders but on no manifest (the old Shiprocket shortcut): back to Create manifest, where it is checked for a manifest. Orders on hold are left alone until resumed.
+let straysRunning = false;
 async function sendBackStrays(user = null) {
-  const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev dq').lean();
-  await hydrateAwbs(docs.filter((d) => DP.stepOf(d) === 'manifest')).catch(() => {}); // an AWB the service already gave is saved first, so it is not lost
-  const moved = []; const toSlip = [];
-  for (const d of docs) {
-    if (DP.isHeld(d)) continue;
-    try {
-      if (!DP.awbOf(d).awb) { await applyTransition(d, DP.movedBack(d, 'slip', 'no AWB yet', user || undefined), { assign: false }); toSlip.push(d.orderId); }
-      else if (DP.stepOf(d) === 'packed' && !DP.manifestOf(d)) await applyTransition(d, DP.movedBack(d, 'manifest', 'not on any manifest', user || undefined), { assign: false });
-      else continue;
-      moved.push(d.orderId);
-    } catch (e) { console.warn(`[desk] order #${d.orderId} could not be brought back:`, e.message); }
-  }
-  // ONE assignment pass for everything that went back to Packing slip, not one per order (that made the first board load very slow)
-  if (toSlip.length) await autoAssign({ orderIds: toSlip }).catch((e) => console.warn('[desk] auto-assign failed:', e.message));
-  return moved;
+  if (straysRunning) return []; // a sweep is already running (the board refreshes every 20 s): do not start a second one on top of it
+  straysRunning = true;
+  try {
+    const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev dq').lean();
+    await hydrateAwbs(docs.filter((d) => DP.stepOf(d) === 'manifest')).catch(() => {}); // an AWB the service already gave is saved first, so it is not lost
+    const jobs = [];
+    for (const d of docs) {
+      if (DP.isHeld(d)) continue;
+      if (!DP.awbOf(d).awb) jobs.push({ d, to: 'slip', why: 'no AWB yet' });
+      else if (DP.stepOf(d) === 'packed' && !DP.manifestOf(d)) jobs.push({ d, to: 'manifest', why: 'not on any manifest' });
+    }
+    const moved = []; const toSlip = [];
+    for (let i = 0; i < jobs.length; i += 10) { // ten at a time, not one by one
+      await Promise.all(jobs.slice(i, i + 10).map(async ({ d, to, why }) => {
+        try { await applyTransition(d, DP.movedBack(d, to, why, user || undefined), { assign: false }); moved.push(d.orderId); if (to === 'slip') toSlip.push(d.orderId); }
+        catch (e) { console.warn(`[desk] order #${d.orderId} could not be brought back:`, e.message); }
+      }));
+    }
+    // ONE assignment pass for everything that went back to Packing slip, not one per order
+    if (toSlip.length) await autoAssign({ orderIds: toSlip }).catch((e) => console.warn('[desk] auto-assign failed:', e.message));
+    return moved;
+  } finally { straysRunning = false; }
 }
 
 async function dispatchBoard(opts = {}) {
-  await ingestIfStale();
-  await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
-  await sendBackStrays().catch((e) => console.warn('[desk] sending strays back failed:', e.message));
+  const t0 = Date.now(); const lap = {}; const tick = (k) => { lap[k] = Date.now() - t0; };
+  await ingestIfStale(); tick('ingest');
+  await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message)); tick('upgrade');
+  await sendBackStrays().catch((e) => console.warn('[desk] sending strays back failed:', e.message)); tick('strays');
+  const logSlow = () => { const total = Date.now() - t0; if (total > 2000) console.warn(`[desk] slow dispatch board: ${total} ms (cumulative ms: ${JSON.stringify(lap)})`); };
   syncShiprocketManifests().catch((e) => console.warn('[desk] Shiprocket manifest fetch failed:', e.message));
   const now = new Date();
   const [dconf, acfg] = await Promise.all([getDispatchConfig(), getAssignConfig()]);
@@ -642,6 +652,7 @@ async function dispatchBoard(opts = {}) {
     packedLoose: packedBy.loose.filter((c) => provOfCard(c) === provider).map((c) => c.orderId),
     configured: providerClient(provider).isConfigured(),
   });
+  tick('built'); logSlow();
   return { now, config: dconf, cancelReasons: (await getConfig()).cancelReasons, columns, manifests: groups, looseHandover: loose.map((c) => c.orderId), manifestCouriers: DP.manifestCouriers(everyone), handover: { shipway: sideOf('shipway'), shiprocket: sideOf('shiprocket') }, hold, counts: DP.stepCounts(all, dconf, now), collectTotal: D.rupees(collect), shown: cards.length, assign: assignBrief(acfg, ['slip', 'manifest', 'packed', 'handover']) };
 }
 
