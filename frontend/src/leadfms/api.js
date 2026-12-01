@@ -36,6 +36,7 @@ export const api = {
   ldSheetScript: (kind) => request("/sheet-script" + (kind ? `?kind=${kind}` : "")),
   ldMarkAttendance: (day, entries) => request("/attendance", { method: "POST", body: JSON.stringify({ day, entries }) }), // phone numbers and/or emails
   ldPasteAttendance: (body) => request("/attendance", { method: "POST", body: JSON.stringify(body) }), // { day, entries, workshop, dryRun, assign: { people: [{ name, share }] } }
+  ldAttendanceRemove: (body) => request("/attendance/remove", { method: "POST", body: JSON.stringify(body) }), // { day, ids }: delete people from a day's attendees
   ldAttendanceSheet: (url) => request("/attendance/sheet", { method: "POST", body: JSON.stringify({ url }) }), // { rows } of a Google Sheet shared as "Anyone with the link"
   ldImportLog: () => request("/import-log"),
   ldWaLog: () => request("/wa-log"), // AiSensy WhatsApp attempts (admin)

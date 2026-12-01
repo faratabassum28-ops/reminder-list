@@ -317,6 +317,21 @@ router.post("/attendance", adminOnly, wrap(async (req, res) => {
   res.json({ ...summary, marked: picked.length, assigned: given });
 }));
 
+// Delete people from a day's attendees (multi-select on the Attendance page): they are no longer marked present on that day, their
+// Day N calls and Day N caller are cleared, so they disappear from that day's Attendee Follow-ups. The leads themselves stay in the system.
+router.post("/attendance/remove", adminOnly, wrap(async (req, res) => {
+  const b = req.body || {}, d = S.DAYS.includes(+b.day) ? +b.day : 0;
+  if (!d) throw fail("Pick which day to remove them from");
+  const ids = [...new Set((b.ids || []).map(String).filter((x) => mongoose.isValidObjectId(x)))].slice(0, 2000);
+  if (!ids.length) throw fail("Select at least one person");
+  const r = await Lead.updateMany(
+    { _id: { $in: ids }, ["day" + d]: true },
+    { $set: { ["day" + d]: false, [`d${d}Fus`]: [] }, $unset: { [`d${d}Assigned`]: 1, [`d${d}By`]: 1 }, $push: { trail: S.trailOp("attendance", `Removed from Day ${d} attendees (by ${req.user.name})`, req.user.name) } }
+  );
+  S.bustProgress();
+  res.json({ removed: r.modifiedCount ?? r.nModified ?? 0 });
+}));
+
 // Read a Google Sheet (shared "Anyone with the link: Viewer") and send its rows back, so a list of thousands of attendees
 // never has to be copied by hand. The page picks the phone / email columns out of the rows.
 router.post("/attendance/sheet", adminOnly, wrap(async (req, res) => {
