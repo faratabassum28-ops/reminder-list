@@ -571,16 +571,18 @@ async function syncShiprocketManifests(user = null, { force = false, limit = 40 
 async function sendBackStrays(user = null) {
   const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev dq').lean();
   await hydrateAwbs(docs.filter((d) => DP.stepOf(d) === 'manifest')).catch(() => {}); // an AWB the service already gave is saved first, so it is not lost
-  const moved = [];
+  const moved = []; const toSlip = [];
   for (const d of docs) {
     if (DP.isHeld(d)) continue;
     try {
-      if (!DP.awbOf(d).awb) await applyTransition(d, DP.movedBack(d, 'slip', 'no AWB yet', user || undefined));
+      if (!DP.awbOf(d).awb) { await applyTransition(d, DP.movedBack(d, 'slip', 'no AWB yet', user || undefined), { assign: false }); toSlip.push(d.orderId); }
       else if (DP.stepOf(d) === 'packed' && !DP.manifestOf(d)) await applyTransition(d, DP.movedBack(d, 'manifest', 'not on any manifest', user || undefined), { assign: false });
       else continue;
       moved.push(d.orderId);
     } catch (e) { console.warn(`[desk] order #${d.orderId} could not be brought back:`, e.message); }
   }
+  // ONE assignment pass for everything that went back to Packing slip, not one per order (that made the first board load very slow)
+  if (toSlip.length) await autoAssign({ orderIds: toSlip }).catch((e) => console.warn('[desk] auto-assign failed:', e.message));
   return moved;
 }
 
