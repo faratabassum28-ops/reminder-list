@@ -535,7 +535,7 @@ async function syncShiprocketManifests(user = null, { force = false, limit = 40 
   if (manifestRunning) return manifestRunning;
   manifestRunning = (async () => {
     await sendBackStrays(user || null).catch(() => {}); // Create manifest: an order with no AWB goes back to Packing slip first
-    const raw = await DeskOrder.find({ stage: 'dispatch', 'dq.step': 'manifest' }).select('orderId rev dq').sort({ confirmedAt: 1 }).lean();
+    const raw = await DeskOrder.find({ stage: 'dispatch', 'dq.step': 'manifest' }).select('orderId rev stage dq').sort({ confirmedAt: 1 }).lean();
     await hydrateAwbs(raw).catch(() => {});
     const docs = raw.filter((d) => PR.providerOf(d) === 'shiprocket' && !DP.isHeld(d) && !DP.manifestOf(d) && !!DP.awbOf(d).awb);
     const now = Date.now();
@@ -574,7 +574,7 @@ async function sendBackStrays(user = null) {
   if (straysRunning) return []; // a sweep is already running (the board refreshes every 20 s): do not start a second one on top of it
   straysRunning = true;
   try {
-    const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev dq').lean();
+    const docs = await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['manifest', 'packed', 'handover'] } }).select('orderId rev stage dq').lean();
     await hydrateAwbs(docs.filter((d) => DP.stepOf(d) === 'manifest')).catch(() => {}); // an AWB the service already gave is saved first, so it is not lost
     const jobs = [];
     for (const d of docs) {

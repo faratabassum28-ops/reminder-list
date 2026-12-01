@@ -149,7 +149,7 @@ const cleanCourier = (raw) => String(raw || '').replace(/\s+/g, ' ').trim().slic
 const awbOf = (doc) => {
   const dq = (doc && doc.dq) || {};
   const own = dq.awb || {};
-  const early = !stepOf(doc) || stepOf(doc) === 'slip' || stepOf(doc) === 'manifest';
+  const early = !dq.step || dq.step === 'slip' || dq.step === 'manifest'; // by dq.step, so it works even when a query did not load `stage`
   const pk = early ? {} : (dq.packed || {});
   return { awb: own.awb || pk.awb || '', courier: own.courier || pk.courier || '' };
 };
