@@ -170,9 +170,39 @@ async function setTeamTag(gid, tag, removeTags = []) {
   return { ok: true };
 }
 
+
+// ---- Partial payments: record "this much was paid" on the Shopify order so Shopify shows Partially paid + the balance still due. Needs write_orders.
+const ORDER_PAY_QUERY = `query($id: ID!) { order(id: $id) { id name note tags cancelledAt currencyCode displayFinancialStatus
+  totalPriceSet { shopMoney { amount } } totalReceivedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } } } }`;
+const MANUAL_PAYMENT = `mutation($id: ID!, $amount: MoneyInput!, $name: String) { orderCreateManualPayment(id: $id, amount: $amount, paymentMethodName: $name) {
+  order { id displayFinancialStatus totalReceivedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } } } userErrors { field message } } }`;
+const ORDER_UPDATE = `mutation($input: OrderInput!) { orderUpdate(input: $input) { order { id } userErrors { field message } } }`;
+const money = (set) => Number((set && set.shopMoney && set.shopMoney.amount) || 0);
+const userErr = (r, k) => (r && r[k] && r[k].userErrors && r[k].userErrors.length ? r[k].userErrors.map((e) => e.message).join('; ') : '');
+
+async function getPayState(gid) {
+  const d = await graphql(ORDER_PAY_QUERY, { id: gid });
+  const o = d.order;
+  if (!o) throw new ShopifyError('Shopify does not have this order');
+  return { id: o.id, name: o.name, note: o.note || '', tags: o.tags || [], cancelled: !!o.cancelledAt, currency: o.currencyCode, status: o.displayFinancialStatus,
+    total: money(o.totalPriceSet), received: money(o.totalReceivedSet), outstanding: money(o.totalOutstandingSet) };
+}
+// Records a manual payment of `amount` (rupees). Shopify then shows Partially paid, "Paid: amount" and the outstanding balance.
+async function recordManualPayment(gid, amount, currency, methodName) {
+  const r = await graphql(MANUAL_PAYMENT, { id: gid, amount: { amount: Number(amount).toFixed(2), currencyCode: currency || 'INR' }, name: methodName || 'Partial payment (website)' });
+  const e = userErr(r, 'orderCreateManualPayment'); if (e) throw new ShopifyError(`Shopify did not record the payment: ${e}`);
+  const o = r.orderCreateManualPayment.order;
+  return { status: o.displayFinancialStatus, received: money(o.totalReceivedSet), outstanding: money(o.totalOutstandingSet) };
+}
+async function setOrderNote(gid, note) {
+  const r = await graphql(ORDER_UPDATE, { input: { id: gid, note } });
+  const e = userErr(r, 'orderUpdate'); if (e) throw new ShopifyError(`Shopify did not save the order note: ${e}`);
+  return { ok: true };
+}
+
 async function ping() {
   const data = await graphql('{ shop { name myshopifyDomain currencyCode } }');
   return { shop: data.shop, scopes: scopes() };
 }
 
-module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };
+module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, getPayState, recordManualPayment, setOrderNote, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };
