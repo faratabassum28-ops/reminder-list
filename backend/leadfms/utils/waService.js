@@ -271,10 +271,11 @@ export async function sendTestDay1({ phone, name = "Test", callerName = "Team", 
 //   • 2 variables: {{1}} first name · {{2}} the "Join Session:" line (text or link, set in Settings).
 //   • The template has an image header: its URL (Settings) is sent as the campaign media. The "Joining Link" button is
 //     whatever the AiSensy campaign has on it.
-const D2_DEF = { enabled: false, campaignName: "", day3Date: "", from: "16:00", cutoff: "18:00", sessionText: "", mediaUrl: "" };
+const D2_DEF = { enabled: false, campaignName: "", preCampaignName: "", day3Date: "", from: "16:00", cutoff: "18:00", sessionText: "", mediaUrl: "" };
+// preCampaignName = the "Day 3 is today at 4:00 PM" reminder (2 variables: {{1}} first name · {{2}} caller). Used on the Day 3 date BEFORE the live window opens.
 export const d2Cfg = (cfg) => ({ ...D2_DEF, ...(cfg?.aisensy?.d2 || {}) });
 export function cleanD2(d = {}) {
-  const out = { enabled: !!d.enabled, campaignName: clip(d.campaignName, 80), day3Date: clip(d.day3Date, 10), from: clip(d.from, 5) || "16:00", cutoff: clip(d.cutoff, 5) || "18:00", sessionText: clip(d.sessionText, 300), mediaUrl: clip(d.mediaUrl, 400) };
+  const out = { enabled: !!d.enabled, campaignName: clip(d.campaignName, 80), preCampaignName: clip(d.preCampaignName, 80), day3Date: clip(d.day3Date, 10), from: clip(d.from, 5) || "16:00", cutoff: clip(d.cutoff, 5) || "18:00", sessionText: clip(d.sessionText, 300), mediaUrl: clip(d.mediaUrl, 400) };
   if (out.day3Date && !/^\d{4}-\d{2}-\d{2}$/.test(out.day3Date)) throw fail("Day 3 date must be a valid date");
   for (const [k, label] of [["from", "Start time"], ["cutoff", "Stop time"]]) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(out[k])) throw fail(`${label} must look like 16:00`);
   if (out.from >= out.cutoff) throw fail("The Day 3 stop time must be later than the start time");
@@ -291,6 +292,7 @@ export function d2Problems(cfg) {
   return out;
 }
 export const d2Params = ({ name, d }) => [firstName(name), d.sessionText];
+export const d2PreParams = ({ name, caller }) => [firstName(name), String(caller || "").trim()];
 const d2Media = (d) => (d.mediaUrl ? { url: d.mediaUrl, filename: "day3-live" } : undefined);
 
 export async function sendDay2(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
@@ -298,7 +300,9 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
   if (!force && !d.enabled) return { status: "skipped", reason: "Day 3 live WhatsApp message is switched off in Settings" };
   const lead = await Lead.findById(leadId);
   if (!lead) throw fail("Lead not found", 404);
-  const base = { kind: "day2", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: d.campaignName, by };
+  // before the live window opens, a lead gets the "Day 3 is today at 4:00 PM" reminder (if its campaign is set); from the start time on, the "Day 3 has started" message
+  const pre = !!d.preCampaignName && istNow(now).hhmm < d.from;
+  const base = { kind: "day2", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: pre ? d.preCampaignName : d.campaignName, by };
   const skip = async (reason) => {
     await record({ ...base, status: "skipped", error: reason });
     await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp not sent — ${String(reason).replace(/^Skipped — /, "")}`, "AiSensy") } }).catch(() => {});
@@ -310,21 +314,21 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
     const t = istNow(now);
     if (!d.day3Date) return skip("Skipped — set the Day 3 date in Settings (the message says Day 3 “has started”, so it only goes out on Day 3)");
     if (t.date !== d.day3Date) return skip(`Skipped — today is not the Day 3 date (${d.day3Date}); the message says Day 3 has started`);
-    if (t.hhmm < d.from) return skip(`Skipped — Day 3 is not live yet (the message goes out from ${d.from})`);
+    if (t.hhmm < d.from && !pre) return skip(`Skipped — Day 3 is not live yet (the message goes out from ${d.from})`);
     if (t.hhmm >= d.cutoff) return skip(`Skipped — connected after ${d.cutoff}; the Day 3 session is over`);
   }
-  const params = d2Params({ name: lead.name, d });
-  if (params.some((p) => !p)) return skip("Skipped — the “Join Session” text / link must be set in Settings");
+  const params = pre ? d2PreParams({ name: lead.name, caller: callerName || lead.d2Assigned || lead.assignedTo || "My Soul School team" }) : d2Params({ name: lead.name, d });
+  if (params.some((p) => !p)) return skip(pre ? "Skipped — the lead has no name to put in the Day 3 reminder" : "Skipped — the “Join Session” text / link must be set in Settings");
   if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
 
   const before = lead.waD2At || null;
   const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waD2At: null }, { $set: { waD2At: new Date() } });
   if (!claimed) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
 
-  const r = await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
+  const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
   if (r.ok) {
     await record({ ...base, status: "sent", params, response: r.response });
-    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `${pre ? "Day 3 reminder (today at 4 PM)" : "Day 3 live"} WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
     return { status: "sent" };
   }
   await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waD2At: before } } : { $unset: { waD2At: 1 } }), $push: { trail: S.trailOp("whatsapp", `Day 3 live WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
@@ -334,10 +338,11 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
 export async function catchUpDay2({ by = "Admin", now = new Date() } = {}) {
   const d = d2Cfg({ aisensy: aiCfg(await S.getCfg()) }), t = istNow(now);
   if (!d.enabled) throw fail("Switch the Day 3 live message on and press Save settings first");
-  if (!d.campaignName || !d.sessionText) throw fail("Fill the campaign name and the “Join Session” line, then press Save settings first");
+  const pre = !!d.preCampaignName && t.hhmm < d.from;
+  if (!pre && (!d.campaignName || !d.sessionText)) throw fail("Fill the campaign name and the “Join Session” line, then press Save settings first");
   if (!d.day3Date) throw fail("Set the Day 3 date and press Save settings first");
-  if (t.date !== d.day3Date) throw fail(`Today is not the Day 3 date (${d.day3Date}). The message says Day 3 has started, so it can only be sent on that day`);
-  if (t.hhmm < d.from) throw fail(`Day 3 is not live yet — the message goes out from ${d.from}`);
+  if (t.date !== d.day3Date) throw fail(`Today is not the Day 3 date (${d.day3Date}). The message is for Day 3, so it can only be sent on that day`);
+  if (t.hhmm < d.from && !pre) throw fail(`Day 3 is not live yet — the message goes out from ${d.from}`);
   if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the Day 3 session is over and nothing is sent`);
   const leads = await Lead.find({ d2Fus: { $elemMatch: { status: "Connected" } }, waD2At: null }).select("_id d2Assigned assignedTo").limit(3000).lean();
   for (const l of leads) day2Soon(l._id, { callerName: l.d2Assigned || l.assignedTo || "", by });
@@ -346,12 +351,13 @@ export async function catchUpDay2({ by = "Admin", now = new Date() } = {}) {
 export const triggerDay2 = (leadId, opts = {}) => enqueue(() => sendDay2(leadId, opts));
 export const day2Soon = (leadId, opts) => triggerDay2(leadId, opts).catch((e) => console.error("[whatsapp] day2 failed:", e.message));
 
-export async function sendTestDay2({ phone, name = "Test", by = "Admin" }) {
+export async function sendTestDay2({ phone, name = "Test", callerName = "Team", by = "Admin", pre = false }) {
   const d = d2Cfg({ aisensy: aiCfg(await S.getCfg()) });
-  const params = d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
-  const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: d.campaignName, by };
+  if (pre && !d.preCampaignName) throw fail("Enter the AiSensy campaign name for the Day 3 reminder and press Save settings first");
+  const params = pre ? d2PreParams({ name, caller: callerName }) : d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
+  const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: pre ? d.preCampaignName : d.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
-  const r = await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
+  const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }
