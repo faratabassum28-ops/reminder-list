@@ -1,0 +1,13 @@
+import "dotenv/config";
+import mongoose from "mongoose";
+await mongoose.connect(process.env.MONGO_URI);
+const db = mongoose.connection.db;
+console.log("DOERS");
+for (const d of await db.collection("doers").find().toArray()) console.log(`  ${d.name} | ${d.email} | ${d.department}`);
+console.log("\nWORKSHOP TASK OWNERS");
+const owners = await db.collection("workshoptasks").aggregate([{ $group: { _id: { o: "$owner", e: "$ownerEmail" }, n: { $sum: 1 } } }, { $sort: { n: -1 } }]).toArray();
+for (const o of owners) console.log(`  ${o._id.o || "(blank)"} | ${o._id.e || "(no email)"} | ${o.n} tasks`);
+console.log("\nTASK LIST DEFAULT ASSIGNEES");
+const ass = await db.collection("tasks").aggregate([{ $group: { _id: "$defaultAssignee", n: { $sum: 1 } } }, { $lookup: { from: "doers", localField: "_id", foreignField: "_id", as: "d" } }]).toArray();
+for (const a of ass) console.log(`  ${a.d[0]?.name || "(none)"} | ${a.n} tasks`);
+process.exit(0);

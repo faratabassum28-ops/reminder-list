@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 const shortcuts = [
   { keys: "/", desc: "Jump into the search box (on pages that have one)" },
   { keys: "Esc", desc: "Close an open dialog or this panel" },
-  { keys: "Tap an outcome", desc: "On My Tasks, one tap on Connected / DNP / … logs the call instantly" },
+  { keys: "Tap an outcome", desc: "On My Tasks, one tap on Already enrolled / DNP / … logs the call instantly" },
   { keys: "Note…", desc: "Add a note or schedule a callback before saving the outcome" },
   { keys: "Remove, then Confirm?", desc: "Removing someone needs a second click within 3s — hard to hit by accident" },
   { keys: "Show 300 more", desc: "Big lead lists load 200 rows first so the page stays fast" },

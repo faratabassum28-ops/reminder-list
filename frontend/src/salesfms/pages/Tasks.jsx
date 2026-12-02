@@ -8,7 +8,7 @@ import { Stats, Pill } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import TeamRace from "../TeamRace.jsx";
 import {
-  DELAY_BUCKETS, SETS, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText,
+  DELAY_BUCKETS, SETS, needsWhen, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText,
 } from "../leadUtils.js";
 
 // ---- tiny inline icons (no emoji, so they look the same on every phone) ----
@@ -46,7 +46,8 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
   const nameBtn = <button type="button" className="ld-namebtn" onClick={() => openLead(l)} title="Click to open this lead's details and history"><b>{l.name}</b><OpenIco /></button>;
 
   if (calm) {
-    const tag = cb ? "Callback · " + clock(f.callbackAt) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
+    const cbName = f.status === "Call Later" ? "Call later" : "Callback";
+    const tag = cb ? cbName + " · " + clock(f.callbackAt) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
     return (
       <div className="ld-task ld-task-calm">
         <div className="ld-task-head">
@@ -68,7 +69,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
     <div className={"ld-task ld-task-sm ld-task-" + tone}>
       <div className="ld-nameline">{nameBtn}<a className="ld-phone" href={"tel:" + l.phone}>{l.phone}</a></div>
       <div className="ld-tags">
-        <Pill s={tone}>{cb ? "Callback " + fmt(f.callbackAt) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
+        <Pill s={tone}>{cb ? (f.status === "Call Later" ? "Call later " : "Callback ") + fmt(f.callbackAt) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
         {l.workshop && <span className="ld-ws" title="Workshop">{l.workshop}</span>}
         <span className={"ld-who-tag" + (owner === "Unassigned" ? " none" : "")} title="Assigned to"><UserIco />{owner}</span>
       </div>
@@ -114,7 +115,7 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
   );
   const cbs = useMemo(() => (!today ? [] : leads
     .flatMap((l) => l.fus.map((f, i) => ({ l, f, i, set: "fus" })))
-    .filter((x) => x.f.status === "Callback" && x.f.callbackAt && new Date(x.f.callbackAt) <= eod && (!who || stageWho(x.l, "fus") === who.toLowerCase()))
+    .filter((x) => needsWhen(x.f.status) && x.f.callbackAt && new Date(x.f.callbackAt) <= eod && (!who || stageWho(x.l, "fus") === who.toLowerCase()))
     .sort((a, b) => new Date(a.f.callbackAt) - new Date(b.f.callbackAt))), [leads, who, eod, today]);
   const doneToday = useMemo(
     () => leads.flatMap((l) => SETS.flatMap(([set]) => (l[set] || []).filter((f) => f.actual && new Date(f.actual) >= sod && (!who || stageWho(l, set) === who.toLowerCase())))).length,

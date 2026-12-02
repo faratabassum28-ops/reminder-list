@@ -3,14 +3,14 @@ import * as S from "./leadService.js";
 import { buildBody, cleanKey, destinationFor, postCampaign, welcomeParams } from "./aisensy.js";
 import { env } from "../env.js";
 
-// "We just connected" WhatsApp, sent through AiSensy the first time a lead's call is saved as Connected.
+// "We just connected" WhatsApp, sent through AiSensy the first time a lead's call is saved as Already enrolled (the trigger status chosen in Settings).
 //   • The API key lives ONLY in the server's environment (AISENSY_API_KEY) — never in the database or the browser.
 //   • Everything else (on/off, campaign name, workshop start, community link) is in Settings → WhatsApp.
 //   • One welcome per lead: the lead is "claimed" atomically before sending, so two quick saves can't send twice;
-//     if the send fails the claim is released so the next Connected save (or the admin's Resend) tries again.
+//     if the send fails the claim is released so the next save with that status (or the admin's Resend) tries again.
 //   • Every attempt — sent, failed or skipped — is written to the WhatsApp log (Settings), and sent ones to the lead's history.
 
-const AI_DEF = { enabled: false, trigger: "status", campaignName: "", triggerStatus: "Connected", startText: "", communityLink: "", onlyPaid: false };
+const AI_DEF = { enabled: false, trigger: "status", campaignName: "", triggerStatus: "Already enrolled", startText: "", communityLink: "", onlyPaid: false };
 // trigger: "status" = when a caller saves the call as triggerStatus (default)  ·  "arrival" = the moment a new lead comes in
 export const aiCfg = (cfg) => ({ ...AI_DEF, ...(cfg?.aisensy || {}) });
 
@@ -20,7 +20,7 @@ const clip = (v, n) => String(v ?? "").trim().slice(0, n);
 // validate what the admin saved in Settings
 export function cleanAisensy(a = {}) {
   const out = {
-    enabled: !!a.enabled, trigger: a.trigger === "arrival" ? "arrival" : "status", campaignName: clip(a.campaignName, 80), triggerStatus: clip(a.triggerStatus, 40) || "Connected",
+    enabled: !!a.enabled, trigger: a.trigger === "arrival" ? "arrival" : "status", campaignName: clip(a.campaignName, 80), triggerStatus: (clip(a.triggerStatus, 40) === "Connected" ? "Already enrolled" : clip(a.triggerStatus, 40)) || "Already enrolled",
     startText: clip(a.startText, 120), communityLink: clip(a.communityLink, 300), onlyPaid: !!a.onlyPaid,
   };
   if (out.communityLink && !/^https?:\/\/\S+$/i.test(out.communityLink)) throw fail("The community / Zoom link must start with https://");

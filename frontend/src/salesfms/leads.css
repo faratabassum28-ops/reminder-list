@@ -463,3 +463,16 @@
 .salesfms-scope .ld-prog > i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
 .salesfms-scope .ld-howto { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13.5px; line-height: 1.5; }
 .salesfms-scope .ld-howto ul, .salesfms-scope .ld-howto ol { margin: 4px 0 10px; padding-left: 20px; }
+
+/* ---- Closer Performance (visible to everyone) ---- */
+.salesfms-scope .cp-table td, .salesfms-scope .cp-table th { white-space: nowrap; }
+.salesfms-scope .cp-name { display: inline-flex; align-items: center; gap: 8px; }
+.salesfms-scope .cp-name .avatar { width: 26px; height: 26px; font-size: 11px; flex-shrink: 0; }
+.salesfms-scope .cp-name em { font-style: normal; font-size: 11.5px; color: var(--muted); }
+.salesfms-scope .cp-table td { position: relative; }
+.salesfms-scope .cp-bar { position: absolute; left: 0; bottom: 0; height: 3px; max-width: 100%; background: var(--accent); opacity: 0.55; border-radius: 0 3px 0 0; }
+.salesfms-scope .cp-zero { color: var(--faint, var(--muted)); opacity: 0.6; }
+.salesfms-scope .cp-today { background: var(--accent-light); }
+.salesfms-scope .cp-me td { background: var(--accent-light); }
+.salesfms-scope .cp-other td { color: var(--muted); font-style: italic; }
+.salesfms-scope .cp-table tr.team td { font-weight: 700; border-top: 2px solid var(--line-strong); }

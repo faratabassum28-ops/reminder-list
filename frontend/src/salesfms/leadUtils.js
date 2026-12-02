@@ -20,6 +20,11 @@ export const delay = (f, now) => {
 export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : new Date(f.planned) < now ? "over" : "wait");
 export const LBL = { skip: "Auto-closed", done: "Done", over: "Overdue", wait: "Upcoming" };
 
+// statuses that need a date AND time for the next call (same list as the server)
+export const CALL_LATER = ["Call Later", "Callback"];
+export const needsWhen = (s) => CALL_LATER.includes(s);
+export const ENROLLED = "Already enrolled"; // used to be called "Connected"
+
 // the three follow-up tracks every lead can have
 export const DAYS = [1, 2, 3];
 export const SETS = [["fus", "FU"]]; // Sales FMS: one track — every lead starts in FU1

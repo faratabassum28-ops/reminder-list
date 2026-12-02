@@ -22,6 +22,17 @@ const dateKey = (d) => L(d).toISOString().slice(0, 10);
 const monthKey = (d) => L(d).toISOString().slice(0, 7);
 
 // ---------------------------------------------------------------------------
+// Call statuses the app itself relies on
+// ---------------------------------------------------------------------------
+export const ENROLLED = "Already enrolled"; // used to be called "Connected"
+export const LEGACY_STATUS = { Connected: ENROLLED }; // old name -> new name (saved settings, old calls)
+export const CALL_LATER = ["Call Later", "Callback"]; // the person asked for another call: a date AND time is compulsory
+export const ALWAYS_CLOSE = ["Not interested", "Wrong number"]; // these two always close the lead, whatever Settings says
+export const needsWhen = (s) => CALL_LATER.includes(s);
+// does saving a call with this status cancel the follow-ups that come after it?
+export const closesFollowUps = (cfg, s) => s === ENROLLED || ALWAYS_CLOSE.includes(s) || (cfg?.closeStatuses || []).includes(s);
+
+// ---------------------------------------------------------------------------
 // Settings (one document)
 // ---------------------------------------------------------------------------
 export const DEF = {
@@ -30,7 +41,7 @@ export const DEF = {
   sheetUrl: "", sheetToken: "", // Google Apps Script web-app link + secret: reads the private sheet AND writes Level / Profession / City back
   workStart: "09:00", workEnd: "19:00", skipSunday: true,
   plan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }, { days: 2, time: "11:00" }],
-  statuses: ["Connected", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Callback", "Wrong number"],
+  statuses: ["Already enrolled", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Callback", "Wrong number"],
   attPlan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }], // attendee follow-ups after each workshop day (Day 1 / 2 / 3)
   // Settings -> Workshops: how many days each workshop runs (1 / 2 / 3) and how many follow-ups follow each day (0 = automatic:
   // 1 for a 1-day workshop, the whole attendee plan otherwise). wsDefault applies to workshops that are not listed.
@@ -41,7 +52,7 @@ export const DEF = {
   escalateHours: 4, // automation: overdue this long -> flagged to admin
   waTemplate: "Hi {name}, this is {caller} from My Soul School. Following up on your invitation 🙏",
   // AiSensy: the automatic "we just connected" WhatsApp (the API key is the AISENSY_API_KEY environment variable, never stored here)
-  aisensy: { enabled: false, campaignName: "", triggerStatus: "Connected", startText: "", communityLink: "", onlyPaid: false },
+  aisensy: { enabled: false, campaignName: "", triggerStatus: "Already enrolled", startText: "", communityLink: "", onlyPaid: false },
   // Automatic assignment (Settings -> Automatic assignment). One block per "column":
   //   new = new leads (Lead Qualification), d1 / d2 = the calls after Day 1 / Day 2.
   // mode: "off" | "manual" | "auto". people: [{ name, on, share, present }]
@@ -57,6 +68,13 @@ export const getCfg = async () => {
   // settings saved before "Automatic assignment" existed: keep what the old checkbox said
   if (!saved.assign) cfg.assign = { ...DEF.assign, queues: { ...DEF.assign.queues, new: { mode: saved.autoAssign === false ? "manual" : "auto", people: [] } } };
   delete cfg.autoAssign;
+  // "Connected" was renamed "Already enrolled": settings saved before the rename keep working
+  const rename = (a) => (Array.isArray(a) ? [...new Set(a.map((x) => LEGACY_STATUS[x] || x))] : a);
+  cfg.statuses = rename(cfg.statuses);
+  cfg.retryStatuses = rename(cfg.retryStatuses);
+  // Not interested and Wrong number ALWAYS close the lead (no next follow-up), even if someone removed them from the Settings list
+  cfg.closeStatuses = [...new Set([...rename(cfg.closeStatuses || []), ...ALWAYS_CLOSE])];
+  if (cfg.aisensy?.triggerStatus && LEGACY_STATUS[cfg.aisensy.triggerStatus]) cfg.aisensy = { ...cfg.aisensy, triggerStatus: LEGACY_STATUS[cfg.aisensy.triggerStatus] };
   return cfg;
 };
 export const setCfg = (v) => LeadConfig.findByIdAndUpdate("main", { v }, { upsert: true });
@@ -306,7 +324,7 @@ export function cleanAssign(a) {
   return out;
 }
 // Everyone who can take work right now (active people who have this app), lower-case name -> the name as the team knows it.
-async function activeNameMap() {
+export async function activeNameMap() {
   const m = new Map();
   for (const u of await Team.active()) { const n = leadCallerName(u); if (n && !m.has(n.toLowerCase())) m.set(n.toLowerCase(), n); }
   return m;
@@ -322,6 +340,19 @@ async function eligible(q) {
 // A sheet cell like "-", "NA" or "Unassigned" is NOT a person: it must not stop the automatic assignment.
 const NOT_A_NAME = /^(?:[-–—.?_]+|n\/?a|none|nil|null|no one|nobody|unassigned|not assigned|tbd|tba|pending)$/i;
 export const cleanAsg = (v) => { const t = String(v ?? "").replace(/\s+/g, " ").trim(); return NOT_A_NAME.test(t) ? "" : t; };
+
+// A person who registers AGAIN goes back to the closer who had them before, and ONLY to that closer.
+//   regs      = that person's earlier registrations (leads)      teamNames = lower-case name -> name, for the people still on the team
+// The newest earlier registration that had a closer decides. If that closer has left the team (or nobody ever had the lead),
+// "" is returned and the normal automatic assignment applies.
+export function returningCloser(regs, teamNames) {
+  const newest = [...(regs || [])].sort((a, b) => +(b.sheetSeenTs || b.ts || 0) - +(a.sheetSeenTs || a.ts || 0));
+  for (const l of newest) {
+    const n = String(l.assignedTo || "").trim();
+    if (n) return teamNames.get(n.toLowerCase()) || "";
+  }
+  return "";
+}
 
 // today's hand-outs per column — the ratio is kept fair within a day, so someone who was away is not flooded when they come back.
 // Names are stored with "." and "$" escaped: a caller called "Dr. Mehta" used to break the save (MongoDB treats "." as a path),
@@ -414,18 +445,31 @@ export function autoAssignDay(l, d, A) {
 }
 // Leads that came in while nobody was ticked / present (or while the column was on Manual) stay unassigned for ever otherwise,
 // because the import only assigns a lead the moment it is created. This hands them out as soon as somebody can take them.
+// A person who registered before always goes back to their earlier closer (see returningCloser), even while the column is on Manual.
 export async function assignUnassigned(cfgIn) {
   const cfg = cfgIn || (await getCfg()), A = await assigner("new", cfg);
-  if (!A.on) return 0;
   const now = new Date(), ops = [];
+  let n = 0;
   const filter = { locked: { $ne: true }, $or: [{ assignedTo: { $exists: false } }, { assignedTo: null }, { assignedTo: "" }], fus: { $not: { $elemMatch: { actual: { $ne: null } } } } };
-  for await (const l of Lead.find(filter, "assignedTo").sort({ ts: 1 }).limit(2000).lean().cursor()) {
-    const name = A.pick("");
-    if (!name) break;
-    ops.push({ updateOne: { filter: { _id: l._id }, update: { $set: { assignedTo: name, assignedBy: "auto", assignedAt: now }, $push: { trail: trailOp("assign", `Assigned to ${name} (automatic)`) } } } });
+  const waiting = await Lead.find(filter, "assignedTo phone10 emailKey ts").sort({ ts: 1 }).limit(2000).lean();
+  if (!waiting.length) return 0;
+  // everyone who registered before, found with ONE query (not one per lead)
+  const tens = [...new Set(waiting.map((l) => l.phone10).filter(Boolean))], mails = [...new Set(waiting.map((l) => l.emailKey).filter(Boolean))];
+  const or = [...(tens.length ? [{ phone10: { $in: tens } }] : []), ...(mails.length ? [{ emailKey: { $in: mails } }] : [])];
+  const known = or.length ? await Lead.find({ $or: or, assignedTo: { $nin: [null, ""] } }, "assignedTo phone10 emailKey ts sheetSeenTs").lean() : [];
+  const byTen = new Map(), byMail = new Map(), team = known.length ? await activeNameMap() : new Map();
+  const put = (m, k, l) => { if (k) m.set(k, [...(m.get(k) || []), l]); };
+  for (const k of known) { put(byTen, k.phone10, k); put(byMail, k.emailKey, k); }
+  for (const l of waiting) {
+    const regs = [...new Map([...(byTen.get(l.phone10) || []), ...(byMail.get(l.emailKey) || [])].filter((k) => String(k._id) !== String(l._id)).map((k) => [String(k._id), k])).values()];
+    const back = regs.length ? returningCloser(regs, team) : "";
+    const name = back || A.pick("");
+    if (!name) continue;
+    n++;
+    const set = back ? { assignedTo: name, assignedBy: "returning", assignedAt: now, locked: true } : { assignedTo: name, assignedBy: "auto", assignedAt: now };
+    ops.push({ updateOne: { filter: { _id: l._id }, update: { $set: set, $push: { trail: trailOp("assign", back ? `Assigned to ${name} (returning lead — same closer as before)` : `Assigned to ${name} (automatic)`) } } } });
     if (ops.length >= 500) await Lead.bulkWrite(ops.splice(0));
   }
-  const n = ops.length;
   if (ops.length) await Lead.bulkWrite(ops);
   await A.save();
   return n;
@@ -626,13 +670,16 @@ export async function syncIntake(by = null) {
         remember(ex);
       } else {
         const ts = rowTs || new Date(), n = cands.length + 1;
-        // a returning person keeps their caller when "keep with the same person" is on (the caller who knows them)
-        const autoName = sheetAsg ? "" : A.pick(latest?.assignedTo), owner = sheetAsg || autoName;
+        // A returning person goes back to the closer who had them before, and ONLY to that closer (unless the sheet's
+        // "Assigned To" names somebody on purpose). If that closer has left the team, the normal automatic assignment applies.
+        const back = sheetAsg ? "" : returningCloser(cands, teamNames);
+        const autoName = sheetAsg || back ? "" : A.pick(latest?.assignedTo), owner = sheetAsg || back || autoName;
+        const how = sheetAsg ? "from the sheet" : back ? "returning lead — same closer as before" : "automatic";
         const story = [{ at: new Date(), type: "entered", text: n > 1 ? `Registered again (registration #${n})${f.workshop ? " · " + f.workshop : ""} — new row in the sheet` : `Lead came in from the sheet${f.workshop ? " · " + f.workshop : ""}`, by: "System" }];
-        if (owner) story.push({ at: new Date(), type: "assign", text: `Assigned to ${owner} (${sheetAsg ? "from the sheet" : "automatic"})`, by: "System" });
+        if (owner) story.push({ at: new Date(), type: "assign", text: `Assigned to ${owner} (${how})`, by: "System" });
         // the first registration keeps the plain phone number as its key; later ones get "<phone>#<time>"
         const key = cands.length ? `${phone}#${+ts}` : phone;
-        const lead = await Lead.create({ ...f, key, phone, ts, sheetSeenTs: rowTs || undefined, source: "sheet", assignedTo: owner, assignedBy: owner ? (sheetAsg ? "sheet" : "auto") : undefined, assignedAt: owner ? new Date() : undefined, fus: planNew(ts, cfg), trail: story, ...(sentCell ? { waWelcomeAt: new Date(), msgSent: sentCell } : {}) });
+        const lead = await Lead.create({ ...f, key, phone, ts, sheetSeenTs: rowTs || undefined, source: "sheet", assignedTo: owner, assignedBy: owner ? (sheetAsg ? "sheet" : back ? "returning" : "auto") : undefined, assignedAt: owner ? new Date() : undefined, ...(back ? { locked: true } : {}), fus: planNew(ts, cfg), trail: story, ...(sentCell ? { waWelcomeAt: new Date(), msgSent: sentCell } : {}) });
         remember(keep(lead)); touched.add(lead);
         added++; if (n > 1) again++; newLeads.push({ id: String(lead._id), owner, ts });
       }
@@ -688,7 +735,7 @@ export async function board() {
         if (h >= cfg.escalateHours) { y.escalated++; esc.push({ name: l.name, phone: l.phone, caller: y.caller, step: i + 1, hours: Math.round(h) }); }
       }
     }));
-    if ((l.fus || []).some((f) => f.status === "Callback" && f.callbackAt && new Date(f.callbackAt) <= eod)) x.callbacks++;
+    if ((l.fus || []).some((f) => needsWhen(f.status) && f.callbackAt && new Date(f.callbackAt) <= eod)) x.callbacks++;
   }
   for (const a of acts) r(a.caller).done++;
   return { newToday, unassigned: leads.filter((l) => !l.assignedTo).length, rows: Object.values(R), escalations: esc.sort((a, b) => b.hours - a.hours).slice(0, 25) };
@@ -707,10 +754,10 @@ export async function reports(user, months) {
   for (const l of leads) {
     const x = m(monthKey(l.ts)), y = c(l.assignedTo), z = w(l.workshop || "No workshop"); x.leads++; y.leads++; z.leads++;
     if ((l.fus || []).some((f) => f.actual)) z.contacted++;
-    if ((l.fus || []).some((f) => f.status === "Connected")) z.connected++;
+    if ((l.fus || []).some((f) => f.status === ENROLLED)) z.connected++; // "connected" in these numbers = Already enrolled
     if (l.day1) z.day1++; if (l.day2) z.day2++;
     if ((l.fus || []).some((f) => f.actual)) x.contacted++;
-    if ((l.fus || []).some((f) => f.status === "Connected")) { x.connected++; y.connected++; }
+    if ((l.fus || []).some((f) => f.status === ENROLLED)) { x.connected++; y.connected++; }
     if (l.day1) { x.day1++; y.day1++; } if (l.day2) { x.day2++; y.day2++; }
   }
   for (const a of acts) { m(monthKey(a.at)).calls++; c(a.caller).calls++; O[a.status] = (O[a.status] || 0) + 1; if (wsOf.has(a.key)) w(wsOf.get(a.key)).calls++; }
@@ -744,7 +791,7 @@ export async function progress() {
   for (const a of acts) {
     const x = r(a.caller);
     if (!x) continue;
-    x.done++; if (a.status === "Connected") x.connected++;
+    x.done++; if (a.status === ENROLLED) x.connected++;
     if (!x.last || a.at > x.last) x.last = a.at;
   }
   const rows = Object.values(R).map((x) => ({ ...x, total: x.done + x.left, pct: Math.round((x.done / (x.done + x.left || 1)) * 100) }))
@@ -784,6 +831,8 @@ export function startJobs() {
   freshStartOnce().catch((e) => console.error("[leads] fresh start failed:", e.message));
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
+  // "Connected" -> "Already enrolled" on every saved call (one time)
+  renameConnectedOnce().catch((e) => console.error("[leads] status rename failed:", e.message));
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
@@ -867,6 +916,23 @@ export async function clearDelayed() {
   }
   bustProgress();
   return { leads: calls };
+}
+
+// One time: the call status "Connected" was renamed "Already enrolled". Calls already saved, the call history and the saved
+// Settings are renamed too, so reports and the follow-up rules keep working on the old data. Safe to run again (a flag marks it done).
+// The Google Sheet's "Call Status" column is NOT rewritten in bulk (other automations may read it): from now on new calls write the new name.
+export async function renameConnectedOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.enrolledRenameV1) return;
+  for (const set of ALLSETS)
+    await Lead.updateMany({ [set]: { $elemMatch: { status: "Connected" } } }, { $set: { [`${set}.$[e].status`]: ENROLLED } }, { arrayFilters: [{ "e.status": "Connected" }] });
+  await Lead.updateMany({ callStatus: "Connected" }, { $set: { callStatus: ENROLLED } });
+  await LeadActivity.updateMany({ status: "Connected" }, { $set: { status: ENROLLED } });
+  const $set = { "v.enrolledRenameV1": new Date() }, cfg = await getCfg();
+  for (const k of ["statuses", "retryStatuses", "closeStatuses"]) if (saved[k]) $set[`v.${k}`] = cfg[k];
+  if (saved.aisensy) $set["v.aisensy.triggerStatus"] = cfg.aisensy.triggerStatus;
+  await LeadConfig.findByIdAndUpdate("main", { $set }, { upsert: true });
+  console.log("[leads] renamed the call status Connected -> Already enrolled");
 }
 
 // One-time "fresh start": the first time this version runs, close every old pending call so Delayed Follow-ups starts at 0.
@@ -1029,9 +1095,9 @@ export async function assignments(fromYmd, toYmd) {
     const at = new Date(l.assignedAt || l.ts || l.createdAt || now);
     const fus = l.fus || [], done = fus.filter((f) => f.actual);
     const st = new Set(done.map((f) => f.status));
-    const stage = !done.length ? "untouched" : st.has("Connected") ? "connected" : st.has("Not interested") ? "notInterested"
+    const stage = !done.length ? "untouched" : st.has(ENROLLED) ? "connected" : st.has("Not interested") ? "notInterested"
       : ["Invalid", "Wrong number", "Out of service"].some((x) => st.has(x)) ? "badNumber"
-      : ["Callback", "Call Later"].some((x) => st.has(x)) ? "callback" : "noAnswer";
+      : CALL_LATER.some((x) => st.has(x)) ? "callback" : "noAnswer";
     const next = fus.find((f) => !f.actual && !f.skipped && f.planned);
     for (const x of owner ? [b, team] : [b]) {
       x.total++; x[stage]++;
