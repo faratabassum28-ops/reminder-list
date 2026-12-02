@@ -66,8 +66,8 @@ export default function Dashboard() {
   const exportPeopleCsv = () => {
     downloadCsv(
       "consolidated.csv",
-      ["Name", "Department", "Total", "On Time", "Delayed", "Pending", "On-Time %"],
-      sortedPeople.map((r) => [r.name, r.department, r.total, r.onTime, r.delayed, r.pending, `${Math.round(r.onTimePercent)}%`])
+      ["Name", "Department", "Total", "On Time", "Delayed", "Pending", "On-Time %", "Completed", "Completion %"],
+      sortedPeople.map((r) => [r.name, r.department, r.total, r.onTime, r.delayed, r.pending, `${Math.round(r.onTimePercent)}%`, r.completed ?? 0, `${Math.round(r.completionPercent ?? 0)}%`])
     );
   };
 
@@ -210,12 +210,13 @@ export default function Dashboard() {
                 <SortableTh label="Delayed" sortKey="delayed" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                 <SortableTh label="Pending" sortKey="pending" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                 <SortableTh label="On-Time %" sortKey="onTimePercent" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
+                <SortableTh label="Completion %" sortKey="completionPercent" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
               </tr>
             </thead>
             <tbody>
-              {!people && <TableSkeleton columns={8} rows={8} />}
+              {!people && <TableSkeleton columns={9} rows={8} />}
               {people && people.length === 0 && (
-                <tr><td colSpan={8} className="empty-state">No task activity in this range.</td></tr>
+                <tr><td colSpan={9} className="empty-state">No task activity in this range.</td></tr>
               )}
               {sortedPeople?.map((r, i) => {
                 const band = pctBand(r.onTimePercent);
@@ -236,6 +237,7 @@ export default function Dashboard() {
                     <td>{r.delayed.toLocaleString()}</td>
                     <td>{r.pending.toLocaleString()}</td>
                     <td><span className={`pct-badge pct-badge-${band}`}>{Math.round(r.onTimePercent)}%</span></td>
+                    <td title={`${(r.completed ?? 0).toLocaleString()} of ${r.total.toLocaleString()} tasks marked done`}><span className={`pct-badge pct-badge-${pctBand(r.completionPercent ?? 0)}`}>{Math.round(r.completionPercent ?? 0)}%</span></td>
                   </tr>
                 );
               })}

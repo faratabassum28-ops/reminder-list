@@ -25,8 +25,8 @@ export default function Consolidated() {
   const exportCsv = () => {
     downloadCsv(
       "consolidated.csv",
-      ["Name", "Department", "Total", "On Time", "Delayed", "Pending", "On-Time %"],
-      sortedRows.map((r) => [r.name, r.department, r.total, r.onTime, r.delayed, r.pending, `${Math.round(r.onTimePercent)}%`])
+      ["Name", "Department", "Total", "On Time", "Delayed", "Pending", "On-Time %", "Completed", "Completion %"],
+      sortedRows.map((r) => [r.name, r.department, r.total, r.onTime, r.delayed, r.pending, `${Math.round(r.onTimePercent)}%`, r.completed ?? 0, `${Math.round(r.completionPercent ?? 0)}%`])
     );
   };
 
@@ -57,12 +57,13 @@ export default function Consolidated() {
                 <SortableTh label="Delayed" sortKey="delayed" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                 <SortableTh label="Pending" sortKey="pending" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                 <SortableTh label="On-Time %" sortKey="onTimePercent" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
+                <SortableTh label="Completion %" sortKey="completionPercent" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
               </tr>
             </thead>
             <tbody>
-              {!rows && <TableSkeleton columns={8} rows={10} />}
+              {!rows && <TableSkeleton columns={9} rows={10} />}
               {rows && rows.length === 0 && (
-                <tr><td colSpan={8} className="empty-state">No task activity recorded yet.</td></tr>
+                <tr><td colSpan={9} className="empty-state">No task activity recorded yet.</td></tr>
               )}
               {sortedRows?.map((r, i) => (
                 <tr key={r._id}>
@@ -74,6 +75,7 @@ export default function Consolidated() {
                   <td>{r.delayed.toLocaleString()}</td>
                   <td>{r.pending.toLocaleString()}</td>
                   <td>{Math.round(r.onTimePercent)}%</td>
+                  <td>{Math.round(r.completionPercent ?? 0)}%</td>
                 </tr>
               ))}
             </tbody>
