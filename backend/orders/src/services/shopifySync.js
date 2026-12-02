@@ -105,7 +105,7 @@ async function status() {
 
 async function test() {
   const { shop, scopes } = await client.ping();
-  const has = (s) => scopes.includes(s);
+  const has = (s) => scopes.includes(s) || (s.startsWith('read_') && scopes.includes('write_' + s.slice(5))); // Shopify reports write_x instead of read_x when both were granted
   const problems = [];
   if (!has('read_orders')) problems.push('Missing scope read_orders. Add it to the app version in the Dev Dashboard and release it.');
   if (!has('read_customers')) problems.push('Missing scope read_customers. Add it to the app version in the Dev Dashboard and release it.');
