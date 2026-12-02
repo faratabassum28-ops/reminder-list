@@ -134,6 +134,14 @@ router.put('/adjustment-types/:id', auth, mgr, h(async (req, res) => {
   res.json(t);
 }));
 
+/* ---------------- maintenance: even out uneven unpaid EMIs (Admin only) ---------------- */
+router.get('/maintenance/equalise', auth, adminOnly, h(async (req, res) => {
+  res.json(await require('../services/equalise').run(req.user, { apply: false, includeCustom: req.query.include_custom === '1' }));
+}));
+router.post('/maintenance/equalise', auth, adminOnly, h(async (req, res) => {
+  res.json(await require('../services/equalise').run(req.user, { apply: true, includeCustom: !!req.body.include_custom }));
+}));
+
 /* ---------------- settings (payment modes, reminder rules, templates) ---------------- */
 router.get('/settings', auth, h(async (req, res) => res.json(await getSettings())));
 

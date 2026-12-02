@@ -143,3 +143,26 @@ test('planFixedEmis: already 10, fully paid, and part-paid edge cases', () => {
   const p = E.planFixedEmis(part, 10);
   assert.equal(p.status, 'fix'); assert.equal(p.locked, 1); assert.equal(p.emis.length, 9); assert.equal(E.sum(p.emis, (e) => e.amount_due), 1000);
 });
+
+test('planEqualise: Seema case - heavy part-paid EMI 4 and light EMIs 5-10 even out to 15,500', () => {
+  const mk = (n, due, paid, amt) => ({ id: 'e' + n, type: 'EMI', emi_number: n, amount_due: amt, due_date: due, amount_paid: paid, waived: false });
+  const dates = ['2026-08-05', '2026-09-05', '2026-10-06', '2026-11-05', '2026-12-05', '2027-01-05', '2027-02-05', '2027-03-05', '2027-04-05', '2027-05-05'];
+  const insts = dates.map((d, k) => mk(k + 1, d, k < 3 ? 15500 : k === 3 ? 15500 : 0, k < 3 ? 15500 : k === 3 ? 17714 : 15131));
+  const p = E.planEqualise(insts, 10);
+  assert.equal(p.status, 'fix');
+  assert.equal(p.pool, 108500);
+  assert.equal(p.changes.length, 7);
+  assert.ok(p.changes.every((c) => c.to === 15500));
+  assert.equal(p.changes[0].emi_number, 4);
+});
+
+test('planEqualise: already even, wrong count, and over-paid part-paid EMI', () => {
+  const base = { type: 'EMI', amount_paid: 0, waived: false };
+  const even = [1, 2, 3].map((n) => ({ ...base, id: 'x' + n, emi_number: n, amount_due: 1000, due_date: `2026-0${n}-05` }));
+  assert.equal(E.planEqualise(even).status, 'ok');
+  assert.equal(E.planEqualise(even, 10).status, 'manual');
+  const over = [{ ...base, id: 'o1', emi_number: 1, amount_due: 500, amount_paid: 400, due_date: '2026-01-05' }, { ...base, id: 'o2', emi_number: 2, amount_due: 1500, due_date: '2026-02-05' }, { ...base, id: 'o3', emi_number: 3, amount_due: 1500, due_date: '2026-03-05' }];
+  assert.equal(E.planEqualise(over).status, 'fix'); // 3500/3 = 1166, 1166, 1168 -> fine, 400 <= 1166
+  const tooPaid = [{ ...base, id: 'p1', emi_number: 1, amount_due: 3000, amount_paid: 2000, due_date: '2026-01-05' }, { ...base, id: 'p2', emi_number: 2, amount_due: 100, due_date: '2026-02-05' }];
+  assert.equal(E.planEqualise(tooPaid).status, 'manual'); // even share 1550 < 2000 paid
+});
