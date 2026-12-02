@@ -124,7 +124,7 @@ async function savePartial(user, orderId, { amount, notes, file }) {
   try {
     const t = D.transition(doc, 'partial_paid', { ...input, screenshotId: shot ? String(shot._id) : null }, conf, user, { total, orderId });
     const out = brief(await applyTransition(doc, t));
-    tagShopify(orderId, 'partial_paid');
+    tagShopify(orderId, 'partial_paid').then(() => require('./shopifyPartial').syncDesk(orderId)).catch(() => {});
     return out;
   } catch (e) {
     if (shot) await DeskShot.deleteOne({ _id: shot._id }).catch(() => {});
@@ -1232,6 +1232,7 @@ async function refresh() {
   lastIngest = Date.now();
   const r = await ingest();
   await autoAssign().catch(() => {});
+  require('./shopifyPartial').retryPending({ limit: 25 }).catch(() => {});
   return { pulled: pulled ? pulled.saved : null, ...r };
 }
 
@@ -1247,4 +1248,5 @@ function start() {
   }
 }
 
-module.exports = { keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, syncShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+const syncPartialsToShopify = (opts) => require('./shopifyPartial').retryPending(opts);
+module.exports = { syncPartialsToShopify, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, syncShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };

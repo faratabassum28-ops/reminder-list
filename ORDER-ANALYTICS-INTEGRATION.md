@@ -88,3 +88,19 @@ Opening **Order Analytics** now shows two tabs across the top.
 4. **Handover Orders** (was "Order handover"): select a manifest and upload **one image**; it hands over every order on that manifest.
 
 Note: if an admin already renamed these steps in Settings, the saved names win over the new defaults.
+
+## Partial payments -> Shopify (paid amount + balance)
+
+When the confirmation team saves a **Partial paid** order (Shopify Desk, or the Confirm Queue), the order is also updated **in Shopify**:
+
+- a manual payment for the paid amount is recorded, so Shopify shows **Partially paid**, "Paid ₹X" and the **outstanding balance**;
+- the order note gets a line: `Partial payment (Reminder Hub): Rs X paid, Rs Y to collect on delivery.`;
+- the order keeps the `team-partial-pay` tag.
+
+It is safe to repeat (only the missing amount is ever recorded), never slows the team down, and failures are written to the order's history and retried on every refresh.
+
+**Switch on (once):** `SHOPIFY_SCOPES=read_orders,read_customers,write_orders`, redeploy, then Settings → *Connect Shopify* again to approve the new scope.
+
+**Send all existing partial orders to Shopify:** as an admin call `POST /api/orders/api/desk/partials/sync-shopify` (`/api/orders-atwaa/...` for Atwaa). It returns `{ tried, done, failed, errors }`; run it again until `failed` is 0. One order: `POST /api/orders/api/desk/orders/:orderId/partial/sync-shopify`.
+
+Tests: `node --test orders/test/shopifyPartial.test.js`. Check once on your live store that `orderCreateManualPayment` is accepted for your COD orders.

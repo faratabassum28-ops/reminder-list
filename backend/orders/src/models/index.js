@@ -131,7 +131,7 @@ const orderFlowSchema = new Schema({
   lastAttemptAt: Date,
   escalated: { type: Boolean, default: false },
   cancelReason: String,
-  partial: { amount: Number, at: Date, byId: String, byName: String },
+  partial: { amount: Number, at: Date, byId: String, byName: String, shopifyAt: Date, shopifyError: String },
   partialLinkSentAt: Date,
   decidedAt: Date, decidedById: String, decidedByName: String, // the first final decision (confirm / partial / cancel)
   confirmedAt: Date, // starts the 24 h dispatch plan
@@ -190,7 +190,8 @@ const deskOrderSchema = new Schema({
   dnpCount: { type: Number, default: 0 },
   lastDnpAt: Date,
   confirmedAt: Date, confirmedAtFu: String, confirmedBy: String,
-  partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String },
+  partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String,
+    shopify: { paid: Number, remaining: Number, status: String, at: Date, error: String } }, // what was pushed to Shopify (paid so far, balance due); error = last failed try
   cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String },
   dispatch: { at: Date, byName: String, awb: String, courier: String, note: String },
   // Dispatch queue progress while stage === 'dispatch' (see lib/dispatch.js). Missing = still at the packing slip step.

@@ -153,6 +153,7 @@ async function confirmAction(user, orderId, action, body = {}, now = new Date())
   }
   await logEvent(user, orderId, { ...ev, at: now });
   await overlayOrder(doc, order);
+  if (action === 'partial_pay') require('./shopifyPartial').syncFlow(orderId).catch(() => {}); // tell Shopify: paid X, Y remaining (not awaited)
   return summary(doc);
 }
 const summary = (f, outcome) => ({ orderId: f.orderId, confirmStatus: f.confirmStatus, noAnswerAttempts: f.noAnswerAttempts, escalated: !!f.escalated, dispatchStage: f.dispatchStage, outcome: outcome || null });
