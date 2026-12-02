@@ -4,7 +4,7 @@ import { useLeads } from "./LeadsContext.jsx";
 import { DAYS, dayTag, delay, fmt, hm, planLen, stepName, wa, waText, wsInfo } from "./leadUtils.js";
 
 const when = (d) => new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\bam\b/, "am").replace(/\bpm\b/, "pm");
-const HOW = { auto: "automatic", sheet: "from the sheet", manual: "by an admin" };
+const HOW = { auto: "automatic", sheet: "from the sheet", manual: "by an admin", returning: "returning lead — same closer as before" };
 
 // Side drawer opened by clicking a lead's name: where the lead stands, who has it (and how it got to them),
 // and everything that ever happened — so a lead can be traced from the sheet to the last call.

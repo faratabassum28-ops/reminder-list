@@ -21,7 +21,7 @@
     "fix:emi-count": "node emi/src/scripts/normalize-emis.js",
     "test:leadfms": "node leadfms/test/integrations.test.mjs",
     "test:leadfms:flow": "node leadfms/test/flow.test.mjs",
-    "test:salesfms": "node salesfms/test/integrations.test.mjs && node --test salesfms/salesDashboard/test/analytics.test.js salesfms/salesDashboard/test/clean.test.js",
+    "test:salesfms": "node salesfms/test/integrations.test.mjs && node --test salesfms/salesDashboard/test/analytics.test.js salesfms/salesDashboard/test/clean.test.js salesfms/test/closerPerf.test.js",
     "test:salesfms:flow": "node salesfms/test/flow.test.mjs",
     "close:leadfms": "node leadfms/close-connected.js",
     "close:salesfms": "node salesfms/close-connected.js",

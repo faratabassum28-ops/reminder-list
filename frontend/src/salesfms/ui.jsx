@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { wa, waText } from "./leadUtils.js";
+import { wa, waText, needsWhen } from "./leadUtils.js";
 
 // A row of KPI tiles: [label, value, tone?, hint?]
 export function Stats({ items }) {
@@ -51,12 +51,14 @@ export function UpdateModal({ m, cfg, leads, admin, onSave, onClose }) {
   const [profession, setProfession] = useState(l.profession || "");
   const [city, setCity] = useState(l.city || "");
   const [saving, setSaving] = useState(false);
+  const askWhen = needsWhen(status); // Call Later / Callback: the date AND time of the next call is compulsory
+  const whenOk = !askWhen || (!!cb && !isNaN(new Date(cb)));
   const professions = [...new Set(leads.map((x) => (x.profession || "").trim()).filter((v) => v && !/^(n\/?a|na)$/i.test(v)))].slice(0, 400);
   const history = (l[set] || []).map((x, i) => ({ x, i })).filter(({ x }) => x.note);
   // browser-local time -> absolute time, so the server never has to guess the zone
   const submit = async () => {
     setSaving(true);
-    try { await onSave({ status, note, level, profession, city, callbackAt: status === "Callback" && cb ? new Date(cb).toISOString() : "" }); }
+    try { await onSave({ status, note, level, profession, city, callbackAt: askWhen && cb ? new Date(cb).toISOString() : "" }); }
     finally { setSaving(false); }
   };
   return (
@@ -77,8 +79,11 @@ export function UpdateModal({ m, cfg, leads, admin, onSave, onClose }) {
         <div className="ld-chips" style={{ marginTop: 8 }}>
           {cfg.statuses.map((s) => <button key={s} type="button" className={"ld-chip" + (status === s ? " on" : "")} onClick={() => setStatus(s)}>{s}</button>)}
         </div>
-        {status === "Callback" && (
-          <label className="modal-field">Call back at<input type="datetime-local" value={cb} onChange={(e) => setCb(e.target.value)} /></label>
+        {askWhen && (
+          <label className="modal-field">{status === "Call Later" ? "Call again on (date and time)" : "Call back at (date and time)"} <b style={{ color: "#dc2626" }}>*</b>
+            <input type="datetime-local" required value={cb} min={toLocalInput(new Date())} onChange={(e) => setCb(e.target.value)} aria-invalid={!cb} />
+            {!cb && <span className="ld-small" style={{ color: "#dc2626" }}>Pick the date and the time — it is compulsory for {status}.</span>}
+          </label>
         )}
         <div className="card-label">About this person <span className="ld-small">(saved to the sales sheet)</span></div>
         <div className="ld-trio">
@@ -99,7 +104,7 @@ export function UpdateModal({ m, cfg, leads, admin, onSave, onClose }) {
         )}
         <div className="modal-actions">
           <button type="button" className="ld-btn" onClick={onClose}>Cancel</button>
-          <button type="button" className="ld-btn ld-btn-solid" disabled={!status || saving} onClick={submit}>{saving ? "Saving…" : "Save update"}</button>
+          <button type="button" className="ld-btn ld-btn-solid" disabled={!status || !whenOk || saving} onClick={submit}>{saving ? "Saving…" : "Save update"}</button>
         </div>
       </div>
     </div>

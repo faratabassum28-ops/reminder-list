@@ -22,7 +22,7 @@ export default function TeamRace() {
     <section className="ld-race2" aria-label="Today's team progress">
       {d.rows.map((r) => (
         <div key={r.name} className={"ld-r2" + (r.name.toLowerCase() === me ? " me" : "")}
-          title={`${r.name}: ${r.done} of ${r.total} calls done · ${r.connected} connected`}>
+          title={`${r.name}: ${r.done} of ${r.total} calls done · ${r.connected} already enrolled`}>
           <span className="ld-r2-name">{r.name}</span>
           <span className="ld-track ld-r2-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={r.pct}>
             <i className={"ld-race-fill ld-race-" + tone(r.pct)} style={{ width: Math.max(r.pct, r.done ? 4 : 0) + "%" }} />

@@ -9,6 +9,7 @@ import { Lead, LeadActivity, LeadBooking, LeadPayment, LeadSnapshot } from "../m
 import { clearAuthCache } from "../../middleware/auth.js";
 import * as S from "../utils/leadService.js";
 import * as W from "../utils/waService.js";
+import * as CP from "../utils/closerPerf.js";
 import { runSync } from "../utils/sheetSync.js";
 import { bookingStatus } from "../utils/bookingSync.js";
 import { readFile } from "node:fs/promises";
@@ -132,13 +133,18 @@ router.get("/leads/:id/history", wrap(async (req, res) => {
 router.post("/leads", adminOnly, wrap(async (req, res) => {
   const c = await S.getCfg(), b = req.body || {}, phone = String(b.phone || "").replace(/\D/g, "");
   if (!phone || !b.name?.trim()) throw fail("Name and phone are required");
-  const ts = new Date(), A = await S.assigner("new", c), owner = b.assignedTo || A.pick((await S.byPhoneAll(phone.slice(-10)))[0]?.assignedTo);
-  const story = [{ at: ts, type: "entered", text: "Lead added by " + req.user.name, by: req.user.name }];
-  if (owner) story.push({ at: ts, type: "assign", text: `Assigned to ${owner} (${b.assignedTo ? "by " + req.user.name : "automatic"})`, by: b.assignedTo ? req.user.name : "System" });
+  const ts = new Date(), A = await S.assigner("new", c);
   // the same person can register again (same or another workshop): every registration is its own lead
   const before = await S.byPhoneAll(phone.slice(-10)), key = before.length ? `${phone}#${+ts}` : phone;
+  // a returning person goes back to the closer who had them before, and only to that closer (an admin's own choice still wins)
+  const regs = [...new Map([...before, ...(S.isEmail(b.email) ? await S.byEmailAll(b.email) : [])].map((x) => [String(x._id), x])).values()];
+  const back = b.assignedTo ? "" : S.returningCloser(regs, await S.activeNameMap());
+  const owner = b.assignedTo || back || A.pick(regs[0]?.assignedTo);
+  const how = b.assignedTo ? "by " + req.user.name : back ? "returning lead — same closer as before" : "automatic";
+  const story = [{ at: ts, type: "entered", text: "Lead added by " + req.user.name, by: req.user.name }];
+  if (owner) story.push({ at: ts, type: "assign", text: `Assigned to ${owner} (${how})`, by: b.assignedTo ? req.user.name : "System" });
   if (before.length) story[0].text = `Registered again (registration #${before.length + 1}) — added by ${req.user.name}`;
-  const lead = await Lead.create({ key, phone, name: b.name.trim(), email: b.email, city: b.city, profession: b.profession, level: b.level, workshop: S.cleanWorkshop(b.workshop), ts, assignedTo: owner, assignedBy: owner ? (b.assignedTo ? "manual" : "auto") : undefined, assignedAt: owner ? ts : undefined, locked: !!b.assignedTo, source: "manual", fus: S.planNew(ts, c), trail: story });
+  const lead = await Lead.create({ key, phone, name: b.name.trim(), email: b.email, city: b.city, profession: b.profession, level: b.level, workshop: S.cleanWorkshop(b.workshop), ts, assignedTo: owner, assignedBy: owner ? (b.assignedTo ? "manual" : back ? "returning" : "auto") : undefined, assignedAt: owner ? ts : undefined, locked: !!b.assignedTo || !!back, source: "manual", fus: S.planNew(ts, c), trail: story });
   await A.save();
   res.json(S.plain(lead));
 }));
@@ -163,6 +169,29 @@ router.get("/assignments", adminOnly, wrap(async (req, res) => {
     r.closed = hit; if (hit) matched++;
   }
   res.json({ ...d, revenueMatched: matched });
+}));
+
+// Closer performance — visible to EVERY signed-in person (not only admins): per closer, how many leads were assigned, how many were
+// reached, how many enrolled and how much money came in — for a week that runs Tuesday to Monday, day by day, plus the last weeks.
+// Enrollments and money come from the Sales Dashboard sheet ("Closed By"). ?week=YYYY-MM-DD (any date inside the week; default = this week)
+const cpCache = new Map();
+router.get("/closer-performance", wrap(async (req, res) => {
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.week || "")) ? String(req.query.week) : "", key = week || "now", hit = cpCache.get(key);
+  if (hit && Date.now() - hit.at < 20_000) return res.json(hit.v);
+  const cfg = await S.getCfg(), users = await Team.active();
+  const probe = CP.closerPerformance({ week, today: undefined, weeks: 6 }); // only to learn which days to load
+  const lo = new Date(probe.weekStarts[0] + "T00:00:00+05:30"), hi = new Date(probe.to + "T23:59:59.999+05:30");
+  const leads = await Lead.find({ assignedTo: { $nin: [null, ""] }, $or: [{ assignedAt: { $gte: lo, $lte: hi } }, { assignedAt: null, ts: { $gte: lo, $lte: hi } }] })
+    .select("assignedTo assignedAt ts createdAt fus.status fus.actual").lean();
+  const sales = getSalesState();
+  const v = CP.closerPerformance({
+    week, weeks: 6, leads, revenue: sales.rows,
+    people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
+    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])],
+  });
+  const out = { ...v, revenueReady: sales.rows.length > 0, revenueSync: sales.lastSync?.at || null };
+  cpCache.set(key, { at: Date.now(), v: out });
+  res.json(out);
 }));
 
 router.post("/leads/bulk-delete", adminOnly, wrap(async (req, res) => {
@@ -232,6 +261,13 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   if (!f) throw fail("No such follow-up");
   const cfg = await S.getCfg();
   if (b.status && !cfg.statuses.includes(b.status)) throw fail("Unknown status");
+  // Call Later / Callback: the date AND time of the next call is compulsory (an unchanged, already saved time may stay)
+  let when = null;
+  if (S.needsWhen(b.status)) {
+    when = b.callbackAt ? new Date(b.callbackAt) : null;
+    if (!when || isNaN(when)) throw fail(`${b.status}: choose the date and time to call again`);
+    if (when.getTime() < Date.now() - 5 * 60000 && !(f.callbackAt && +new Date(f.callbackAt) === +when)) throw fail(`${b.status}: the date and time must be in the future`);
+  }
   // Level / Profession / City captured by the caller -> saved on the lead and written back to the Google Sheet
   let detailsChanged = false;
   for (const k of ["level", "profession", "city"]) {
@@ -240,17 +276,17 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
     if (v !== (l[k] || "")) { l[k] = v; detailsChanged = true; }
   }
   if (detailsChanged) { l.sheetDirty = true; S.trail(l, "details", `Details updated: ${["level", "profession", "city"].map((k) => l[k] && `${k[0].toUpperCase() + k.slice(1)} ${l[k]}`).filter(Boolean).join(" · ")}`, req.user.name); }
-  if (set === "fus" && b.status === "Connected" && l.callStatus !== "Connected") { l.callStatus = "Connected"; l.sheetDirty = true; } // -> the sheet's Call Status column
+  if (set === "fus" && b.status === S.ENROLLED && l.callStatus !== S.ENROLLED) { l.callStatus = S.ENROLLED; l.sheetDirty = true; } // -> the sheet's Call Status column
   f.status = b.status || undefined;
   f.note = b.note || "";
-  f.callbackAt = b.callbackAt ? new Date(b.callbackAt) : undefined;
+  f.callbackAt = when || undefined;
   f.actual = b.status ? new Date() : undefined;
   const later = arr.slice(n), nx = arr[n];
-  // AUTO-CLOSE: "Connected" always ends the CURRENT follow-up track (Lead FU1-3, or Day 1 / Day 2 / Day 3 FU1-3) — the person
-  // is reached, so no further FU of that same track is shown or called. The other tracks (the attendee FU1 / FU2 / FU3 of
+  // AUTO-CLOSE: "Already enrolled", "Not interested" and "Wrong number" always end the CURRENT follow-up track (Lead FU1-3, or
+  // Day 1 / Day 2 / Day 3 FU1-3) — the lead is closed, so no further FU of that same track is shown or called. The other tracks (the attendee FU1 / FU2 / FU3 of
   // Day 1 / 2 / 3) are separate arrays and are not touched: the lead still enters them as usual. If the caller later
   // corrects the status to something else, the closed steps re-open (the else-branch below).
-  if (f.status === "Connected" || cfg.closeStatuses.includes(f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; });
+  if (S.closesFollowUps(cfg, f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; });
   else {
     later.forEach((x) => { x.skipped = false; });
     if (cfg.retryStatuses.includes(f.status) && nx && !nx.actual) { // AUTO-RETRY
@@ -262,7 +298,7 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   await l.save();
   if (b.status) await S.logAct(l, n, f, req.user.email, set);
   S.bustProgress();
-  // AiSensy: the first time one of the lead's own calls is saved as "Connected", WhatsApp the welcome message
+  // AiSensy: the first time one of the lead's own calls is saved with the trigger status chosen in Settings, WhatsApp the welcome message
   const ai = W.aiCfg(cfg), sendWelcome = set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;
   res.json(S.plain(l));
   if (detailsChanged) S.pushSoon(); // write to the Google Sheet in the background — never slows the caller down

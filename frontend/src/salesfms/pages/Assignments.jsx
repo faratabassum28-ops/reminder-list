@@ -30,7 +30,7 @@ const STAGES = [
   ["callback", "Callback / later", "#6366f1"],
   ["badNumber", "Wrong / invalid number", "#a16207"],
   ["notInterested", "Not interested", "#ef4444"],
-  ["connected", "Connected", "#10b981"],
+  ["connected", "Already enrolled", "#10b981"],
 ];
 const HEALTH = { good: ["On track", "good"], attention: ["Needs attention", "bad"], idle: ["No leads", "idle"] };
 
@@ -72,7 +72,7 @@ function PersonCard({ r, share, hasRevenue }) {
 
       <dl className="as-metrics">
         <div><dt>Contacted</dt><dd>{pc(r.contactPct)}</dd></div>
-        <div><dt>Connect rate</dt><dd>{pc(r.connectPct)}</dd></div>
+        <div><dt>Enrolled %</dt><dd>{pc(r.connectPct)}</dd></div>
         <div><dt>Hot leads</dt><dd>{r.hot}</dd></div>
         <div><dt>1st call in</dt><dd>{hrs(r.avgFirstCallH)}</dd></div>
         {hasRevenue && <div><dt>Closed</dt><dd>{r.closed ? r.closed.enrollments : "—"}</dd></div>}
@@ -122,7 +122,7 @@ export default function Assignments() {
         ["Total with callers", t.total, "", `${active.length} active ${active.length === 1 ? "person" : "people"}`],
         ["Waiting for an owner", u.total, u.total ? "neutral" : "", u.total ? "assign from the Sales page" : "everything is assigned"],
         ["Contacted", pc(t.contactPct), "good", `${t.contacted} of ${t.total} leads called`],
-        ["Connect rate", pc(t.connectPct), "good", `${t.connected} connected`],
+        ["Enrolled %", pc(t.connectPct), "good", `${t.connected} already enrolled`],
         ["Overdue now", t.overdue, t.overdue ? "bad" : "", t.stale ? `${t.stale} leads untouched 24 h+` : "no stale leads"],
       ]} />
 
@@ -135,7 +135,7 @@ export default function Assignments() {
         <p className="ld-small" style={{ margin: "0 0 10px" }}>Click a column heading to sort. “Total” and the stage columns cover every lead the person currently owns; “In period” counts leads assigned within the dates above.</p>
         <div className="table-wrap ld-flush"><table className="table as-table">
           <thead><tr>
-            <th>Person</th>{th("inRange", "In period")}{th("total", "Total")}{th("untouched", "Not called")}{th("contactPct", "Contacted")}{th("connectPct", "Connect rate")}
+            <th>Person</th>{th("inRange", "In period")}{th("total", "Total")}{th("untouched", "Not called")}{th("contactPct", "Contacted")}{th("connectPct", "Enrolled %")}
             {th("hot", "Hot")}{th("warm", "Warm")}{th("cold", "Cold")}{th("overdue", "Overdue")}
             {hasRevenue && <>{th("closedN", "Closed")}<th className="n">Revenue</th></>}
           </tr></thead>

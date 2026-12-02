@@ -67,6 +67,7 @@ export const api = {
   ldClearDelayed: () => request("/clear-delayed", { method: "POST" }),
   ldProgress: () => request("/progress"),
   ldAssignments: (from, to) => request(`/assignments?from=${from || ""}&to=${to || ""}`),
+  ldCloserPerformance: (week) => request(`/closer-performance?week=${week || ""}`), // visible to everyone
   ldPerformance: (from, to) => request(`/performance?from=${from}&to=${to}`),
   ldHistory: (id) => request(`/leads/${id}/history`),
   ldShare: () => request("/share"),

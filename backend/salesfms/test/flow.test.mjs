@@ -46,7 +46,7 @@ let n = 0; const t = async (name, fn) => { try { await fn(); n++; console.log(" 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const cfg0 = await S.getCfg();
 await S.setCfg({ ...cfg0, sheetUrl: `http://127.0.0.1:${sheet.address().port}/exec`, sheetToken: "TOK123",
-  aisensy: { enabled: true, trigger: "status", campaignName: "welcome_live", triggerStatus: "Connected", startText: "Sat 15 Nov 7 PM", communityLink: "https://zoom.us/j/1", onlyPaid: false } });
+  aisensy: { enabled: true, trigger: "status", campaignName: "welcome_live", triggerStatus: "Already enrolled", startText: "Sat 15 Nov 7 PM", communityLink: "https://zoom.us/j/1", onlyPaid: false } });
 
 const now = new Date(), old = new Date(Date.now() - 30 * 864e5);
 rows.push([dmy(new Date(now - 5 * 6e4)), "priya sharma", "priya@x.com", "9876543210", "", "Dolly", "Delhi Workshop", "", "", ""]);
@@ -83,16 +83,16 @@ await t("50 pings at once -> still no duplicates, no crash", async () => {
   await wait(2500); assert.equal(await Lead.countDocuments({ name: /^Bulk/ }), 5);
 });
 
-console.log("AiSensy (trigger = a call saved as Connected)");
+console.log("AiSensy (trigger = a call saved as Already enrolled)");
 const lead = await Lead.findOne({ phone10: "9876543210" });
 await t("arrival did NOT message anyone in 'status' mode", async () => { await wait(500); assert.equal(sent.length, 0); });
-await t("Connected -> exactly one request with 4 params, +91 number", async () => {
+await t("Already enrolled -> exactly one request with 4 params, +91 number", async () => {
   await W.triggerWelcome(lead._id, { callerName: "Dolly", by: "Dolly" });
   assert.equal(sent.length, 1); const b = sent[0];
   assert.deepEqual(b.templateParams, ["Priya", "Dolly", "Sat 15 Nov 7 PM", "https://zoom.us/j/1"]); assert.equal(b.destination, "+919876543210"); assert.equal(b.campaignName, "welcome_live"); assert.equal(b.apiKey, "KEY");
   assert.ok((await Lead.findById(lead._id)).waWelcomeAt); assert.ok(!(await Lead.findById(lead._id)).waPendingAt);
 });
-await t("second Connected save never sends twice", async () => { const x = await W.triggerWelcome(lead._id, { callerName: "Dolly" }); assert.equal(x.status, "skipped"); assert.equal(sent.length, 1); });
+await t("second Already enrolled save never sends twice", async () => { const x = await W.triggerWelcome(lead._id, { callerName: "Dolly" }); assert.equal(x.status, "skipped"); assert.equal(sent.length, 1); });
 const l2 = await Lead.findOne({ phone10: "9111111111" });
 await t("AiSensy down (500) -> failed, logged, kept pending", async () => {
   mode = "500"; const x = await W.triggerWelcome(l2._id, { callerName: "Dolly" }); assert.equal(x.status, "failed");
@@ -133,12 +133,12 @@ await t("new sheet lead is messaged automatically within the run; old history ro
   await SS.runSync(); await wait(1500);
   const got = sent.slice(b); assert.equal(got.length, 1); assert.equal(got[0].destination, "+919444444444"); assert.equal(got[0].templateParams[1], "Meera");
 });
-await t("Connected save does not double-send in arrival mode", async () => { const b = sent.length; const l5 = await Lead.findOne({ phone10: "9444444444" }); const x = await W.triggerWelcome(l5._id, { callerName: "Meera" }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+await t("Already enrolled save does not double-send in arrival mode", async () => { const b = sent.length; const l5 = await Lead.findOne({ phone10: "9444444444" }); const x = await W.triggerWelcome(l5._id, { callerName: "Meera" }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
 
 console.log("Same person registers again -> a new registration (own lead, own follow-ups)");
 await S.setCfg({ ...(await S.getCfg()), bookingUrl: "", aisensy: { ...(await S.getCfg()).aisensy, enabled: false } });
 await t("a NEW row for a phone that is already a lead = a second registration: new lead in FU1, the first one untouched", async () => {
-  const ex = await Lead.findOne({ phone10: "9000000001" }); ex.fus.forEach((f) => { f.actual = new Date(); f.status = "Connected"; }); ex.markModified("fus"); ex.waWelcomeAt = new Date(); await ex.save();
+  const ex = await Lead.findOne({ phone10: "9000000001" }); ex.fus.forEach((f) => { f.actual = new Date(); f.status = S.ENROLLED; }); ex.markModified("fus"); ex.waWelcomeAt = new Date(); await ex.save();
   rows.push([dmy(new Date()), "Ravi", "", "9000000001", "", "Dolly", "second workshop", "", "", "", "", "", ""]);
   const r = await SS.runSync(); assert.equal(r.again, 1); assert.equal(r.added, 1);
   const all = await Lead.find({ phone10: "9000000001" }).sort({ ts: 1 }); assert.equal(all.length, 2);
@@ -190,7 +190,7 @@ await t("an existing lead who books is marked Paid and pulled to FU1 (no duplica
   const l = await Lead.findOne({ phone10: "9876543210" }); assert.equal(l.paid, true); assert.equal(l.paidAmount, 6000); assert.ok(Math.abs(l.fus[0].planned - Date.now()) < 30_000, "FU1 not pulled to now"); assert.ok(l.trail.some((x) => /Booking received/.test(x.text)));
 });
 await t("a lead whose FU1 is already done keeps it (only marked Paid)", async () => {
-  const ex = await Lead.findOne({ phone10: "9111111111" }); ex.fus[0].actual = new Date(); ex.fus[0].status = "Connected"; ex.markModified("fus"); const planned = +ex.fus[0].planned; await ex.save();
+  const ex = await Lead.findOne({ phone10: "9111111111" }); ex.fus[0].actual = new Date(); ex.fus[0].status = S.ENROLLED; ex.markModified("fus"); const planned = +ex.fus[0].planned; await ex.save();
   brows.push(brow(1, "A", "9111111111", "Tarot", "6000")); await BM.syncBookings(); const l = await Lead.findOne({ phone10: "9111111111" }); assert.equal(l.paid, true); assert.equal(+l.fus[0].planned, planned);
 });
 await t("the script is asked only for recent rows (fast with thousands of old orders)", async () => assert.ok(bseen.some((u) => /since=\d+/.test(u))));
@@ -223,6 +223,59 @@ await t("after sending, Msg Sent + Call Status are written back to the sheet", a
   await S.pushDirty(); const u = posts.flatMap((p) => p.updates).find((x) => x.phone === "9666666661"); assert.ok(u, "no write-back sent"); assert.match(u.msgSent, /^Sent /);
 });
 await t("Workshop Start Date does not become the workshop name; WhatsApp Link is not the name", async () => { const l = await Lead.findOne({ phone10: "9666666661" }); assert.equal(l.workshop || "", ""); assert.equal(l.name, "Own Link"); });
+
+console.log("Call statuses: Already enrolled, Wrong number / Not interested close the lead");
+await t("Already enrolled, Not interested and Wrong number always close the follow-ups, even if Settings forgot them", async () => {
+  const c = await S.getCfg(); await S.setCfg({ ...c, closeStatuses: [] }); const x = await S.getCfg();
+  for (const st of ["Already enrolled", "Not interested", "Wrong number"]) assert.ok(S.closesFollowUps(x, st), st);
+  for (const st of ["DNP", "Call Later", "Callback", "Out of service"]) assert.ok(!S.closesFollowUps(x, st), st);
+  await S.setCfg(c);
+});
+await t("Call Later and Callback are the statuses that need a date and time", () => { assert.ok(S.needsWhen("Call Later")); assert.ok(S.needsWhen("Callback")); assert.ok(!S.needsWhen("DNP")); assert.ok(!S.needsWhen(undefined)); });
+await t("settings saved with the old name Connected keep working (renamed on read)", async () => {
+  const c = await S.getCfg(); await S.setCfg({ ...c, statuses: ["Connected", "DNP"], retryStatuses: ["DNP"], aisensy: { ...c.aisensy, triggerStatus: "Connected" } });
+  const x = await S.getCfg(); assert.deepEqual(x.statuses, ["Already enrolled", "DNP"]); assert.equal(x.aisensy.triggerStatus, "Already enrolled");
+  await S.setCfg(c);
+});
+await t("one-time rename: saved calls, call history and Settings move from Connected to Already enrolled", async () => {
+  const c = await S.getCfg(); await S.setCfg({ ...c, enrolledRenameV1: undefined });
+  await Lead.updateOne({ phone10: "9000000001" }, { $set: { "fus.0.status": "Connected", callStatus: "Connected" } });
+  await S.renameConnectedOnce();
+  const l = await Lead.findOne({ phone10: "9000000001" }); assert.equal(l.fus[0].status, "Already enrolled"); assert.equal(l.callStatus, "Already enrolled");
+  await S.renameConnectedOnce(); // a second run changes nothing and does not fail
+});
+
+console.log("A returning lead goes back to its previous closer");
+const User = (await import(B + "/../models/User.js")).default;
+await User.deleteMany({});
+await User.create([{ name: "Meera", email: "meera@t.io", passwordHash: "x", apps: ["salesfms"] }, { name: "Dolly", email: "dolly@t.io", passwordHash: "x", apps: ["salesfms"] }]);
+const dash = (ts, name, phone, asg = "") => [dmy(ts), name, "", phone, "", asg, "", "", "", "", "", "", ""];
+await t("returningCloser: the newest earlier registration that had a closer decides; a closer who left means nobody", () => {
+  const team = new Map([["meera", "Meera"]]);
+  assert.equal(S.returningCloser([{ assignedTo: "Dolly", ts: new Date(1000) }, { assignedTo: "Meera", ts: new Date(2000) }], team), "Meera");
+  assert.equal(S.returningCloser([{ assignedTo: "Dolly", ts: new Date(1000) }], team), "");
+  assert.equal(S.returningCloser([{ ts: new Date(1000) }], team), "");
+});
+await t("registers again with no Assigned To -> goes to the previous closer (and only to them), kept on that closer", async () => {
+  rows.push(dash(new Date(Date.now() - 2 * 36e5), "Ret One", "9555555501", "Meera")); await SS.runSync();
+  rows.push(dash(new Date(), "Ret One", "9555555501")); const r = await SS.runSync(); assert.equal(r.again, 1);
+  const all = await Lead.find({ phone10: "9555555501" }).sort({ ts: 1 }); assert.equal(all.length, 2);
+  assert.equal(all[1].assignedTo, "Meera"); assert.equal(all[1].assignedBy, "returning"); assert.equal(all[1].locked, true);
+  assert.ok(all[1].trail.some((x) => /returning lead/.test(x.text)));
+});
+await t("a returning lead is never moved by 'share out again'", async () => {
+  const cfgNow = await S.getCfg(); await S.setCfg({ ...cfgNow, assign: S.cleanAssign({ ...cfgNow.assign, queues: { ...cfgNow.assign.queues, new: { mode: "auto", people: [{ name: "Dolly", on: true, share: 1, present: true }] } } }) });
+  await S.reshare("new"); const l = (await Lead.find({ phone10: "9555555501" }).sort({ ts: 1 }))[1]; assert.equal(l.assignedTo, "Meera"); await S.setCfg(cfgNow);
+});
+await t("if the previous closer has left the team, the normal automatic assignment applies", async () => {
+  rows.push(dash(new Date(Date.now() - 2 * 36e5), "Ret Two", "9555555502", "Meera")); await SS.runSync();
+  await User.updateOne({ email: "meera@t.io" }, { active: false });
+  rows.push(dash(new Date(), "Ret Two", "9555555502")); await SS.runSync();
+  const all = await Lead.find({ phone10: "9555555502" }).sort({ ts: 1 }); assert.equal(all.length, 2);
+  assert.equal(all[1].assignedTo, "Dolly"); assert.equal(all[1].assignedBy, "auto");
+  await User.updateOne({ email: "meera@t.io" }, { active: true });
+});
+await User.deleteMany({});
 
 console.log(`\n${n} checks passed`);
 process.exit(process.exitCode || 0);

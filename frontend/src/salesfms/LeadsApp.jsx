@@ -25,6 +25,7 @@ const Activity = lazyRetry(() => import("./pages/Activity.jsx"));
 const Performance = lazyRetry(() => import("./pages/Performance.jsx"));
 const Team = lazyRetry(() => import("./pages/Team.jsx"));
 const Assignments = lazyRetry(() => import("./pages/Assignments.jsx"));
+const CloserPerformance = lazyRetry(() => import("./pages/CloserPerformance.jsx"));
 const SalesDashboard = lazyRetry(() => import("./dashboard/SalesDashboard.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Account = lazyRetry(() => import("../pages/Account.jsx"));
@@ -91,6 +92,7 @@ function Shell() {
     ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }] : []),
     { to: "/tasks", label: "Today Follow-ups", icon: "tasks", badge: todayCount },
     { to: "/followups", label: "Delayed Follow-ups", icon: "followups", badge: followCount, tone: "bad" },
+    { to: "/closers", label: "Closer Performance", icon: "perf" }, // everyone can see it
     { section: "Pipeline" },
     { to: "/leads", label: "Sales", icon: "leads" },
     ...(!admin ? [{ to: "/reports", label: "My Reports", icon: "reports" }] : []),
@@ -186,6 +188,7 @@ function Shell() {
               <Route path="board" element={guard(<Board />)} />
               <Route path="performance" element={guard(<Performance />)} />
               <Route path="assignments" element={guard(<Assignments />)} />
+              <Route path="closers" element={<CloserPerformance />} />
               <Route path="revenue/*" element={guard(<SalesDashboard />)} />
               <Route path="reports" element={<Reports />} />
               <Route path="dashboard" element={<Dashboard />} />
