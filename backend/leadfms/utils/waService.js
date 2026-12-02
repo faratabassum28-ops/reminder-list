@@ -107,6 +107,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // A welcome is DUE for this lead (trigger fired). It is remembered as pending, so if AiSensy is down for a minute or a
 // setting is still missing, the background job sends it later — for up to 24 hours — instead of it being lost.
 export async function triggerWelcome(leadId, opts = {}) {
+  // The welcome says "workshop starts <date>". Once the workshop is running that is the wrong message, so on the Day 2 date a newly
+  // connected lead gets the Day 2 invitation + replay instead, and on the Day 3 date the Day 3 live message (each has its own
+  // once-per-lead flag, date window and cutoff — see sendDay1 / sendDay2). An admin's Resend (force) still sends the plain welcome.
+  if (!opts.force) {
+    const phase = phaseFor(await S.getCfg());
+    if (phase === "day2") return enqueue(() => sendDay1(leadId, { callerName: opts.callerName, by: opts.by }));
+    if (phase === "day3") return enqueue(() => sendDay2(leadId, { callerName: opts.callerName, by: opts.by }));
+  }
   await Lead.updateOne({ _id: leadId, waWelcomeAt: null }, { $set: { waPendingAt: new Date(), waTries: 0 }, $unset: { waTriedAt: 1 } });
   return enqueue(() => sendWelcome(leadId, opts));
 }
@@ -179,6 +187,14 @@ export function d1Problems(cfg) {
 export const d1Params = ({ name, caller, d }) => [firstName(name), String(caller || "").trim(), d.recordingLink, d.joinLink];
 // India date + time right now, for the "is it Day 2 and before the cutoff" check
 const istNow = (now = new Date()) => { const x = S.L(now), p = (n) => String(n).padStart(2, "0"); return { date: x.toISOString().slice(0, 10), hhmm: `${p(x.getUTCHours())}:${p(x.getUTCMinutes())}` }; };
+
+// Which message a freshly connected lead should get today (India date): "welcome" | "day2" | "day3"
+export function phaseFor(cfg, now = new Date()) {
+  const a = aiCfg(cfg), t = istNow(now), d1 = d1Cfg({ aisensy: a }), d2 = d2Cfg({ aisensy: a });
+  if (d1.enabled && d1.day2Date && t.date === d1.day2Date) return "day2";
+  if (d2.enabled && d2.day3Date && t.date === d2.day3Date) return "day3";
+  return "welcome";
+}
 
 export async function sendDay1(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
   const a = aiCfg(await S.getCfg()), d = d1Cfg({ aisensy: a });
