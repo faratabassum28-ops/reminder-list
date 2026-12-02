@@ -54,3 +54,31 @@ test("navigation: no future weeks; first-name match is skipped when two people s
   const past = closerPerformance({ ...base, week: "2026-11-25" });
   assert.equal(past.from, "2026-11-24"); assert.equal(past.nextWeek, "2026-12-01"); assert.equal(past.isCurrent, false);
 });
+
+test("monthly mode: calendar month, every day listed, last months in history, no future months", () => {
+  const leads = [
+    { assignedTo: "Dolly", assignedAt: at("2026-12-01"), fus: [{ actual: at("2026-12-01"), status: "Call Later" }] },
+    { assignedTo: "Dolly", assignedAt: at("2026-11-30"), fus: [] },   // November
+    { assignedTo: "Dolly", assignedAt: at("2026-10-15"), fus: [] },   // October
+  ];
+  const revenue = [
+    { date: "2026-12-02", closedBy: "Dolly", programFee: 20000, amountReceived: 15000 },
+    { date: "2026-11-10", closedBy: "Dolly", programFee: 10000, amountReceived: 10000 },
+  ];
+  const r = closerPerformance({ ...base, mode: "month", leads, people, revenue });
+  assert.equal(r.mode, "month"); assert.equal(r.from, "2026-12-01"); assert.equal(r.to, "2026-12-31"); assert.equal(r.days.length, 31);
+  assert.equal(r.isCurrent, true); assert.equal(r.nextWeek, null); assert.equal(r.prevWeek, "2026-11-01");
+  const d = r.rows.find((x) => x.name === "Dolly");
+  assert.equal(d.assigned, 1); assert.equal(d.reached, 1); assert.equal(d.converted, 1); assert.equal(d.received, 15000);
+  assert.equal(d.perDay.length, 31); assert.equal(d.perDay[1].received, 15000);
+  assert.deepEqual(r.periodStarts, ["2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01"]);
+  assert.equal(r.periodEnds.at(-2), "2026-11-30");
+  assert.equal(d.history.at(-2).assigned, 1); assert.equal(d.history.at(-2).received, 10000); assert.equal(d.history.at(-3).assigned, 1);
+  // looking at November: next month is December, 30 days, no future navigation beyond the current month
+  const nov = closerPerformance({ ...base, mode: "month", leads, people, revenue, week: "2026-11-20" });
+  assert.equal(nov.from, "2026-11-01"); assert.equal(nov.to, "2026-11-30"); assert.equal(nov.days.length, 30);
+  assert.equal(nov.nextWeek, "2026-12-01"); assert.equal(nov.isCurrent, false); assert.equal(nov.rows.find((x) => x.name === "Dolly").received, 10000);
+  assert.equal(closerPerformance({ ...base, mode: "month", week: "2027-05-05" }).from, "2026-12-01");
+  // weekly behaviour is unchanged
+  assert.equal(closerPerformance({ ...base, leads, people, revenue }).mode, "week");
+});
