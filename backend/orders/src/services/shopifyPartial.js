@@ -25,19 +25,25 @@ async function push(orderId, amount, byName = '') {
   if (!(want > 0)) throw new Error('no partial amount to send');
   const st = await SC.getPayState(so.shopifyId);
   if (st.cancelled) throw new Error('the order is cancelled in Shopify');
-  let received = st.received; let outstanding = st.outstanding; let status = st.status; let recorded = 0;
+  let received = st.received; let outstanding = st.outstanding; let status = st.status; let recorded = 0; let mode = 'payment';
   const add = r2(Math.min(want - received, outstanding));
   if (add > 0.009) {
-    const r = await SC.recordManualPayment(so.shopifyId, add, st.currency, 'Partial payment (website)');
-    received = r.received; outstanding = r.outstanding; status = r.status; recorded = add;
+    try {
+      const r = await SC.recordManualPayment(so.shopifyId, add, st.currency, 'Partial payment (website)');
+      received = r.received; outstanding = r.outstanding; status = r.status; recorded = add;
+    } catch (e) {
+      // Shopify only lets Shopify Plus stores record a payment of a chosen amount. Other stores: show it in the order note instead.
+      if (!/Shopify Plus|Access denied for orderCreateManualPayment|mark_orders_as_paid/i.test(e.message)) throw e;
+      mode = 'note'; received = Math.max(received, want); outstanding = r2(Math.max(0, st.total - received));
+    }
   }
   const remaining = r2(outstanding);
   const line = `${NOTE_MARK} ${fmt(received)} paid${byName ? ` (taken by ${byName})` : ''}, ${fmt(remaining)} to collect on delivery.`;
   const kept = String(st.note || '').split('\n').filter((l) => !l.startsWith(NOTE_MARK));
   const nextNote = [...kept, line].join('\n').trim();
   if (nextNote !== String(st.note || '').trim()) await SC.setOrderNote(so.shopifyId, nextNote);
-  await ShopifyOrder.updateOne({ orderId }, { $set: { financialStatus: status, note: nextNote } }).catch(() => {});
-  return { paid: r2(received), remaining, status, recorded };
+  await ShopifyOrder.updateOne({ orderId }, { $set: mode === 'note' ? { note: nextNote } : { financialStatus: status, note: nextNote } }).catch(() => {});
+  return { paid: r2(received), remaining, status: mode === 'note' ? 'NOTE_ONLY' : status, recorded, mode };
 }
 
 // Desk order: push, then remember the result (or the error) on the order and in its history.
@@ -50,7 +56,7 @@ async function syncDesk(orderId) {
     if (d.stage === 'cancelled') return { skipped: 'cancelled' };
     const r = await push(orderId, d.partial.amount, d.partial.byName);
     await DeskOrder.updateOne({ orderId }, { $set: { 'partial.shopify': { paid: r.paid, remaining: r.remaining, status: r.status, at: new Date(), error: '' } } });
-    if (r.recorded > 0) await log('shopify_partial', `Shopify updated: ${fmt(r.paid)} paid, ${fmt(r.remaining)} remaining`);
+    if (r.recorded > 0 || r.mode === 'note') await log('shopify_partial', r.mode === 'note' ? `Shopify order note updated: ${fmt(r.paid)} paid, ${fmt(r.remaining)} remaining (this store cannot record a partial payment, so it is written in the note)` : `Shopify updated: ${fmt(r.paid)} paid, ${fmt(r.remaining)} remaining`);
     return { ok: true, ...r };
   } catch (e) {
     console.warn(`[partial] Shopify update for #${orderId} failed:`, e.message);

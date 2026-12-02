@@ -39,3 +39,13 @@ test('cancelled orders are refused', async () => {
   state.cancelled = true;
   await assert.rejects(() => P.push(1, 100), /cancelled/);
 });
+
+test('store without Shopify Plus: falls back to the note, never throws', async () => {
+  state = { received: 0, outstanding: 1000, status: 'PENDING', note: 'keep me', cancelled: false };
+  const orig = fakeClient.recordManualPayment;
+  fakeClient.recordManualPayment = async () => { throw new Error('Access denied for orderCreateManualPayment field. The API client must be installed on a Shopify Plus store to use the amount field.'); };
+  const r = await P.push(1, 400, 'Asha');
+  fakeClient.recordManualPayment = orig;
+  assert.deepStrictEqual([r.mode, r.paid, r.remaining], ['note', 400, 600]);
+  assert.match(state.note, /keep me/); assert.match(state.note, /Rs 400 paid.*Rs 600 to collect/);
+});
