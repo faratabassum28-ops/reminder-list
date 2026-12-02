@@ -105,6 +105,8 @@ async function computeRollup(rangeKey, { scoreMode = false } = {}) {
           onTime: { $sum: { $cond: [{ $eq: ["$status", "On Time"] }, 1, 0] } },
           delayed: { $sum: { $cond: [{ $eq: ["$status", "Delayed"] }, 1, 0] } },
           pending: { $sum: { $cond: [{ $eq: ["$status", "Pending"] }, 1, 0] } },
+          // Completed = marked done (has an actual time), whether on time or late.
+          completed: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$actual", null] }, null] }, 1, 0] } },
         },
       },
     ]),
@@ -137,6 +139,7 @@ router.get("/", async (req, res) => {
       const doer = doerMap.get(String(row._id));
       if (!doer) return null; // orphaned instance (doer deleted) — skip from the rollup
       const onTimePercent = row.total ? (row.onTime / row.total) * 100 : 0;
+      const completionPercent = row.total ? ((row.completed || 0) / row.total) * 100 : 0;
       return {
         _id: row._id,
         name: doer.name,
@@ -145,7 +148,9 @@ router.get("/", async (req, res) => {
         onTime: row.onTime,
         delayed: row.delayed,
         pending: row.pending,
+        completed: row.completed || 0,
         onTimePercent,
+        completionPercent,
       };
     })
     .filter(Boolean)
