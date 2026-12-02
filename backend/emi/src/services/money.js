@@ -301,6 +301,29 @@ async function restructurePlan(user, enrollmentId, emis, reason) {
   await recalcEnrollment(enr._id);
 }
 
+/* ======================= Even out unpaid EMIs (in place) =======================
+   Changes amount_due on existing instalments only (ids stay, so payment allocations stay valid).
+   `changes` comes from E.planEqualise. Each change is checked against the current value, so a stale plan is refused. */
+async function equaliseUnpaid(user, enrollmentId, changes, reason) {
+  if (!(reason || '').trim()) throw bad('A reason is required');
+  const enr = await Enrollment.findById(enrollmentId);
+  if (!enr) throw new HttpError(404, 'Enrollment not found');
+  assertBatchAccess(user, enr.batch);
+  const ids = changes.map((c) => c.id);
+  const insts = await Instalment.find({ _id: { $in: ids }, enrollment: enr._id }).lean();
+  const byId = new Map(insts.map((i) => [String(i._id), i]));
+  for (const c of changes) {
+    const i = byId.get(String(c.id));
+    if (!i) throw bad(`EMI ${c.emi_number} was not found`);
+    if (i.amount_due !== c.from) throw bad(`EMI ${c.emi_number} changed since the plan was made; run again`);
+    if (i.amount_paid > c.to) throw bad(`EMI ${c.emi_number} already has more paid than ${c.to}`);
+  }
+  await Instalment.bulkWrite(changes.map((c) => ({ updateOne: { filter: { _id: c.id }, update: { $set: { amount_due: c.to } } } })));
+  const old = changes.map((c) => ({ emi_number: c.emi_number, amount_due: c.from }));
+  await Enrollment.updateOne({ _id: enr._id }, { $push: { plan_history: { at: new Date(), by: user.name, reason, old } } });
+  await logActivity(user, 'Enrollment', enr._id, 'equalise', { old, new: changes.map((c) => ({ emi_number: c.emi_number, amount_due: c.to })) }, reason);
+  await recalcEnrollment(enr._id);
+}
 /* ======================= Status changes ======================= */
 async function setEnrollmentStatus(user, enrollmentId, status, reason) {
   if (!['Active', 'Paused', 'Dropped', 'Refunded'].includes(status)) throw bad('Unknown status');
@@ -337,4 +360,4 @@ async function waiveInstalment(user, instalmentId, reason) {
   await logActivity(user, 'Instalment', i._id, 'waive', { amount_due: i.amount_due, amount_paid: i.amount_paid }, reason);
 }
 
-module.exports = { createEnrollment, previewPayment, recordPayment, reversePayment, restructurePlan, setEnrollmentStatus, waiveInstalment, nextOpenEmi };
+module.exports = { createEnrollment, previewPayment, recordPayment, reversePayment, restructurePlan, equaliseUnpaid, setEnrollmentStatus, waiveInstalment, nextOpenEmi };

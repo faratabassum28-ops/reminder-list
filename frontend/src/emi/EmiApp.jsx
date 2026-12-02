@@ -12,6 +12,7 @@ import "./emi.css";
 const Home = lazyRetry(() => import("./pages/Home"));
 const PerformancePage = lazyRetry(() => import("./pages/PerformancePage"));
 const BackupPage = lazyRetry(() => import("./pages/BackupPage"));
+const EqualisePage = lazyRetry(() => import("./pages/EqualisePage"));
 const ProgramPage = lazyRetry(() => import("./pages/ProgramPage"));
 const NewEnrollment = lazyRetry(() => import("./pages/NewEnrollment"));
 const EnrollmentProfile = lazyRetry(() => import("./pages/EnrollmentProfile"));
@@ -45,6 +46,7 @@ function Inner() {
               <Route path="activity" element={<ActivityPage />} />
               <Route path="performance" element={<PerformancePage />} />
               <Route path="backup" element={<BackupPage />} />
+              <Route path="equalise" element={<EqualisePage />} />
               <Route path="account" element={<Account />} />
               <Route path="*" element={<Navigate to="/emi" replace />} />
             </Route>

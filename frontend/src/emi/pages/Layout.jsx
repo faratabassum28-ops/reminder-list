@@ -127,6 +127,7 @@ export default function Layout() {
               <Link to="/settings" icon="settings" label="Settings" />
               <Link to="/import" icon="upload" label="Import students" />
               <Link to="/activity" icon="activity" label="Activity log" />
+              {can.admin && <Link to="/equalise" icon="refresh" label="Even out EMIs" />}
               {can.admin && <Link to="/backup" icon="database" label="Backup & restore"><span className="nav-dot" style={{ color: `var(--${bTone === 'good' ? 'good' : bTone === 'warn' ? 'warn' : 'bad'})` }} /></Link>}
             </>
           )}

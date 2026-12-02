@@ -68,6 +68,32 @@ function planFixedEmis(instalments, fixed, touchedIds = new Set()) {
   return { status: 'fix', count: live.length, locked: locked.length, pool, emis: autoSplit(pool, need, first), old: editable.map((i) => ({ emi_number: i.emi_number, amount_due: i.amount_due, due_date: i.due_date })) };
 }
 
+
+/* ---------- Even out the EMIs that are not fully paid yet ----------
+   Fixes plans where an old import / earlier re-split left one EMI heavy and the rest light (e.g. EMI 4 = 17,714 and
+   EMIs 5-10 = 15,131). Fully-paid EMIs are never changed. All the other live EMIs (unpaid AND part-paid) keep their
+   combined amount and are re-split equally, rupee remainder on the last one. Due dates are not touched, and the
+   enrollment total stays identical. If a part-paid EMI has already received more than its new share, the plan is
+   left for manual review. Pass `fixed` to also require the plan to have exactly that many live EMIs. */
+function planEqualise(instalments, fixed = null) {
+  const live = instalments.filter((i) => i.type === 'EMI' && !i.waived)
+    .sort((a, b) => (a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : (a.emi_number || 0) - (b.emi_number || 0)));
+  if (fixed && live.length !== fixed) return { status: 'manual', reason: `has ${live.length} live EMIs, not ${fixed} (run normalize-emis first)` };
+  const open = live.filter((i) => !((i.amount_paid || 0) >= i.amount_due && i.amount_due > 0));
+  if (open.length < 2) return { status: 'ok' };
+  const pool = sum(open, (i) => i.amount_due);
+  const base = Math.floor(pool / open.length);
+  const rem = pool - base * open.length;
+  const changes = [];
+  for (let k = 0; k < open.length; k++) {
+    const target = k === open.length - 1 ? base + rem : base;
+    const i = open[k];
+    if ((i.amount_paid || 0) > target) return { status: 'manual', reason: `EMI ${i.emi_number} already has ${i.amount_paid} paid, more than its even share ${target}` };
+    if (target !== i.amount_due) changes.push({ id: i.id || String(i._id), emi_number: i.emi_number, from: i.amount_due, to: target });
+  }
+  return changes.length ? { status: 'fix', pool, changes } : { status: 'ok' };
+}
+
 /* ---------- Plan validation: sum must equal balance exactly, dates ascending ---------- */
 function validatePlan(balance, emis) {
   const errors = [];
@@ -205,7 +231,7 @@ function normalizePhone(p) {
 const isValidPhone = (p) => /^\+\d{8,15}$/.test(p);
 
 module.exports = {
-  DEFAULT_RULES, MANUAL_STATUSES, FIXED_EMIS_BY_PROGRAM, fixedEmiCount, maxEmiCount, computeFees, autoSplit, planFixedEmis, validatePlan, instalmentState,
+  DEFAULT_RULES, MANUAL_STATUSES, FIXED_EMIS_BY_PROGRAM, fixedEmiCount, maxEmiCount, computeFees, autoSplit, planFixedEmis, planEqualise, validatePlan, instalmentState,
   enrollmentStatus, studentBucket, allocatePayment, recalcFromPayments, renderTemplate,
   pickTemplateKey, fmtINR, fmtDate, normalizePhone, isValidPhone, sum,
 };
