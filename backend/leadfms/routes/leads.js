@@ -381,7 +381,7 @@ router.post("/leads/:id/day2-wa", adminOnly, wrap(async (req, res) => {
 // "Send to everyone already connected" (Settings): catch up leads whose call was saved Connected before the message was ready
 router.post("/aisensy/catchup-day1", adminOnly, wrap(async (req, res) => res.json(await W.catchUpDay1({ by: req.user.name }))));
 router.post("/aisensy/catchup-day2", adminOnly, wrap(async (req, res) => res.json(await W.catchUpDay2({ by: req.user.name }))));
-router.post("/aisensy/test-day2", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay2({ phone: req.body?.phone, name: req.body?.name || "Test", by: req.user.name }))));
+router.post("/aisensy/test-day2", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay2({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name, pre: !!req.body?.pre }))));
 router.post("/aisensy/test-day1", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay1({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name }))));
 // "Send a test" in Settings: the real campaign, to any number
 router.post("/aisensy/test", adminOnly, wrap(async (req, res) => res.json(await W.sendTest({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name }))));

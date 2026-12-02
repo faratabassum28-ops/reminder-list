@@ -337,11 +337,11 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
   const d2 = a.d2 || {}, d2Problems = cfg.integrations?.day2Problems || [];
   const setD2 = (patch) => set({ d2: { ...d2, ...patch } });
   const [d2Phone, setD2Phone] = useState(""), [d2Testing, setD2Testing] = useState(false);
-  const testD2 = async () => {
+  const testD2 = async (pre = false) => {
     setD2Testing(true);
     try {
-      const r = await api.ldWaDay2Test(d2Phone);
-      toast(r.status === "sent" ? "Day 3 test sent — check that WhatsApp" : r.reason || "Could not send", r.status === "sent" ? "good" : "bad");
+      const r = await api.ldWaDay2Test(d2Phone, pre);
+      toast(r.status === "sent" ? (pre ? "Day 3 reminder test sent — check that WhatsApp" : "Day 3 test sent — check that WhatsApp") : r.reason || "Could not send", r.status === "sent" ? "good" : "bad");
     } catch (e) { toast(e.message, "bad"); }
     setD2Testing(false); loadLog();
   };
@@ -460,6 +460,9 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       <Field label="AiSensy campaign name (Day 3 message)" hint="The Live API campaign built on ut_utw_day3_live_ft. Copy its name exactly.">
         <input className="ld-input" value={d2.campaignName || ""} onChange={(e) => setD2({ campaignName: e.target.value })} placeholder="e.g. ut_utw_day3_live_ft" />
       </Field>
+      <Field label="AiSensy campaign name (Day 3 reminder — before the session starts)" hint="Optional. For the “Your Day 3 session is scheduled for today at 4:00 PM” template (2 variables: {{1}} name · {{2}} caller). Sent on the Day 3 date before the live window opens; once the window opens the “has started” message above is used instead. Leave empty to send nothing before the window.">
+        <input className="ld-input" value={d2.preCampaignName || ""} onChange={(e) => setD2({ preCampaignName: e.target.value })} placeholder="e.g. ut_utw_day3_today_4pm" />
+      </Field>
       <Field label="Day 3 date — update this every launch" hint="The message only sends on this date (India time).">
         <input type="date" className="ld-input ld-narrow" value={d2.day3Date || ""} onChange={(e) => setD2({ day3Date: e.target.value })} />
       </Field>
@@ -479,12 +482,13 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       <div className="ld-small" style={{ marginBottom: 8 }}><b>{"{{1}}"}</b> first name · <b>{"{{2}}"}</b> “Join Session” line. The “Joining Link” button comes from the AiSensy campaign.</div>
       <div className="ld-row">
         <input className="ld-input" style={{ maxWidth: 220 }} value={d2Phone} onChange={(e) => setD2Phone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the Day 3 test message" />
-        <button type="button" className="ld-btn" disabled={d2Testing || saving || String(d2Phone).replace(/\D/g, "").length < 10} onClick={testD2}>{d2Testing ? "Sending…" : "Send a Day 3 test"}</button>
+        <button type="button" className="ld-btn" disabled={d2Testing || saving || String(d2Phone).replace(/\D/g, "").length < 10} onClick={() => testD2(false)}>{d2Testing ? "Sending…" : "Send a Day 3 test"}</button>
+        <button type="button" className="ld-btn" disabled={d2Testing || saving || !d2.preCampaignName || String(d2Phone).replace(/\D/g, "").length < 10} onClick={() => testD2(true)}>Send a Day 3 reminder test</button>
         <span className="ld-small">Ignores the date window. Press Save settings first.</span>
       </div>
       <div className="ld-row" style={{ marginTop: 6 }}>
         <button type="button" className="ld-btn" disabled={!!catching || saving} onClick={() => catchUp(2)}>{catching === "d2" ? "Queuing…" : "Send to everyone already connected (Day 2)"}</button>
-        <span className="ld-small">For Day 2 calls saved as Connected before this was ready. Only works on the Day 3 date, inside the live window.</span>
+        <span className="ld-small">For Day 2 calls saved as Connected before this was ready. Only works on the Day 3 date (before the live window it sends the reminder, inside it the live message).</span>
       </div>
       <div className="ld-row">
         <input className="ld-input" style={{ maxWidth: 220 }} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the test message" />

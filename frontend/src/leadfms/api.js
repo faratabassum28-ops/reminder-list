@@ -46,7 +46,7 @@ export const api = {
   ldWaDay2Resend: (id) => request(`/leads/${id}/day2-wa`, { method: "POST" }),
   ldWaDay1CatchUp: () => request("/aisensy/catchup-day1", { method: "POST" }), // queue the Day 1 -> Day 2 message for everyone already Connected
   ldWaDay2CatchUp: () => request("/aisensy/catchup-day2", { method: "POST" }), // same for Day 2 -> Day 3 live
-  ldWaDay2Test: (phone) => request("/aisensy/test-day2", { method: "POST", body: JSON.stringify({ phone }) }),
+  ldWaDay2Test: (phone, pre = false) => request("/aisensy/test-day2", { method: "POST", body: JSON.stringify({ phone, pre }) }),
   ldWaTest: (phone) => request("/aisensy/test", { method: "POST", body: JSON.stringify({ phone }) }),
   ldActivity: () => request("/activity"),
   ldToday: () => request("/today"),
