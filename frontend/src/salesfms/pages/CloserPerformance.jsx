@@ -6,7 +6,7 @@ import { avatarStyleFromString, initials } from "../../utils/colorFromString.js"
 import { useLeads } from "../LeadsContext.jsx";
 import { Stats, Panel } from "../ui.jsx";
 
-// Closer performance — everybody on the team can see it. Weeks run TUESDAY to MONDAY.
+// Closer performance — everybody on the team can see it. Weekly view: weeks run TUESDAY to MONDAY. Monthly view: calendar months (1st to last day).
 // assigned = leads handed to the closer · connected = somebody picked up · converted / money = enrollments tagged to the closer in the revenue sheet.
 
 const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
@@ -16,10 +16,12 @@ const num = (n) => Number(n || 0).toLocaleString("en-IN");
 const dayLabel = (ymd) => new Date(ymd + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const shortLabel = (ymd) => new Date(ymd + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const weekLabel = (from, to) => `${dayLabel(from)} → ${dayLabel(to)}`;
+const monthLabel = (ymd) => new Date(ymd + "T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthShort = (ymd) => new Date(ymd + "T00:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "2-digit", timeZone: "UTC" });
 
 // what the Day-by-day and Last-weeks tables can show
 const METRICS = [
-  ["received", "Money made", (v) => lakh(v)],
+  ["received", "Revenue Gen", (v) => lakh(v)],
   ["converted", "Converted", num],
   ["assigned", "Leads assigned", num],
   ["reached", "Connected", num],
@@ -27,18 +29,20 @@ const METRICS = [
 
 export default function CloserPerformance() {
   const { toast, who } = useLeads();
-  const [week, setWeek] = useState(""); // "" = this week
+  const [mode, setMode] = useState("week"); // "week" | "month"
+  const [week, setWeek] = useState(""); // "" = this week / this month (any date inside the period otherwise)
   const [d, setD] = useState(null);
   const [metric, setMetric] = useState("received");
-  const load = useCallback((w) => {
-    api.ldCloserPerformance(w).then(setD).catch((e) => { toast(e.message, "bad"); setD((p) => p || { failed: true }); });
+  const load = useCallback((w, m) => {
+    api.ldCloserPerformance(w, m).then(setD).catch((e) => { toast(e.message, "bad"); setD((p) => p || { failed: true }); });
   }, []);
-  useEffect(() => { load(week); }, [week, load]);
+  useEffect(() => { load(week, mode); }, [week, mode, load]);
   const go = (w) => { setD(null); setWeek(w); };
-
-  const head = <PageHeader title="Closer Performance" subtitle="Leads assigned, connected, converted and money made — for every closer, week by week (Tuesday to Monday)" />;
+  const switchTo = (m) => { if (m === mode) return; setD(null); setWeek(""); setMode(m); };
+  const isMonth = mode === "month", unit = isMonth ? "month" : "week", Unit = isMonth ? "Month" : "Week";
+  const head = <PageHeader title="Closer Performance" subtitle={isMonth ? "Leads assigned, connected, converted and revenue generated — for every closer, month by month" : "Leads assigned, connected, converted and revenue generated — for every closer, week by week (Tuesday to Monday)"} />;
   if (!d) return <div className="page">{head}<PageLoader /></div>;
-  if (d.failed) return <div className="page">{head}<div className="ld-empty">Could not load the closer performance. <button type="button" className="link-btn" onClick={() => { setD(null); load(week); }}>Try again</button></div></div>;
+  if (d.failed) return <div className="page">{head}<div className="ld-empty">Could not load the closer performance. <button type="button" className="link-btn" onClick={() => { setD(null); load(week, mode); }}>Try again</button></div></div>;
 
   const t = d.team, o = d.other, me = String(who || "").trim().toLowerCase();
   const [, mLabel, fmt] = METRICS.find((m) => m[0] === metric);
@@ -53,28 +57,32 @@ export default function CloserPerformance() {
   return (
     <div className="page">
       {head}
+      <div className="pf-bar" style={{ marginBottom: 8 }}>
+        <button type="button" className={"pf-pill" + (!isMonth ? " on" : "")} onClick={() => switchTo("week")}>Weekly Performance</button>
+        <button type="button" className={"pf-pill" + (isMonth ? " on" : "")} onClick={() => switchTo("month")}>Monthly Performance</button>
+      </div>
       <div className="pf-bar">
-        <button type="button" className="pf-pill" onClick={() => go(d.prevWeek)}>← Previous week</button>
-        <button type="button" className={"pf-pill" + (d.isCurrent ? " on" : "")} onClick={() => go("")}>This week</button>
-        <button type="button" className="pf-pill" disabled={!d.nextWeek} style={d.nextWeek ? undefined : { opacity: 0.45, cursor: "default" }} onClick={() => d.nextWeek && go(d.nextWeek)}>Next week →</button>
+        <button type="button" className="pf-pill" onClick={() => go(d.prevWeek)}>← Previous {unit}</button>
+        <button type="button" className={"pf-pill" + (d.isCurrent ? " on" : "")} onClick={() => go("")}>This {unit}</button>
+        <button type="button" className="pf-pill" disabled={!d.nextWeek} style={d.nextWeek ? undefined : { opacity: 0.45, cursor: "default" }} onClick={() => d.nextWeek && go(d.nextWeek)}>Next {unit} →</button>
         <span className="pf-meta">
-          <span><b>{weekLabel(d.from, d.to)}</b> (IST){d.isCurrent ? " · in progress" : ""}</span>
-          <button type="button" className="ld-btn" onClick={() => { setD(null); load(week); }}>Refresh</button>
+          <span><b>{isMonth ? monthLabel(d.from) : weekLabel(d.from, d.to)}</b> (IST){d.isCurrent ? " · in progress" : ""}</span>
+          <button type="button" className="ld-btn" onClick={() => { setD(null); load(week, mode); }}>Refresh</button>
         </span>
       </div>
-      {!d.revenueReady && <div className="ld-regs" style={{ marginBottom: 12 }}>The revenue sheet has not been read yet, so <b>Converted</b> and <b>Money made</b> show 0 until it syncs.</div>}
+      {!d.revenueReady && <div className="ld-regs" style={{ marginBottom: 12 }}>The revenue sheet has not been read yet, so <b>Converted</b> and <b>Revenue Gen</b> show 0 until it syncs.</div>}
 
       <Stats items={[
-        ["Leads assigned", num(t.assigned), "accent", "handed to closers this week"],
+        ["Leads assigned", num(t.assigned), "accent", `handed to closers this ${unit}`],
         ["Connected", num(t.reached), "good", `${pc(t.reachedPct)} of assigned`],
-        ["Converted", num(t.converted), "good", t.assigned ? `${pc(t.convertedPct)} of assigned` : "enrollments this week"],
-        ["Money made", lakh(t.received), "good", `${lakh(t.fee)} programme fee`],
+        ["Converted", num(t.converted), "good", t.assigned ? `${pc(t.convertedPct)} of assigned` : `enrollments this ${unit}`],
+        ["Revenue Gen", lakh(t.received), "good", `${lakh(t.fee)} programme fee`],
       ]} />
 
-      <Panel title="Closers — this week">
-        <p className="ld-small" style={{ margin: "0 0 10px" }}>{d.reachedNote}. Converted and money are the enrollments tagged to the closer (“Closed By”) in the revenue sheet, counted on the day they enrolled.</p>
+      <Panel title={`Closers — this ${unit}`}>
+        <p className="ld-small" style={{ margin: "0 0 10px" }}>{d.reachedNote}. Converted and Revenue Gen are the enrollments tagged to the closer (“Closed By”) in the revenue sheet, counted on the day they enrolled.</p>
         <div className="table-wrap ld-flush"><table className="table pf-table cp-table">
-          <thead><tr><th>#</th><th>Closer</th><th className="n">Assigned</th><th className="n">Connected</th><th className="n">Connected %</th><th className="n">Converted</th><th className="n">Converted %</th><th className="n">Money made</th><th className="n">Programme fee</th></tr></thead>
+          <thead><tr><th>#</th><th>Closer</th><th className="n">Assigned</th><th className="n">Connected</th><th className="n">Connected %</th><th className="n">Converted</th><th className="n">Converted %</th><th className="n">Revenue Gen</th><th className="n">Programme fee</th></tr></thead>
           <tbody>
             {d.rows.map((r, i) => (
               <tr key={r.name} className={r.name.toLowerCase() === me ? "cp-me" : ""}>
@@ -93,10 +101,10 @@ export default function CloserPerformance() {
         </table></div>
       </Panel>
 
-      <Panel title="Day by day — this week">
+      <Panel title={`Day by day — this ${unit}`}>
         {metricPills}
         <div className="table-wrap ld-flush"><table className="table pf-table cp-table">
-          <thead><tr><th>Closer</th>{d.days.map((day) => <th key={day} className={"n" + (day === d.today ? " cp-today" : "")}>{dayLabel(day)}</th>)}<th className="n">Week</th></tr></thead>
+          <thead><tr><th>Closer</th>{d.days.map((day) => <th key={day} className={"n" + (day === d.today ? " cp-today" : "")}>{dayLabel(day)}</th>)}<th className="n">{Unit}</th></tr></thead>
           <tbody>
             {d.rows.map((r) => (
               <tr key={r.name} className={r.name.toLowerCase() === me ? "cp-me" : ""}>
@@ -109,17 +117,17 @@ export default function CloserPerformance() {
         </table></div>
       </Panel>
 
-      <Panel title="Last weeks (Tuesday → Monday)">
-        <p className="ld-small" style={{ margin: "0 0 10px" }}>Showing: <b>{mLabel}</b> — change it with the buttons above the day-by-day table. Each column is one week, named by its Tuesday.</p>
+      <Panel title={isMonth ? "Last months" : "Last weeks (Tuesday → Monday)"}>
+        <p className="ld-small" style={{ margin: "0 0 10px" }}>Showing: <b>{mLabel}</b> — change it with the buttons above the day-by-day table. {isMonth ? "Each column is one calendar month." : "Each column is one week, named by its Tuesday."}</p>
         <div className="table-wrap ld-flush"><table className="table pf-table cp-table">
-          <thead><tr><th>Closer</th>{d.weekStarts.map((w) => <th key={w} className={"n" + (w === d.from ? " cp-today" : "")} title={weekLabel(w, new Date(new Date(w + "T00:00:00Z").getTime() + 6 * 864e5).toISOString().slice(0, 10))}>{shortLabel(w)}</th>)}</tr></thead>
+          <thead><tr><th>Closer</th>{d.periodStarts.map((w, i) => <th key={w} className={"n" + (w === d.from ? " cp-today" : "")} title={isMonth ? monthLabel(w) : weekLabel(w, d.periodEnds[i])}>{isMonth ? monthShort(w) : shortLabel(w)}</th>)}</tr></thead>
           <tbody>
             {d.rows.map((r) => (
               <tr key={r.name} className={r.name.toLowerCase() === me ? "cp-me" : ""}>
-                <td><b>{r.name}</b></td>{r.history.map((x, i) => <td key={i} className={"n" + (d.weekStarts[i] === d.from ? " cp-today" : "")}>{cell(x)}</td>)}
+                <td><b>{r.name}</b></td>{r.history.map((x, i) => <td key={i} className={"n" + (d.periodStarts[i] === d.from ? " cp-today" : "")}>{cell(x)}</td>)}
               </tr>
             ))}
-            <tr className="team"><td>Team</td>{t.history.map((x, i) => <td key={i} className={"n" + (d.weekStarts[i] === d.from ? " cp-today" : "")}>{cell(x)}</td>)}</tr>
+            <tr className="team"><td>Team</td>{t.history.map((x, i) => <td key={i} className={"n" + (d.periodStarts[i] === d.from ? " cp-today" : "")}>{cell(x)}</td>)}</tr>
           </tbody>
         </table></div>
       </Panel>

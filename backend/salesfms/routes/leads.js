@@ -173,19 +173,20 @@ router.get("/assignments", adminOnly, wrap(async (req, res) => {
 
 // Closer performance — visible to EVERY signed-in person (not only admins): per closer, how many leads were assigned, how many were
 // reached, how many enrolled and how much money came in — for a week that runs Tuesday to Monday, day by day, plus the last weeks.
-// Enrollments and money come from the Sales Dashboard sheet ("Closed By"). ?week=YYYY-MM-DD (any date inside the week; default = this week)
+// Enrollments and money come from the Sales Dashboard sheet ("Closed By"). ?week=YYYY-MM-DD (any date inside the week / month; default = this one) &mode=week|month (month = calendar month, 1st to last day)
 const cpCache = new Map();
 router.get("/closer-performance", wrap(async (req, res) => {
-  const week = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.week || "")) ? String(req.query.week) : "", key = week || "now", hit = cpCache.get(key);
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.week || "")) ? String(req.query.week) : "", mode = req.query.mode === "month" ? "month" : "week";
+  const key = mode + ":" + (week || "now"), hit = cpCache.get(key);
   if (hit && Date.now() - hit.at < 20_000) return res.json(hit.v);
   const cfg = await S.getCfg(), users = await Team.active();
-  const probe = CP.closerPerformance({ week, today: undefined, weeks: 6 }); // only to learn which days to load
+  const probe = CP.closerPerformance({ week, today: undefined, weeks: 6, mode }); // only to learn which days to load
   const lo = new Date(probe.weekStarts[0] + "T00:00:00+05:30"), hi = new Date(probe.to + "T23:59:59.999+05:30");
   const leads = await Lead.find({ assignedTo: { $nin: [null, ""] }, $or: [{ assignedAt: { $gte: lo, $lte: hi } }, { assignedAt: null, ts: { $gte: lo, $lte: hi } }] })
     .select("assignedTo assignedAt ts createdAt fus.status fus.actual").lean();
   const sales = getSalesState();
   const v = CP.closerPerformance({
-    week, weeks: 6, leads, revenue: sales.rows,
+    week, weeks: 6, mode, leads, revenue: sales.rows,
     people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
     notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])],
   });

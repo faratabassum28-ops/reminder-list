@@ -14,6 +14,9 @@ const dowOf = (ymd) => new Date(ymd + "T00:00:00Z").getUTCDay();
 export const addDays = (ymd, n) => new Date(new Date(ymd + "T00:00:00Z").getTime() + n * DAY).toISOString().slice(0, 10);
 export const weekStart = (ymd) => addDays(ymd, -((dowOf(ymd) - WEEK_STARTS_ON + 7) % 7)); // the Tuesday on or before this date
 export const ymdIn = (d, offMin = 330) => new Date(new Date(d).getTime() + offMin * 6e4).toISOString().slice(0, 10);
+export const monthStart = (ymd) => ymd.slice(0, 8) + "01";
+export const addMonths = (ymd, n) => { const [y, m] = ymd.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10); }; // ymd = a first of the month
+export const monthEnd = (ymd) => addDays(addMonths(monthStart(ymd), 1), -1);
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
@@ -29,17 +32,23 @@ const done = (t) => ({ ...t, received: r2(t.received), fee: r2(t.fee), reachedPc
  * @param week      any date (YYYY-MM-DD) inside the week to show; default = today
  * @param today     today's date (YYYY-MM-DD)
  * @param notReached  statuses that mean "nobody picked up / wrong person"
- * @param weeks     how many weeks of history to return (the shown week is the last one)
+ * @param weeks     how many weeks (or months) of history to return (the shown one is the last)
+ * @param mode      "week" (Tuesday -> Monday, default) or "month" (1st -> last day of the calendar month)
  */
-export function closerPerformance({ leads = [], people = [], revenue = [], week, today, notReached = [], weeks = 6, offMin = 330 }) {
+export function closerPerformance({ leads = [], people = [], revenue = [], week, today, notReached = [], weeks = 6, offMin = 330, mode = "week" }) {
   today = isYmd(today) ? today : ymdIn(new Date(), offMin);
-  const current = weekStart(today);
-  let from = weekStart(isYmd(week) ? week : today);
-  if (from > current) from = current; // no future weeks
-  const to = addDays(from, 6);
+  const month = mode === "month";
+  const startOf = month ? monthStart : weekStart;
+  const endOf = (st) => (month ? monthEnd(st) : addDays(st, 6));
+  const stepBy = (st, k) => (month ? addMonths(st, k) : addDays(st, 7 * k)); // k periods forward (negative = back)
+  const current = startOf(today);
+  let from = startOf(isYmd(week) ? week : today);
+  if (from > current) from = current; // no future periods
+  const to = endOf(from);
   const nWeeks = Math.min(12, Math.max(1, weeks));
-  const histFrom = addDays(from, -7 * (nWeeks - 1));
-  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
+  const histFrom = stepBy(from, -(nWeeks - 1));
+  const nDays = Math.round((new Date(to + "T00:00:00Z") - new Date(from + "T00:00:00Z")) / DAY) + 1;
+  const days = Array.from({ length: nDays }, (_, i) => addDays(from, i));
   const miss = new Set(notReached.map((s) => String(s).toLowerCase()));
 
   // ---- who is a closer: the team, plus anybody who was handed leads in the period ----
@@ -87,11 +96,11 @@ export function closerPerformance({ leads = [], people = [], revenue = [], week,
 
   // ---- roll up ----
   const sum = (byDay, a, b) => { const t = blank(); for (const [d, v] of byDay) if (d >= a && d <= b) add(t, v); return t; };
-  const weekStarts = Array.from({ length: nWeeks }, (_, i) => addDays(histFrom, i * 7));
+  const weekStarts = Array.from({ length: nWeeks }, (_, i) => stepBy(histFrom, i)); // the start of each period (a Tuesday, or the 1st of a month)
   const shape = (byDay) => ({
     ...done(sum(byDay, from, to)),
     perDay: days.map((d) => done(byDay.get(d) || blank())),
-    history: weekStarts.map((w) => ({ from: w, ...done(sum(byDay, w, addDays(w, 6))) })),
+    history: weekStarts.map((w) => ({ from: w, ...done(sum(byDay, w, endOf(w))) })),
   });
   const rows = [...closers.values()].map((c) => ({ name: c.name, admin: c.admin, ...shape(c.byDay) }))
     // people with nothing to show in the whole window are dropped, except non-admin callers (they are on the board even before their first lead)
@@ -103,10 +112,11 @@ export function closerPerformance({ leads = [], people = [], revenue = [], week,
   for (const [d, v] of other.byDay) add(everyone.get(d) || (everyone.set(d, blank()), everyone.get(d)), v);
 
   return {
+    mode: month ? "month" : "week",
     today, from, to, days,
-    prevWeek: addDays(from, -7), nextWeek: from < current ? addDays(from, 7) : null,
+    prevWeek: month ? monthStart(addDays(from, -1)) : addDays(from, -7), nextWeek: from < current ? stepBy(from, 1) : null, // (named "week" for both modes)
     isCurrent: from === current,
-    weekStarts,
+    weekStarts, periodStarts: weekStarts, periodEnds: weekStarts.map(endOf),
     reachedNote: "Connected = somebody actually picked up (any call that is not " + (notReached.join(" / ") || "unanswered") + ")",
     rows,
     team: shape(everyone),
