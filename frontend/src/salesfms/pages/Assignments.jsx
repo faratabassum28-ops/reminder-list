@@ -27,7 +27,7 @@ const hrs = (h) => (h == null ? "—" : h < 1 ? Math.round(h * 60) + " min" : h 
 const STAGES = [
   ["untouched", "Not called yet", "#94a3b8"],
   ["noAnswer", "No answer", "#f59e0b"],
-  ["callback", "Callback / later", "#6366f1"],
+  ["callback", "Call later", "#6366f1"],
   ["badNumber", "Wrong / invalid number", "#a16207"],
   ["notInterested", "Not interested", "#ef4444"],
   ["connected", "Already enrolled", "#10b981"],

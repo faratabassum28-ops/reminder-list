@@ -80,7 +80,7 @@ export function UpdateModal({ m, cfg, leads, admin, onSave, onClose }) {
           {cfg.statuses.map((s) => <button key={s} type="button" className={"ld-chip" + (status === s ? " on" : "")} onClick={() => setStatus(s)}>{s}</button>)}
         </div>
         {askWhen && (
-          <label className="modal-field">{status === "Call Later" ? "Call again on (date and time)" : "Call back at (date and time)"} <b style={{ color: "#dc2626" }}>*</b>
+          <label className="modal-field">Call again on (date and time) <b style={{ color: "#dc2626" }}>*</b>
             <input type="datetime-local" required value={cb} min={toLocalInput(new Date())} onChange={(e) => setCb(e.target.value)} aria-invalid={!cb} />
             {!cb && <span className="ld-small" style={{ color: "#dc2626" }}>Pick the date and the time — it is compulsory for {status}.</span>}
           </label>

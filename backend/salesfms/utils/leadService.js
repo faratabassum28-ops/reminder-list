@@ -25,7 +25,7 @@ const monthKey = (d) => L(d).toISOString().slice(0, 7);
 // Call statuses the app itself relies on
 // ---------------------------------------------------------------------------
 export const ENROLLED = "Already enrolled"; // used to be called "Connected"
-export const LEGACY_STATUS = { Connected: ENROLLED }; // old name -> new name (saved settings, old calls)
+export const LEGACY_STATUS = { Connected: ENROLLED, Callback: "Call Later" }; // old name -> new name (saved settings, old calls). "Callback" and "Call Later" meant the same, so only Call Later is kept
 export const CALL_LATER = ["Call Later", "Callback"]; // the person asked for another call: a date AND time is compulsory
 export const ALWAYS_CLOSE = ["Not interested", "Wrong number"]; // these two always close the lead, whatever Settings says
 export const needsWhen = (s) => CALL_LATER.includes(s);
@@ -41,7 +41,7 @@ export const DEF = {
   sheetUrl: "", sheetToken: "", // Google Apps Script web-app link + secret: reads the private sheet AND writes Level / Profession / City back
   workStart: "09:00", workEnd: "19:00", skipSunday: true,
   plan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }, { days: 2, time: "11:00" }],
-  statuses: ["Already enrolled", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Callback", "Wrong number"],
+  statuses: ["Already enrolled", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Wrong number"],
   attPlan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }], // attendee follow-ups after each workshop day (Day 1 / 2 / 3)
   // Settings -> Workshops: how many days each workshop runs (1 / 2 / 3) and how many follow-ups follow each day (0 = automatic:
   // 1 for a 1-day workshop, the whole attendee plan otherwise). wsDefault applies to workshops that are not listed.
@@ -832,7 +832,7 @@ export function startJobs() {
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // "Connected" -> "Already enrolled" on every saved call (one time)
-  renameConnectedOnce().catch((e) => console.error("[leads] status rename failed:", e.message));
+  renameConnectedOnce().then(mergeCallbackOnce).catch((e) => console.error("[leads] status rename failed:", e.message));
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
@@ -933,6 +933,21 @@ export async function renameConnectedOnce() {
   if (saved.aisensy) $set["v.aisensy.triggerStatus"] = cfg.aisensy.triggerStatus;
   await LeadConfig.findByIdAndUpdate("main", { $set }, { upsert: true });
   console.log("[leads] renamed the call status Connected -> Already enrolled");
+}
+
+// One time: "Callback" and "Call Later" meant the same, so only "Call Later" is kept. Saved calls (with their date and time), the call
+// history and the saved Settings move to "Call Later". Safe to run again (a flag marks it done).
+export async function mergeCallbackOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.callbackMergeV1) return;
+  for (const set of ALLSETS)
+    await Lead.updateMany({ [set]: { $elemMatch: { status: "Callback" } } }, { $set: { [`${set}.$[e].status`]: "Call Later" } }, { arrayFilters: [{ "e.status": "Callback" }] });
+  await Lead.updateMany({ callStatus: "Callback" }, { $set: { callStatus: "Call Later" } });
+  await LeadActivity.updateMany({ status: "Callback" }, { $set: { status: "Call Later" } });
+  const $set = { "v.callbackMergeV1": new Date() }, cfg = await getCfg();
+  for (const k of ["statuses", "retryStatuses", "closeStatuses"]) if (saved[k]) $set[`v.${k}`] = cfg[k];
+  await LeadConfig.findByIdAndUpdate("main", { $set }, { upsert: true });
+  console.log("[leads] merged the call status Callback into Call Later");
 }
 
 // One-time "fresh start": the first time this version runs, close every old pending call so Delayed Follow-ups starts at 0.
