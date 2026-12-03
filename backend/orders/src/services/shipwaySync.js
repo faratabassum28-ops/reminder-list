@@ -5,6 +5,8 @@ const cfg = require('../config');
 const { Order, ShipwayShipment, DeskOrder, Setting } = require('../models');
 const { normalizeShipment, pickCandidates } = require('../lib/shipwayMap');
 const { fromShiprocket, normalizeShiprocket } = require('../lib/shiprocketMap');
+const SM = require('../lib/shiprocketManifest');
+const RR = require('../lib/rtoRisk');
 const P = require('../lib/providers');
 const SS = require('../lib/shipState');
 const client = require('./shipwayClient');
@@ -163,6 +165,48 @@ async function shipState(orderId, provider) {
   }
 }
 
+// Has the team made the manifest for this order INSIDE Shiprocket? -> { found, manifested, status, awb, courier, pickupDate, url }.
+// Status past the manifest (picked up, out for pickup, in transit ...) proves it. "Pickup scheduled" is ambiguous, so Shiprocket is asked to print the
+// manifest (read-only): a link back means it exists. Set SHIPROCKET_MANIFEST_PRINT_CHECK=0 to skip that ask. Login and setup problems are thrown.
+async function shiprocketManifestState(orderId) {
+  const r = await rocket.getOrderShipment(orderId);
+  if (!r.found) return { found: false, manifested: false, status: '' };
+  const o = r.response.order;
+  const shaped = fromShiprocket(o, r.response.track);
+  if (!shaped || !shaped.awbno) return { found: true, manifested: false, status: clean(o.status), awb: '' };
+  const status = `${clean(o.status)} ${clean(shaped.current_status)}`.trim();
+  const out = { found: true, manifested: false, status: clean(o.status) || clean(shaped.current_status), awb: shaped.awbno, courier: shaped.carrier || '', pickupDate: shaped.pickup_date || '', url: '' };
+  const seen = SM.manifestSeen(status);
+  if (seen === 'yes') out.manifested = true;
+  else if (seen === 'check' && process.env.SHIPROCKET_MANIFEST_PRINT_CHECK !== '0' && o.id && typeof rocket.printManifest === 'function') {
+    try { const pr = SM.parsePrintReply(await rocket.printManifest({ orderIds: [o.id] })); if (pr.exists) { out.manifested = true; out.url = pr.url; } }
+    catch (e) { if (e.code === 'auth') throw e; /* could not ask: not manifested for now, the next check asks again */ }
+  }
+  return out;
+}
+
+// Shiprocket's RTO risk (High / Low) for the newest orders, saved on the desk order so every screen can show it beside the COD tag.
+// One cached list call (up to 600 orders) feeds it, so it costs almost nothing on top of the normal sync. Medium is saved but not shown.
+// -> { seen, withRisk, updated, fieldsSeen: [names of RTO-looking fields Shiprocket sent] }. Login problems are thrown.
+async function syncRtoRisk({ fresh = false } = {}) {
+  if (!rocket.isConfigured()) return { seen: 0, withRisk: 0, updated: 0, fieldsSeen: [], skipped: true };
+  const list = await rocket.recentOrders(600, { fresh, pages: 6 });
+  const ops = []; const fields = new Set(); let withRisk = 0;
+  const at = new Date();
+  for (const o of list) {
+    const id = Number(clean(o.channel_order_id).replace(/^#/, ''));
+    RR.diagnose(o).forEach((f) => fields.add(f.field));
+    if (!Number.isInteger(id)) continue;
+    const r = RR.rtoRiskOf(o);
+    if (!r) continue;
+    withRisk++;
+    ops.push({ updateOne: { filter: { orderId: id, $or: [{ 'rtoRisk.level': { $ne: r.level } }, { 'rtoRisk.level': { $exists: false } }] }, update: { $set: { rtoRisk: { level: r.level, label: r.label, at } } } } });
+  }
+  let updated = 0;
+  if (ops.length) { const res = await DeskOrder.bulkWrite(ops, { ordered: false }); updated = res.modifiedCount || 0; }
+  return { seen: list.length, withRisk, updated, fieldsSeen: [...fields].slice(0, 20) };
+}
+
 // Ask the right service about every order at "Create manifest" and save the answer on the order (dq.shipCheck), so the card shows it.
 // onlyStale: skip orders checked in the last 30 minutes (the background run). A login problem stops that service only; the other carries on.
 async function checkPacked({ onlyStale = false, limit = 300, provider = null } = {}) {
@@ -272,10 +316,12 @@ function start() {
   if (!anyConfigured()) { console.log('[shipway/shiprocket] neither is configured (SHIPWAY_USERNAME / SHIPWAY_LICENSE_KEY, SHIPROCKET_EMAIL / SHIPROCKET_PASSWORD): skipped'); return; }
   const every = Math.min(...[cfg.shipway.syncIntervalMin, cfg.shiprocket.syncIntervalMin].filter((n) => n > 0), Infinity);
   const tick = () => run({ limit: 300 }).catch((e) => { if (e.status !== 409) console.warn('[shipway/shiprocket] sync failed:', e.message); })
-    .then(() => checkPacked({ onlyStale: true, limit: 40 })).catch((e) => { if (e.status !== 409) console.warn('[shipping check] failed:', e.message); }); // keeps the Order packed cards current
+    .then(() => checkPacked({ onlyStale: true, limit: 40 })).catch((e) => { if (e.status !== 409) console.warn('[shipping check] failed:', e.message); }) // keeps the Order packed cards current
+    .then(() => syncRtoRisk()).catch((e) => console.warn('[rto risk] sync failed:', e.message))
+    .then(() => (rocket.isConfigured() ? require('./deskService').adoptShiprocketManifests() : null)).catch((e) => console.warn('[shiprocket manifests] check failed:', e.message)); // manifests made in Shiprocket move their orders to Order packed
   setTimeout(tick, 20000);
   if (Number.isFinite(every)) setInterval(tick, every * 60 * 1000);
   console.log(`[tracking] ${client.isConfigured() ? `Shipway as ${cfg.shipway.username}` : 'Shipway off'}, ${rocket.isConfigured() ? `Shiprocket as ${cfg.shiprocket.email || 'mock'}` : 'Shiprocket off'}${Number.isFinite(every) ? `, refreshing every ${every} min` : ''}`);
 }
 
-module.exports = { run, refreshOne, shipState, checkPacked, ensureFresh, status, test, testShiprocket, start, providerFor, lookup };
+module.exports = { run, refreshOne, shipState, shiprocketManifestState, syncRtoRisk, checkPacked, ensureFresh, status, test, testShiprocket, start, providerFor, lookup };

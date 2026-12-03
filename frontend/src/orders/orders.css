@@ -369,6 +369,8 @@
 .oa-scope .sd-pay.cod {border-color: #e9c9a8; color: #8a4a12; background: #fdf3e7;}
 .oa-scope .sd-pay.paid {border-color: #b9dccf; color: var(--disp); background: #eef8f4;}
 .oa-scope .sd-pay.part {border-color: #cfc6ee; color: var(--pend); background: var(--pend-bg);}
+.oa-scope .sd-pay.rto-high {border-color: #e8a5a5; color: #fff; background: #d33a3a; letter-spacing: .02em;}
+.oa-scope .sd-pay.rto-low {border-color: #8fd0ae; color: #fff; background: #1f9d62; letter-spacing: .02em;}
 .oa-scope .sd-due {font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap;}
 .oa-scope .sd-due.wait {background: var(--line-2); color: var(--ink-2);}
 .oa-scope .sd-due.now {background: var(--fu2-bg); color: #8a5a0c;}

@@ -38,33 +38,44 @@ function parseShiprocketManifest(reply, sent, now = new Date()) {
   return { manifestId, url: ok ? url : '', accepted, rejected, message };
 }
 
-// An order that Shiprocket already put on a manifest (made in the Shiprocket panel or by anyone else). Reads the manifest out of an order
-// as listed by GET /orders: the shipment may carry manifest_id / manifest_ids / manifest_url under a few names. Pure.
-// -> { id, url } or null when the order is not on a manifest (as far as the order itself says).
-const MID_KEYS = ['manifest_id', 'manifestId', 'manifest_no', 'manifest_number', 'manifest_ids'];
-const MURL_KEYS = ['manifest_url', 'manifestUrl', 'manifest_pdf', 'manifest'];
-function manifestFromOrder(order) {
-  const o = order || {};
-  const sh = Array.isArray(o.shipments) ? o.shipments : (o.shipments && typeof o.shipments === 'object' ? [o.shipments] : []);
-  let id = ''; let url = '';
-  for (const src of [...sh.slice().reverse(), o]) {
-    if (!src || typeof src !== 'object') continue;
-    if (!id) for (const k of MID_KEYS) { const v = [].concat(src[k] === undefined ? [] : src[k]).map(clean).filter((x) => x && x !== '0' && x !== 'null')[0]; if (v) { id = v; break; } }
-    if (!url) for (const k of MURL_KEYS) { const v = clean(src[k]); if (/^https?:\/\//i.test(v)) { url = v; break; } }
-  }
-  if (id) return { id: /^SR-/i.test(id) ? id : `SR-${id}`, url };
-  if (url) return { id: refFrom(url, new Date()), url };
-  return null;
+
+// ---------------------------------------------------------------------------- manifests made IN Shiprocket
+// The team creates the manifest inside Shiprocket (Shiprocket > Orders > Pickups & Manifests). This app does not create it: it READS Shiprocket and,
+// as soon as the order's shipment is on a manifest, moves the card from "Create manifest" to "Order packed". Pure: no network, no database.
+//
+// manifestSeen(status) answers from Shiprocket's own status text:
+//   'yes'    the shipment is past the manifest already (manifest generated, out for pickup, picked up, in transit ...): a manifest must exist
+//   'check'  pickup is scheduled: the manifest may or may not be generated yet, so ask Shiprocket to print it (a printed link means it exists)
+//   'no'     not manifested (new, ready to ship, no AWB) or dead (cancelled, RTO, lost): leave the card where it is
+const { fmtDate } = require('./istTime');
+
+function manifestSeen(status) {
+  const t = clean(status);
+  if (!t) return 'no';
+  if (/cancel|rto|return(ed)? to origin|\blost\b|destroyed|undeliver|pickup (error|exception|failed)/i.test(t)) return 'no';
+  if (/manifest(ed)?\s*(generated|created|done)?|picked[\s-]?up|out for pickup|in[\s-]?transit|shipped|out for delivery|delivered|reached|handed over|handover|dispatched/i.test(t) && !/not\s+manifest|manifest\s+(not|pending|failed)/i.test(t)) return 'yes';
+  if (/pickup (scheduled|generated|queued|booked|requested)|pickup_scheduled|pickup scheduled/i.test(t)) return 'check';
+  return 'no';
 }
 
-// Reply of "print manifest" (POST /manifests/print) for orders that are already manifested: { manifest_url }. The same link comes back for orders on the
-// same manifest, so the digits in the link make the same reference every time. No link (or an error) means "not on a manifest yet". Pure.
-function parseManifestPrint(reply) {
+// Shiprocket's reply to "print manifest": { manifest_url } when one exists, an error text when it does not.
+function parsePrintReply(reply) {
   const d = (reply && reply.data && typeof reply.data === 'object') ? reply.data : {};
   const url = clean(d.manifest_url || (d.data && d.data.manifest_url));
-  if (!url || (reply && reply.status >= 400)) return null;
-  if (!/\d{5,}/.test(url)) return { id: '', url }; // a link without a number cannot be told apart from another manifest: never group on it
-  return { id: refFrom(url, new Date()), url };
+  const http = reply && reply.status;
+  return { exists: !!url && (!http || http < 400), url: !!url && (!http || http < 400) ? url : '' };
 }
 
-module.exports = { parseShiprocketManifest, refFrom, manifestFromOrder, parseManifestPrint };
+const slug = (c) => clean(c).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 10) || 'COURIER';
+function pickupDay(raw, now) {
+  const s = clean(raw);
+  let m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1].slice(2)}${m[2]}${m[3]}`;
+  m = s.match(/(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (m) return `${m[3].slice(2)}${m[2]}${m[1]}`;
+  return fmtDate(now).replace(/-/g, '').slice(2);
+}
+// The reference that groups Shiprocket orders at Order handover: one pickup day + one courier = one manifest, the way Shiprocket groups them.
+const groupRef = (courier, pickupDate, now = new Date()) => `SR-${pickupDay(pickupDate, now)}-${slug(courier)}`;
+
+module.exports = { parseShiprocketManifest, refFrom, manifestSeen, parsePrintReply, groupRef };

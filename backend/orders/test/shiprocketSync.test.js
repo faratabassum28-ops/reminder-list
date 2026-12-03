@@ -148,7 +148,7 @@ test('client: when the search misses an order, it is found in the newest orders 
 test('client: recentOrders is shown in a plain shape for the Settings test', async () => {
   rocket._reset(); fake(api);
   const list = (await rocket.recentOrders(10, { fresh: true })).map(rocket.simple);
-  assert.deepEqual(list.find((x) => x.channelOrderId === '2919'), { channelOrderId: '2919', shiprocketId: '9001', status: 'PICKUP SCHEDULED', awb: 'SR123456', courier: 'Delhivery Surface' });
+  assert.deepEqual(list.find((x) => x.channelOrderId === '2919'), { channelOrderId: '2919', shiprocketId: '9001', status: 'PICKUP SCHEDULED', awb: 'SR123456', courier: 'Delhivery Surface', rtoFields: [] });
 });
 
 test('client: an old order is found by scanning deeper pages when the search does not match it', async () => {

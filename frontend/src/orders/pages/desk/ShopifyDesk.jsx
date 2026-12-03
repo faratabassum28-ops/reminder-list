@@ -11,6 +11,7 @@ import { PartialPaid, CancelledOrders } from './DeskLists.jsx';
 import DispatchBoard from './DispatchBoard.jsx';
 import TransitOrders from './TransitOrders.jsx';
 import HoldOrders from './HoldOrders.jsx';
+import PartialPayQueue from './PartialPayQueue.jsx';
 import DeskSettings from './DeskSettings.jsx';
 
 // Every desk page (Confirm, Pending, Dispatch, In transit, Partial, Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
@@ -21,6 +22,7 @@ function tabsFor(user, c, L, heldSeen) {
   const all = [
     ['confirm', L('tabConfirm'), c && n(c.confirm.total), ['admin', 'confirmation'], c && c.confirm.due],
     ['pending', L('tabPending'), c && n(c.pending.total), ['admin', 'confirmation'], c && c.pending.due],
+    ['partialq', L('tabPartialq'), c && n(c.partialq && c.partialq.total), ['admin', 'confirmation']],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
     ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
     ['transit', L('tabTransit'), c && n(c.dispatched), ALL],
@@ -80,6 +82,7 @@ function DeskInner() {
         <Route path="analysis" element={<Navigate to="/orders/order-analysis" replace />} />
         <Route path="confirm" element={guard('confirm', <ConfirmQueue />)} />
         <Route path="pending" element={guard('pending', <PendingQueue />)} />
+        <Route path="partialq" element={guard('partialq', <PartialPayQueue />)} />
         <Route path="dispatch" element={guard('dispatch', <DispatchBoard />)} />
         <Route path="hold" element={guard('hold', <HoldOrders />)} />
         <Route path="transit" element={guard('transit', <TransitOrders />)} />
