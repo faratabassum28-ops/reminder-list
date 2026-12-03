@@ -164,7 +164,7 @@ async function diagnoseOrder(orderId) {
   else if (!out.order.awb) out.hint = 'The order is in Shiprocket but has no AWB yet. Create the shipment there (add weight and size, choose a courier), then try again.';
   return out;
 }
-const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filter((x) => x && (x.awb || x.awb_code)).pop() : o.shipments && (o.shipments.awb || o.shipments.awb_code) ? o.shipments : null; return { channelOrderId: clean(o.channel_order_id), shiprocketId: clean(o.id), status: clean(o.status), awb: clean(sh && (sh.awb || sh.awb_code)), courier: clean(sh && sh.courier) }; };
+const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filter((x) => x && (x.awb || x.awb_code)).pop() : o.shipments && (o.shipments.awb || o.shipments.awb_code) ? o.shipments : null; return { channelOrderId: clean(o.channel_order_id), shiprocketId: clean(o.id), status: clean(o.status), awb: clean(sh && (sh.awb || sh.awb_code)), courier: clean(sh && sh.courier), rtoFields: require('../lib/rtoRisk').diagnose(o) }; };
 
 // Create ONE manifest for these shipments (Shiprocket shipment ids). Shiprocket answers with a PDF link and no manifest id,
 // lib/shiprocketManifest.js reads the reply. Never retried automatically: creating a manifest is not safe to repeat.
@@ -185,28 +185,12 @@ async function generatePickup({ shipmentIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-// Which Shiprocket manifest is this order on? -> { found:false } (order or AWB unknown), { found:true, manifest: null } (in Shiprocket, not manifested yet)
-// or { found:true, manifest:{ id, url } }. Read-only: this never creates a manifest. First the order itself (it may carry the manifest id),
-// else Shiprocket's "print manifest" for that one order, which only answers for an order that is already on a manifest.
-async function getOrderManifest(orderId) {
-  const { manifestFromOrder, parseManifestPrint } = require('../lib/shiprocketManifest');
-  if (isMock()) {
-    const o = mockOrder(orderId); if (!o) return { found: false, message: 'In Shiprocket, but no AWB yet (demo)' };
-    const n = Number(bare(orderId)); if (n % 10 === 0) return { found: true, manifest: null, awb: `SRMOCK${n}`, courier: 'Delhivery Surface' }; // demo: orders ending in 0 are not manifested yet
-    return { found: true, manifest: { id: `SR-${9000000 + Math.floor(n / 10)}`, url: `https://mock.shiprocket.local/manifest/${9000000 + Math.floor(n / 10)}.pdf` }, courier: 'Delhivery Surface', awb: `SRMOCK${n}` };
-  }
-  const r = await getOrderShipment(orderId);
-  if (!r.found) return { found: false, message: r.message };
-  const order = r.response.order;
-  const sh = Array.isArray(order.shipments) ? order.shipments.filter((s) => s && (s.awb || s.awb_code)).pop() : order.shipments;
-  const courier = clean(sh && (sh.courier || sh.courier_name));
-  const awb = clean(sh && (sh.awb || sh.awb_code));
-  const own = manifestFromOrder(order);
-  if (own && own.id) return { found: true, manifest: own, courier, awb };
-  const p = await call('POST', 'manifests/print', { body: { order_ids: [Number(order.id)] }, once: true });
-  if (p.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
-  const printed = parseManifestPrint({ status: p.status, data: p.data });
-  return { found: true, manifest: printed && printed.id ? printed : null, courier, awb };
+// Ask Shiprocket for the PDF of the manifest these Shiprocket ORDER ids are on. Read-only: it never creates anything. A reply with a manifest_url means
+// the manifest exists; an error means it does not (yet). Used to notice a manifest the team created inside Shiprocket.
+async function printManifest({ orderIds }) {
+  if (isMock()) return { status: 200, data: { manifest_url: `https://mock.shiprocket.local/manifest/MOCK${orderIds[0]}.pdf` } };
+  const r = await call('POST', 'manifests/print', { body: { order_ids: orderIds.map(Number) } });
+  return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, getOrderManifest, isConfigured, isMock, authenticate, getOrderShipment, trackByAwb, createManifest, generatePickup, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };

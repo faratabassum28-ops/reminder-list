@@ -63,12 +63,18 @@ export const peopleFor = (team, kind) => team.filter((p) => isAdmin(p) || hasRol
 
 // ---------------------------------------------------------------- small pieces
 export const STAGE_NAME = { confirm: 'Confirm queue', pending: 'Pending', dispatch: 'To dispatch', dispatched: 'Dispatched', cancelled: 'Cancelled', none: 'Not in queue' };
-const STAGE_KEY = { confirm: 'stageConfirm', pending: 'stagePending', dispatch: 'stageDispatch', dispatched: 'stageDispatched', cancelled: 'stageCancelled', none: 'stageNone' };
+const STAGE_KEY = { confirm: 'stageConfirm', pending: 'stagePending', partialq: 'stagePartialq', dispatch: 'stageDispatch', dispatched: 'stageDispatched', cancelled: 'stageCancelled', none: 'stageNone' };
 export function StageTag({ stage, children }) { const { L } = useLabels(); return <span className={`sd-tag ${stage}`}>{children || (STAGE_KEY[stage] ? L(STAGE_KEY[stage]) : stage)}</span>; }
 export const PayTag = ({ o }) => {
   const { L } = useLabels();
   const paid = /^paid$/i.test(o.financialStatus || '');
-  return <span className={`sd-pay ${paid ? 'paid' : 'cod'}`}>{paid ? L('payPrepaid') : L('payCod')}</span>;
+  const risk = o.rtoRisk && (o.rtoRisk.level === 'high' || o.rtoRisk.level === 'low') ? o.rtoRisk.level : null; // Shiprocket's RTO risk; medium is not shown
+  return (
+    <>
+      <span className={`sd-pay ${paid ? 'paid' : 'cod'}`}>{paid ? L('payPrepaid') : L('payCod')}</span>
+      {risk && <span className={`sd-pay rto-${risk}`} title="RTO risk from Shiprocket">RTO RISK {risk.toUpperCase()}</span>}
+    </>
+  );
 };
 
 // The six calls an order can get, as a ladder: FU1 FU2 FU3, then Day 1 Day 2 Day 3 in Pending. A cancelled-by-silence order ends past the last rung.
@@ -149,7 +155,9 @@ export function dnpOutcome(o, conf, L = (k) => LABEL_FALLBACK[k], fu = (c) => c)
 const CHOICES = [
   ['confirm', 'actConfirm', (L) => `Customer confirmed. Moves to ${L('tabDispatch')}.`, 'good'],
   ['dnp', 'actDnp', () => 'Did not pick up. Log the WhatsApp message.', 'warn'],
+  ['confirm_wa', 'actConfirmWa', (L) => `Customer confirmed on the team WhatsApp. Moves to ${L('tabDispatch')}.`, 'good'],
   ['partial_paid', 'actPartial', (L) => `Customer paid part of the amount. Moves to ${L('tabDispatch')}.`, 'violet'],
+  ['to_ppq', 'actToPartialq', () => 'Customer will pay part of the amount. Moves to the Partial-pay queue for 3 follow-ups.', 'violet'],
   ['cancel', 'actCancel', () => 'Customer cancelled or cannot be reached. A reason is required.', 'bad'],
 ];
 
@@ -166,7 +174,7 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
   const post = (body) => api.post(`/desk/orders/${o.orderId}/action`, body);
   return (
     <Sheet title={`${L('btnUpdate')} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
+      <p className="muted">{o.name || 'No name'} · {o.stage === 'partialq' ? `Partial-pay follow-up ${o.fuNo}` : fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
       {!choice && (
         <div className="sd-choices">
           {CHOICES.map(([k, key, hint, tone]) => {
@@ -185,11 +193,30 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
           <button className="btn big good" disabled={busy} onClick={() => run(() => post({ action: 'confirm' }), () => `${o.orderName} confirmed. It is now in ${L('tabDispatch')}.`)}>Yes, {L('actConfirm').toLowerCase()}</button>
         </>
       )}
+      {choice === 'confirm_wa' && (
+        <>
+          <p>Confirmed via Team WhatsApp: {o.orderName} for {inr(o.total)}? It moves to {L('tabDispatch')}.</p>
+          <button className="btn big good" disabled={busy} onClick={() => run(() => post({ action: 'confirm', via: 'team_whatsapp' }), () => `${o.orderName} confirmed via Team WhatsApp. It is now in ${L('tabDispatch')}.`)}>Yes, confirmed via Team WhatsApp</button>
+        </>
+      )}
+      {choice === 'to_ppq' && <ToPartialqForm o={o} busy={busy} onSave={(note) => run(() => post({ action: 'to_partialq', note }), () => `${o.orderName} sent to the Partial-pay queue.`)} />}
       {choice === 'dnp' && <DnpForm o={o} conf={conf} busy={busy} onSave={(wa) => run(() => post({ action: 'dnp', whatsappShared: wa }), (r) => r.stage === 'pending' && o.stage === 'confirm' ? `${o.orderName}: no answer on ${fu('FU3')}. Moved to ${L('tabPending')}.` : r.stage === 'cancelled' ? `${o.orderName}: last follow-up got no answer. Auto-cancelled.` : `${o.orderName}: ${L('actDnp')} saved. Next: ${fu(r.stage === 'pending' ? `Day ${r.fuNo}` : `FU${r.fuNo}`)}.`)} />}
       {choice === 'cancel' && <CancelForm o={o} conf={conf} busy={busy} onSave={(reason, note) => run(() => post({ action: 'cancel', reason, note }), () => `${o.orderName} cancelled.`)} />}
       {choice === 'partial_paid' && <PartialForm o={o} conf={conf} busy={busy} onSave={(fd) => run(() => api.upload(`/desk/orders/${o.orderId}/partial`, fd), () => `${o.orderName} marked ${L('actPartial').toLowerCase()}. It is now in ${L('tabDispatch')}.`)} />}
       {choice && !start && <button className="btn ghost" disabled={busy} onClick={() => setChoice(null)}>Back</button>}
     </Sheet>
+  );
+}
+
+function ToPartialqForm({ o, busy, onSave }) {
+  const [note, setNote] = useState('');
+  return (
+    <>
+      <p>Send {o.orderName} ({inr(o.total)}) to the Partial-pay queue? It is followed up 3 times there. After the 3rd follow-up it is confirmed automatically and moves to the Dispatch queue.</p>
+      <label className="sheet-label" htmlFor="pq-note">Note (optional)</label>
+      <textarea id="pq-note" className="sd-text" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: customer will pay ₹200 by UPI tomorrow" />
+      <button className="btn big good" disabled={busy} onClick={() => onSave(note.trim())}>Send to Partial-pay queue</button>
+    </>
   );
 }
 

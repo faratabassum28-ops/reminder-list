@@ -14,7 +14,7 @@ const apply = (d, t) => ({ ...d, ...t.set });
 
 // ------------------------------------------------------------ choosing the provider at the packing slip
 test('marking the slip done stores which provider the team chose', () => {
-  const d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket', awb: 'SR1234567', courier: 'Delhivery' }));
+  const d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket' }));
   assert.equal(d.dq.step, 'manifest');
   assert.equal(d.dq.provider.name, 'shiprocket');
   assert.equal(d.dq.provider.byName, 'Rahul');
@@ -27,7 +27,7 @@ test('the slip cannot be marked done without choosing Shipway or Shiprocket', ()
 });
 
 test('the choice is case-insensitive; the log line names the provider', () => {
-  const t = P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'Shipway', awb: 'SW1234567', courier: 'Xpress' });
+  const t = P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'Shipway' });
   assert.equal(t.set.dq.provider.name, 'shipway');
   assert.match(t.entries[0].label, /Shipway/);
 });
@@ -42,9 +42,9 @@ const packed = (id, courier, provider, extra = {}) => ({ orderId: id, stage: 'di
 
 test('manifestCouriers lists each provider separately', () => {
   const docs = [packed(1, 'Delhivery', 'shipway'), packed(2, 'Delhivery', 'shiprocket'), packed(3, 'Delhivery', 'shiprocket'), packed(4, 'Bluedart', null)];
-  assert.deepEqual(P.manifestCouriers(docs, 'shiprocket'), []); // Shiprocket makes its own manifest: nothing to create here
+  assert.deepEqual(P.manifestCouriers(docs, 'shiprocket').map((c) => [c.courier, c.count]), [['Delhivery', 2]]);
   assert.deepEqual(P.manifestCouriers(docs, 'shipway').map((c) => [c.courier, c.count]), [['Bluedart', 1], ['Delhivery', 1]]); // no choice recorded = Shipway
-  assert.equal(P.manifestCouriers(docs).reduce((n, c) => n + c.count, 0), 2); // only the Shipway orders
+  assert.equal(P.manifestCouriers(docs).reduce((n, c) => n + c.count, 0), 4); // no provider asked = everything
 });
 
 test('a manifest always belongs to the provider of its order', () => {
@@ -66,7 +66,7 @@ test('groupByManifest carries the provider so the board can split the two halves
 });
 
 test('handover records the provider on the in-transit order', () => {
-  let d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket', awb: 'SR1234567', courier: 'Delhivery' }));
+  let d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket' }));
   d = apply(d, P.awbSaved(d, { awb: 'SR123456', courier: 'Delhivery' }, who));
   d = apply(d, P.manifestAssigned(d, { manifestId: 'SR-1', courier: 'Delhivery' }, who));
   d = apply(d, P.packedDone(d, {}, conf, who));
@@ -186,35 +186,35 @@ test('the service cannot be changed once the AWB is saved, or before the slip is
   assert.throws(() => P.providerChanged({ orderId: 1, stage: 'cancelled' }, { provider: 'shiprocket' }, who), (e) => e.status === 409);
 });
 
-// ------------------------------------------------------------ manifests made in Shiprocket, read back
-const { manifestFromOrder, parseManifestPrint } = require('../src/lib/shiprocketManifest');
+// ------------------------------------------------------------ manifests made inside Shiprocket (read, never created here)
+const { manifestSeen, parsePrintReply, groupRef } = require('../src/lib/shiprocketManifest');
 
-test('manifestFromOrder reads the manifest id off the shipment, else the link, else nothing', () => {
-  assert.deepEqual(manifestFromOrder({ shipments: [{ awb: 'A1', manifest_id: 5732701 }] }), { id: 'SR-5732701', url: '' });
-  assert.equal(manifestFromOrder({ shipments: { awb: 'A1', manifest_url: 'https://x/manifests/5732701.pdf' } }).id, 'SR-5732701');
-  assert.equal(manifestFromOrder({ shipments: [{ awb: 'A1', manifest_id: 0 }] }), null);
-  assert.equal(manifestFromOrder({ shipments: [{ awb: 'A1' }] }), null);
+test('a shipment already picked up / out for pickup / in transit must be on a manifest', () => {
+  for (const s of ['PICKED UP', 'Out For Pickup', 'IN TRANSIT', 'Manifest Generated', 'SHIPPED', 'DELIVERED']) assert.equal(manifestSeen(s), 'yes', s);
 });
-
-test('parseManifestPrint gives the same reference for the same manifest link, and never groups on a link without a number', () => {
-  const a = parseManifestPrint({ status: 200, data: { manifest_url: 'https://x/manifests/5732701.pdf' } });
-  const b = parseManifestPrint({ status: 200, data: { manifest_url: 'https://y/5732701.pdf' } });
-  assert.equal(a.id, 'SR-5732701'); assert.equal(a.id, b.id);
-  assert.equal(parseManifestPrint({ status: 422, data: { message: 'not manifested' } }), null);
-  assert.equal(parseManifestPrint({ status: 200, data: { manifest_url: 'https://x/m.pdf' } }).id, '');
+test('pickup scheduled is ambiguous: Shiprocket is asked to print the manifest', () => {
+  assert.equal(manifestSeen('PICKUP SCHEDULED'), 'check');
+  assert.equal(manifestSeen('Pickup Generated'), 'check');
 });
-
-test('manifestFetched saves the manifest on a packed Shiprocket order without moving it, and groups it at handover', () => {
-  const d = { orderId: 7, stage: 'dispatch', dq: { step: 'packed', provider: { name: 'shiprocket' }, awb: { awb: 'AWB7', courier: 'Delhivery' } } };
-  const t = P.manifestFetched(d, { manifestId: 'SR-5732701', url: 'https://x/5732701.pdf' }, who);
-  assert.equal(t.set.dq.step, 'packed');
-  assert.equal(t.set.dq.manifest.id, 'SR-5732701');
-  assert.equal(t.set.dq.manifest.provider, 'shiprocket');
-  assert.equal(t.set.dq.manifest.courier, 'Delhivery');
-  const again = P.manifestFetched({ ...d, dq: t.set.dq }, { manifestId: 'SR-5732701' }, who);
-  assert.deepEqual(again.entries, []); // already on it: nothing to write
-  const g = P.groupByManifest([{ orderId: 7, dq: t.set.dq }, { orderId: 8, dq: { ...t.set.dq } }]);
-  assert.equal(g.groups.length, 1); assert.equal(g.groups[0].orders.length, 2); assert.equal(g.groups[0].provider, 'shiprocket');
-  assert.throws(() => P.manifestFetched({ ...d, dq: { ...d.dq, step: 'slip' } }, { manifestId: 'X1' }, who), (e) => e.status === 409);
-  assert.throws(() => P.manifestFetched({ ...d, dq: { ...d.dq, provider: { name: 'shipway' } } }, { manifestId: 'X1' }, who), (e) => e.status === 409);
+test('new, ready to ship, cancelled, RTO and empty statuses are never treated as manifested', () => {
+  for (const s of ['NEW', 'READY TO SHIP', 'AWB ASSIGNED', 'CANCELED', 'RTO INITIATED', 'LOST', 'Pickup Exception', '']) assert.equal(manifestSeen(s), 'no', s);
+});
+test('print reply: a link means the manifest exists, an error does not', () => {
+  assert.deepEqual(parsePrintReply({ status: 200, data: { manifest_url: 'https://x/y.pdf' } }), { exists: true, url: 'https://x/y.pdf' });
+  assert.equal(parsePrintReply({ status: 422, data: { message: 'Manifest not generated' } }).exists, false);
+  assert.equal(parsePrintReply(null).exists, false);
+});
+test('one pickup day and one courier share a manifest reference at handover', () => {
+  const now = ist('2026-11-30T20:00:00');
+  assert.equal(groupRef('Delhivery Surface', '2026-11-30 10:00:00', now), 'SR-261130-DELHIVERYS');
+  assert.equal(groupRef('Delhivery Surface', '', now), 'SR-261130-DELHIVERYS');
+  assert.equal(groupRef('Shadowfax Surface', '30-11-2026', now), 'SR-261130-SHADOWFAXS');
+  assert.notEqual(groupRef('Delhivery Surface', '', now), groupRef('Shadowfax Surface', '', now));
+});
+test('an order the team manifested in Shiprocket moves to Order packed and clears the old rejection', () => {
+  const at = { dq: { step: 'manifest', provider: { name: 'shiprocket' }, awb: { awb: 'SF123456', courier: 'Shadowfax Surface' }, manifestError: { message: 'old' } } };
+  const d = apply(doc(at), P.manifestAssigned(doc(at), { manifestId: groupRef('Shadowfax Surface', '', ist('2026-11-30T20:00:00')), courier: 'Shadowfax Surface' }, { id: 'system', name: 'Shiprocket (auto)' }, ist('2026-11-30T20:00:00')));
+  assert.equal(d.dq.step, 'packed');
+  assert.equal(d.dq.manifestError, null);
+  assert.equal(d.dq.manifest.provider, 'shiprocket');
 });

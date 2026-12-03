@@ -131,7 +131,7 @@ const orderFlowSchema = new Schema({
   lastAttemptAt: Date,
   escalated: { type: Boolean, default: false },
   cancelReason: String,
-  partial: { amount: Number, at: Date, byId: String, byName: String, shopifyAt: Date, shopifyError: String },
+  partial: { amount: Number, at: Date, byId: String, byName: String },
   partialLinkSentAt: Date,
   decidedAt: Date, decidedById: String, decidedByName: String, // the first final decision (confirm / partial / cancel)
   confirmedAt: Date, // starts the 24 h dispatch plan
@@ -183,15 +183,18 @@ const FlowProof = conn.model('FlowProof', new Schema({
 const deskOrderSchema = new Schema({
   orderId: { type: Number, unique: true },
   orderAt: { type: Date, index: true }, // Shopify created time
-  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | dispatch | dispatched | cancelled
+  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | partialq | dispatch | dispatched | cancelled
   fuNo: { type: Number, default: 1 }, // 1..3 inside confirm (FU1-3) and pending (Day 1-3)
   dueAt: { type: Date, index: true },
   pendingSince: Date,
   dnpCount: { type: Number, default: 0 },
   lastDnpAt: Date,
-  confirmedAt: Date, confirmedAtFu: String, confirmedBy: String,
-  partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String,
-    shopify: { paid: Number, remaining: Number, status: String, at: Date, error: String } }, // what was pushed to Shopify (paid so far, balance due); error = last failed try
+  confirmedAt: Date, confirmedAtFu: String, confirmedBy: String, confirmedVia: String, // confirmedVia: 'team_whatsapp' | 'partialq_auto' | ''
+  // Partial-Pay queue (stage 'partialq'): worked like the hold queue, three logged follow-up calls (fuNo 1..3), then confirmed automatically
+  partialQueue: { at: Date, byName: String, byId: String, fromStage: String, fromFu: String, note: String, calls: Number, fuAt: Date, fuByName: String, fuNote: String, autoConfirmed: Boolean },
+  // Shiprocket's RTO risk for this order (High / Low), shown beside the COD tag
+  rtoRisk: { level: String, label: String, at: Date },
+  partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String },
   cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String },
   dispatch: { at: Date, byName: String, awb: String, courier: String, note: String },
   // Dispatch queue progress while stage === 'dispatch' (see lib/dispatch.js). Missing = still at the packing slip step.
@@ -205,7 +208,6 @@ const deskOrderSchema = new Schema({
     handover: { at: Date, byName: String, byId: String, manifestId: String, manifestIds: [String], manifestRef: String, dueAt: Date, late: Boolean }, // manifestIds: every photo of the manifest
     manifest: { id: String, courier: String, provider: String, url: String, at: Date, byName: String, byId: String }, // the Shipway / Shiprocket manifest this order was put on (we create it; Shipway cannot list it back)
     shipCheck: { state: String, status: String, awb: String, courier: String, at: Date }, // last answer from the shipping service for this order, shown on the Order packed card
-    query: { type: { type: String }, label: String, message: String, courier: String, at: Date, byName: String }, // a query raised on the order, today only "manifest_missing" (the order is not part of any manifest); cleared when it is found on one
     manifestError: { message: String, courier: String, at: Date, byName: String }, // Shipway refused this order for a manifest: why; cleared when a manifest later accepts it
     hold: { at: Date, byName: String, byId: String, note: String, step: String }, // set while the order is on hold (deadline paused); cleared on resume or cancel
   },
@@ -213,7 +215,7 @@ const deskOrderSchema = new Schema({
   assignee: { id: String, name: String, slot: String, at: Date, by: String, auto: Boolean },
   restoredAt: Date,
   rev: { type: Number, default: 0 }, // bumps on every change: two people cannot both act on the same card
-  log: [{ _id: false, at: Date, by: String, byId: String, action: String, stage: String, fu: String, label: String, whatsappShared: Boolean, reason: String, amount: Number }],
+  log: [{ _id: false, at: Date, by: String, byId: String, action: String, stage: String, fu: String, label: String, whatsappShared: Boolean, reason: String, amount: Number, via: String }],
 }, { timestamps: true, minimize: false });
 deskOrderSchema.index({ stage: 1, fuNo: 1, dueAt: 1 });
 deskOrderSchema.index({ 'assignee.id': 1, stage: 1 });

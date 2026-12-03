@@ -7,8 +7,8 @@ const { deferAfterHours } = require('./afterHours'); // a due time at or after 7
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
-const STAGES = ['confirm', 'pending', 'dispatch', 'dispatched', 'cancelled'];
-const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore'];
+const STAGES = ['confirm', 'pending', 'partialq', 'dispatch', 'dispatched', 'cancelled'];
+const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore', 'to_partialq', 'ppq_followup'];
 const MAX_FU = 3;
 const DUE_GRACE_MS = 60 * 1000; // a "No answer" tapped a few seconds before the timer hits zero is fine
 
@@ -101,13 +101,14 @@ function collectAmount(total, financialStatus, partial) {
 // ------------------------------------------------------------------------------------------------ labels
 const hasPartial = (d) => !!(d && d.partial && d.partial.amount > 0); // Mongoose returns {} for an unset nested object: test the amount, not the object
 // fuLabel is the fixed name ('FU1', 'Day 2') that the history and the Overview key on. Whatever an admin renames it to is applied only when showing it (fuName).
-const fuLabel = (d) => (d.stage === 'confirm' ? `FU${d.fuNo}` : d.stage === 'pending' ? `Day ${d.fuNo}` : '');
-const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
+const fuLabel = (d) => (d.stage === 'confirm' ? `FU${d.fuNo}` : d.stage === 'pending' ? `Day ${d.fuNo}` : d.stage === 'partialq' ? `PP${d.fuNo}` : '');
+const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', partialq: 'Partial-pay queue', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
 function statusLabel(d, labels) {
   const n = (k) => L.labelOf(labels, k);
   if (!d || d.stage === 'none') return n('stageNone');
   if (d.stage === 'confirm') return `${n('stageConfirm')} · ${L.fuName(labels, `FU${d.fuNo}`)}`;
   if (d.stage === 'pending') return `${n('stagePending')} · ${L.fuName(labels, `Day ${d.fuNo}`)}`;
+  if (d.stage === 'partialq') return `Partial-pay queue · FU${d.fuNo}`;
   if (d.stage === 'dispatch') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatch').toLowerCase()}` : `${n('actConfirm')} · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatched') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatched').toLowerCase()}` : n('stageDispatched');
   return n('stageCancelled');
@@ -132,6 +133,10 @@ function initialState(order, config, now = new Date()) {
 
 // ------------------------------------------------------------------------------------------------ transitions
 const isActive = (d) => d.stage === 'confirm' || d.stage === 'pending';
+// The Partial-Pay queue is worked by hand like the hold queue: three logged follow-up calls, then the order is confirmed automatically.
+// A person can still decide earlier (confirmed, partial paid, cancelled) from there.
+const canDecide = (d) => isActive(d) || d.stage === 'partialq';
+const PP_MAX = 3;
 
 // Returns { set, entries } for one person's action, or throws an error with a plain-language message.
 // doc: the current desk record. order: { total, orderId }. input: what the form sent. who: { id, name }.
@@ -170,13 +175,36 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
     };
   }
 
-  if (action === 'confirm') {
+  if (action === 'to_partialq') {
     if (!isActive(doc)) throw wrong();
-    return { set: { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: now, confirmedAtFu: fu, confirmedBy: who.name }, entries: [{ ...base, action: 'confirm', label: `Confirmed on ${shown}` }] };
+    const note = String(input.note || '').trim().slice(0, 300);
+    const partialQueue = { at: now, byName: who.name, byId: who.id, fromStage: doc.stage, fromFu: fu, note, calls: 0 };
+    return { set: { stage: 'partialq', fuNo: 1, dueAt: null, partialQueue }, entries: [{ ...base, action: 'to_partialq', label: `Sent to the Partial-pay queue from ${shown}${note ? ` · ${note}` : ''}` }] };
+  }
+
+  if (action === 'ppq_followup') {
+    if (doc.stage !== 'partialq') throw wrong();
+    const note = String(input.note || '').trim().slice(0, 300);
+    const n = doc.fuNo >= 1 && doc.fuNo <= PP_MAX ? doc.fuNo : 1;
+    const calls = ((doc.partialQueue && doc.partialQueue.calls) || 0) + 1;
+    const pq = { ...((doc.partialQueue && (doc.partialQueue.toObject ? doc.partialQueue.toObject() : doc.partialQueue)) || {}), calls, fuAt: now, fuByName: who.name, fuNote: note || null };
+    const entry = { ...base, fu: `PP${n}`, action: 'ppq_followup', label: `Partial-pay follow-up ${n} of ${PP_MAX} done${note ? ` · ${note}` : ''}` };
+    if (n < PP_MAX) return { set: { fuNo: n + 1, partialQueue: pq }, entries: [entry] };
+    // third follow-up logged: the order is confirmed automatically and goes to the Dispatch queue
+    return {
+      set: { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: now, confirmedAtFu: `PP${n}`, confirmedBy: 'System', confirmedVia: 'partialq_auto', partialQueue: { ...pq, autoConfirmed: true } },
+      entries: [entry, { at: new Date(now.getTime() + 1), by: 'System', byId: 'system', stage: 'dispatch', fu: `PP${n}`, action: 'confirm', via: 'partialq_auto', label: `Confirmed automatically after ${PP_MAX} Partial-pay follow-ups` }],
+    };
+  }
+
+  if (action === 'confirm') {
+    if (!canDecide(doc)) throw wrong();
+    const viaWa = input.via === 'team_whatsapp';
+    return { set: { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: now, confirmedAtFu: fu, confirmedBy: who.name, confirmedVia: viaWa ? 'team_whatsapp' : '' }, entries: [{ ...base, action: 'confirm', ...(viaWa ? { via: 'team_whatsapp' } : {}), label: viaWa ? `Confirmed via Team WhatsApp on ${shown}` : `Confirmed on ${shown}` }] };
   }
 
   if (action === 'partial_paid') {
-    if (!isActive(doc)) throw wrong();
+    if (!canDecide(doc)) throw wrong();
     const amount = Number(input.amount);
     if (!Number.isFinite(amount) || amount <= 0) throw httpErr(400, 'Enter how much the customer has paid');
     if (order.total != null && amount >= order.total) throw httpErr(400, `That is the whole order amount (₹${order.total}). Use Confirmed instead of Partial paid.`);
@@ -190,7 +218,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
   }
 
   if (action === 'cancel') {
-    if (!(isActive(doc) || doc.stage === 'dispatch')) throw wrong();
+    if (!(canDecide(doc) || doc.stage === 'dispatch')) throw wrong();
     const reason = String(input.reason || '').trim();
     if (reason.length < 2) throw httpErr(400, 'Enter the reason for cancelling this order');
     if (reason.length > 120) throw httpErr(400, 'Keep the cancellation reason under 120 characters');
@@ -223,7 +251,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
 // ------------------------------------------------------------------------------------------------ analytics
 // rows: [{ desk, total }] for orders placed in the window. Returns every number the Overview tab shows.
 function overviewStats(rows, now = new Date()) {
-  const stageCount = { none: 0, confirm: 0, pending: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
+  const stageCount = { none: 0, confirm: 0, pending: 0, partialq: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
   const money = { all: 0, confirmed: 0, cancelled: 0, open: 0, collected: 0, balance: 0 };
   const byFu = {}; const ensure = (k) => (byFu[k] = byFu[k] || { fu: k, confirmed: 0, partial: 0, cancelled: 0, dnp: 0, whatsappYes: 0, whatsappNo: 0 });
   ['FU1', 'FU2', 'FU3', 'Day 1', 'Day 2', 'Day 3'].forEach(ensure);
@@ -254,6 +282,7 @@ function overviewStats(rows, now = new Date()) {
         else if (e.action === 'confirm') { a.confirmed++; a.calls++; }
         else if (e.action === 'partial_paid') { a.partial++; a.calls++; }
         else if (e.action === 'cancel') { a.cancelled++; a.calls++; }
+        else if (e.action === 'ppq_followup') { a.calls++; }
         else if (e.action === 'dispatch') a.dispatched++;
       }
     }
