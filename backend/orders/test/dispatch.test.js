@@ -235,7 +235,10 @@ test('a Shiprocket order with an AWB skips the manifest step and goes to Order p
   assert.equal(P.skipsManifest(d), true);
   const n = apply(d, P.manifestSkipped(d, who));
   assert.equal(n.dq.step, 'packed'); assert.equal(P.manifestOf(n), ''); assert.equal(P.manifestError(n), null);
-  assert.equal(apply(n, P.packedDone(n, {}, conf, who)).dq.step, 'handover');
+  // Order packed is grouped by manifest now: a box with no manifest cannot be packed until its manifest is fetched
+  assert.throws(() => P.packedDone(n, {}, conf, who), /not on a manifest/);
+  const m = apply(n, P.manifestFetched(n, { manifestId: 'SR-77', courier: 'Delhivery Surface' }, who));
+  assert.equal(apply(m, P.packedDone(m, {}, conf, who)).dq.step, 'handover');
 });
 
 test('a Shipway order is never skipped past Create manifest, and a skip needs an AWB', () => {

@@ -215,6 +215,7 @@ const idsOf = (many, one) => [...new Set((Array.isArray(many) && many.length ? m
 // Pack Orders: the box is packed. The AWB and the manifest were settled in the steps before, so nothing is typed here. input: { photoIds } (photoId still works for one photo)
 function packedDone(doc, input = {}, conf, who = { id: 'system', name: 'System' }, now = new Date()) {
   if (stepOf(doc) !== 'packed' || isHeld(doc)) throw wrongStep(doc, 'packed');
+  if (!manifestOf(doc)) throw httpErr(409, `Order #${doc.orderId} is not on a manifest yet. It goes back to Create manifest, where its manifest is fetched.`);
   const known = awbOf(doc);
   const awb = cleanAwb(input.awb || known.awb);
   const photoIds = idsOf(input.photoIds, input.photoId);
