@@ -169,6 +169,22 @@ const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filt
 // Ask Shiprocket to assign a courier to an order that is in Shiprocket but has no AWB yet (status NEW). Assigning a courier is what creates the AWB, and it
 // uses wallet balance, so it is only called when the packing team presses "Packing slip done" and never repeated automatically.
 // -> { assigned: true, awb, courier, already? } | { assigned: false, message }. Login and network problems are thrown.
+// Shiprocket puts the reason for a refused assignment in different places (awb_assign_error, message, error_message...) next to a lot of counters.
+// Walk the whole answer for text under a key that sounds like an error; if there is none, show the answer itself so the reason is never hidden.
+function assignReason(d, raw) {
+  const found = [];
+  const walk = (v, key, depth) => {
+    if (depth > 6 || v == null) return;
+    if (typeof v === 'string') { if (/error|message|msg|reason|detail|status_text/i.test(key) && v.trim() && !found.includes(v.trim())) found.push(v.trim()); return; }
+    if (Array.isArray(v)) { v.forEach((x) => walk(x, key, depth + 1)); return; }
+    if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => walk(x, k, depth + 1));
+  };
+  walk(d, '', 0);
+  if (found.length) return found.join(' | ');
+  const text = clean(raw).replace(/\s+/g, ' ');
+  return text ? `no reason was given. Shiprocket answered: ${text.slice(0, 1500)}` : '';
+}
+
 const assigning = new Map(); // orderId -> promise, so a double tap does not book two couriers
 function assignAwb(orderId) {
   const key = bare(orderId);
@@ -194,7 +210,8 @@ async function doAssign(orderId) {
   const inner = d.response && d.response.data ? d.response.data : {};
   const awb = clean(inner.awb_code || inner.awb);
   if (r.status < 400 && awb) return { assigned: true, awb, courier: clean(inner.courier_name) };
-  const why = clean(inner.awb_assign_error) || detailOf(d, r.raw) || `HTTP ${r.status}`;
+  const why = assignReason(d, r.raw) || `HTTP ${r.status}`;
+  console.warn(`[shiprocket] courier/assign/awb for order ${bare(orderId)} (shipment ${ship.id}) failed: HTTP ${r.status} ${clean(r.raw).slice(0, 2000)}`);
   return { assigned: false, message: `Shiprocket could not assign a courier: ${why}. Check the weight, package size, pickup address and wallet balance in Shiprocket.` };
 }
 

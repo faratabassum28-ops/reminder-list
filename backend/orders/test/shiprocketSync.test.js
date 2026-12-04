@@ -253,3 +253,14 @@ test('assignAwb: a double tap books one courier, not two', async () => {
   assert.equal(a.awb, 'SR5'); assert.equal(b.awb, 'SR5');
   assert.equal(calls.filter((c) => c.path === 'courier/assign/awb').length, 1);
 });
+
+test('assignAwb: the reason is found wherever Shiprocket puts it, and an unreadable answer is shown in full', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77 }]), () => json({ awb_assign_status: 0, response: { data: { cash_pickups_count: 0, package_count: 1, prepaid_count: 0, pickups_count: 0, replacement_count: 0, cash_pickups: 0, courier_error_message: 'Pickup location not verified' } } })));
+  let r = await rocket.assignAwb(3327);
+  assert.match(r.message, /Pickup location not verified/);
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77 }]), () => json({ awb_assign_status: 0, response: { data: { cash_pickups_count: 0, package_count: 1, prepaid_count: 0, pickups_count: 0, replacement_count: 0, cash_pickups: 0, weird_flag: 'X-9' } } })));
+  r = await rocket.assignAwb(3327);
+  assert.match(r.message, /weird_flag/); // nothing sounded like an error, so the whole answer is shown, not cut at 160 characters
+});
