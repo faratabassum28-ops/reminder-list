@@ -116,8 +116,14 @@ export default function TicketsRaised({ onChanged }) {
       {error && <p className="error">{error}</p>}
 
       <div className="cards">
-        <div className="card card-bad"><div className="card-label">Open</div><div className="card-value">{data.rows ? data.summary.Open ?? 0 : "…"}</div></div>
-        <div className="card card-accent"><div className="card-label">In progress</div><div className="card-value">{data.rows ? data.summary["In Progress"] ?? 0 : "…"}</div></div>
+        {[["Open", "Open", "card-bad"], ["In Progress", "In progress", "card-accent"]].map(([key, label, tone]) => (
+          <button key={key} type="button" className={`card ${tone} card-filter` + (status === key ? " card-filter-active" : "")}
+            aria-pressed={status === key} title={status === key ? `Showing ${label.toLowerCase()} tickets — click to clear` : `Show only ${label.toLowerCase()} tickets`}
+            onClick={() => setStatus(status === key ? "" : key)}>
+            <div className="card-label">{label}</div>
+            <div className="card-value">{data.rows ? data.summary[key] ?? 0 : "…"}</div>
+          </button>
+        ))}
         <div className="card card-good"><div className="card-label">Resolved</div><div className="card-value">{data.rows ? data.summary.Resolved ?? 0 : "…"}</div></div>
       </div>
 
