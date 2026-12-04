@@ -493,8 +493,8 @@ async function saveDispatchConfig(body) {
 const providerClient = (provider) => (provider === 'shiprocket' ? require('./shiprocketClient') : require('./shipwayClient'));
 const deskProvider = async (orderId) => PR.providerOf(await DeskOrder.findOne({ orderId }).select('dq.provider').lean());
 
-async function liveAwb(orderId, { refresh = true } = {}) {
-  const provider = await deskProvider(orderId);
+async function liveAwb(orderId, { refresh = true, provider: forced } = {}) {
+  const provider = forced || await deskProvider(orderId); // at the packing slip the order has no saved provider yet: the one just chosen is passed in
   const client = providerClient(provider);
   if (refresh && client.isConfigured()) {
     try { await require('./shipwaySync').refreshOne(orderId, provider); } catch (e) { /* provider busy or offline: fall back to what is saved */ }
@@ -603,14 +603,46 @@ async function dispatchBoard(opts = {}) {
 }
 
 // provider: 'shipway' | 'shiprocket'. The packing team must say which one this order ships from before the slip can be marked done.
-// awb / courier: optional, only when the service had no AWB to fetch and the person typed it right away.
+// The AWB is fetched from that service right here: the slip only moves on once there is one. A Shiprocket order that is NEW with no AWB gets a courier
+// assigned (SHIPROCKET_AUTO_ASSIGN, on by default). awb / courier: optional, only when the service had none and the person typed it.
 async function dispatchSlip(user, orderId, { provider, awb, courier } = {}) {
   const chosen = DP.cleanProvider(provider);
   const { doc } = await loadForAction(orderId, user);
   const input = { provider: chosen };
-  if (awb) { input.awb = awb; input.courier = courier; await assertAwbFree(orderId, awb, chosen); }
-  const t = DP.slipDone(doc, await getDispatchConfig(), user, new Date(), input);
-  return brief(await applyTransition(doc, t));
+  let note = ''; let assigned = false;
+  if (awb) {
+    if (!String(courier || '').trim()) throw httpErr(400, 'Enter the courier name too (for example Delhivery). The manifest is made per courier.');
+    input.awb = awb; input.courier = courier; input.source = 'manual'; await assertAwbFree(orderId, awb, chosen);
+  } else if (DP.stepOf(doc) === 'slip' && !DP.isHeld(doc)) { // any other step: slipDone below gives the "wrong step" error without calling the service
+    const got = await slipAwb(orderId, chosen);
+    if (got.awb) { await assertAwbFree(orderId, got.awb, chosen); input.awb = got.awb; input.courier = got.courier; assigned = !!got.assigned; } else note = got.note;
+  }
+  let t;
+  try { t = DP.slipDone(doc, await getDispatchConfig(), user, new Date(), input); }
+  catch (e) { if (e.code === 'no_awb' && note) e.message = `${e.message} ${note}`; throw e; }
+  const out = brief(await applyTransition(doc, t));
+  return { ...out, awb: input.awb || '', courier: input.courier || '', assigned };
+}
+
+// -> { awb, courier, assigned? } | { awb: '', note }. note says why there is no AWB, in words the packing team can act on.
+// A saved answer from the service counts even when the service cannot be reached right now (liveAwb falls back to it).
+async function slipAwb(orderId, provider) {
+  const client = providerClient(provider); const label = PR.labelOf(provider);
+  let live = null; let offline = '';
+  try { live = await liveAwb(orderId, { provider }); } catch (e) { offline = `Could not reach ${label}: ${e.message}`; }
+  const ship = await ShipwayShipment.findOne({ orderId, found: true }).select('status provider').lean();
+  if (ship && (ship.provider || 'shipway') === provider && /cancel/i.test(String(ship.status || ''))) return { awb: '', note: `The shipment is cancelled in ${label}, so it will never get an AWB.` };
+  if (live && live.awb) return { awb: live.awb, courier: live.courier };
+  if (offline) return { awb: '', note: offline };
+  if (!client.isConfigured()) return { awb: '', note: `${label} is not connected on the server, so the AWB cannot be fetched. Type it instead.` };
+  if (provider !== 'shiprocket') return { awb: '', note: `${label} has no AWB for this order yet. Create the shipment in ${label}, or type the AWB.` };
+  if (!require('../config').shiprocket.autoAssign) return { awb: '', note: 'Shiprocket has the order but no AWB yet. Click Ship Now in Shiprocket and choose a courier, then try again.' };
+  try {
+    const a = await client.assignAwb(orderId);
+    if (!a.assigned) return { awb: '', note: a.message };
+    require('./shipwaySync').refreshOne(orderId, 'shiprocket').catch(() => {}); // save the new shipment so Create manifest and tracking see it
+    return { awb: a.awb, courier: a.courier, assigned: !a.already };
+  } catch (e) { return { awb: '', note: `Could not reach Shiprocket: ${e.message}` }; }
 }
 
 const awbClash = async (orderId, raw) => {

@@ -51,6 +51,10 @@ module.exports = {
     email: (env.SHIPROCKET_EMAIL || '').trim(),
     password: (env.SHIPROCKET_PASSWORD || '').trim(),
     apiBase: (env.SHIPROCKET_API_BASE || 'https://apiv2.shiprocket.in').trim().replace(/\/+$/, ''),
+    // When the packing team marks a slip done and Shiprocket has the order but no AWB yet, ask Shiprocket to assign a courier (this books the shipment and
+    // uses wallet balance). Set SHIPROCKET_AUTO_ASSIGN=0 to turn it off. SHIPROCKET_COURIER_ID forces one courier; empty = Shiprocket picks by your rules.
+    autoAssign: env.SHIPROCKET_AUTO_ASSIGN !== '0',
+    courierId: (env.SHIPROCKET_COURIER_ID || '').trim(),
     // How often to refresh tracking status (0 = only by button). Shipway and Shiprocket orders share one timer.
     syncIntervalMin: env.SHIPROCKET_SYNC_INTERVAL_MIN === undefined || env.SHIPROCKET_SYNC_INTERVAL_MIN === '' ? 10 : Math.max(0, Number(env.SHIPROCKET_SYNC_INTERVAL_MIN) || 0),
   },

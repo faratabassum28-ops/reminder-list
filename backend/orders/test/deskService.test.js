@@ -246,7 +246,7 @@ const slipOrder = (orderId) => desk(orderId, { stage: 'dispatch', fuNo: 0, dueAt
 
 test('Packing slip DONE fetches the AWB from the chosen service; with no AWB the order stays at Packing slip and nothing is saved', async () => {
   reset(); slipOrder(1); slipOrder(2);
-  await rejects(svc.dispatchSlip(packer, 1, { provider: 'shiprocket' }), 422, /stays at Packing slip/);
+  await rejects(svc.dispatchSlip(packer, 1, { provider: 'shiprocket' }), 422, /stays at .?Packing slip/);
   assert.equal(get1(1).dq.step, 'slip'); assert.equal(get1(1).dq.provider, undefined); assert.equal(get1(1).dq.awb, undefined); assert.equal((get1(1).log || []).length, 0);
   models.ShipwayShipment.docs.push({ orderId: 1, found: true, awb: 'SR1234567', carrier: 'Bluedart', provider: 'shiprocket' });
   const r = await svc.dispatchSlip(packer, 1, { provider: 'shiprocket' });

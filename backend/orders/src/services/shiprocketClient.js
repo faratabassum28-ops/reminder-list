@@ -19,7 +19,7 @@ const isConfigured = () => isMock() || !!(cfg.shiprocket.email && cfg.shiprocket
 let token = null; let tokenAt = 0; let loginInFlight = null;
 const forgetToken = () => { token = null; tokenAt = 0; };
 
-async function rawFetch(method, path, { query, body, auth = true, once = false } = {}) {
+async function rawFetch(method, path, { query, body, auth = true, once = false, what = 'manifest' } = {}) {
   const { apiBase } = cfg.shiprocket;
   const qs = query ? `?${new URLSearchParams(query).toString()}` : '';
   const url = `${apiBase}/v1/external/${path}${qs}`;
@@ -31,8 +31,8 @@ async function rawFetch(method, path, { query, body, auth = true, once = false }
   for (let attempt = 0; attempt < (once ? 1 : 3); attempt++) {
     let res;
     try { res = await fetch(url, { ...opts, signal: AbortSignal.timeout(TIMEOUT_MS) }); }
-    catch (e) { lastErr = new ShiprocketError(`Could not reach Shiprocket: ${e.message}${once ? '. Shiprocket may have created the manifest anyway: check Shiprocket before trying again.' : ''}`); if (once) throw lastErr; await sleep(1000 * (attempt + 1)); continue; }
-    if (res.status === 429 || res.status >= 500) { lastErr = new ShiprocketError(`Shiprocket is busy (HTTP ${res.status})${once ? '. Shiprocket may have created the manifest anyway: check Shiprocket before trying again.' : ''}`, { status: res.status }); if (once) throw lastErr; await sleep(2000 * (attempt + 1)); continue; }
+    catch (e) { lastErr = new ShiprocketError(`Could not reach Shiprocket: ${e.message}${once ? `. Shiprocket may have created the ${what} anyway: check Shiprocket before trying again.` : ''}`); if (once) throw lastErr; await sleep(1000 * (attempt + 1)); continue; }
+    if (res.status === 429 || res.status >= 500) { lastErr = new ShiprocketError(`Shiprocket is busy (HTTP ${res.status})${once ? `. Shiprocket may have created the ${what} anyway: check Shiprocket before trying again.` : ''}`, { status: res.status }); if (once) throw lastErr; await sleep(2000 * (attempt + 1)); continue; }
     let raw = ''; let data = null;
     if (typeof res.text === 'function') { raw = await res.text().catch(() => ''); try { data = JSON.parse(raw); } catch { data = null; } }
     else data = await res.json().catch(() => null);
@@ -166,6 +166,38 @@ async function diagnoseOrder(orderId) {
 }
 const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filter((x) => x && (x.awb || x.awb_code)).pop() : o.shipments && (o.shipments.awb || o.shipments.awb_code) ? o.shipments : null; return { channelOrderId: clean(o.channel_order_id), shiprocketId: clean(o.id), status: clean(o.status), awb: clean(sh && (sh.awb || sh.awb_code)), courier: clean(sh && sh.courier), rtoFields: require('../lib/rtoRisk').diagnose(o) }; };
 
+// Ask Shiprocket to assign a courier to an order that is in Shiprocket but has no AWB yet (status NEW). Assigning a courier is what creates the AWB, and it
+// uses wallet balance, so it is only called when the packing team presses "Packing slip done" and never repeated automatically.
+// -> { assigned: true, awb, courier, already? } | { assigned: false, message }. Login and network problems are thrown.
+const assigning = new Map(); // orderId -> promise, so a double tap does not book two couriers
+function assignAwb(orderId) {
+  const key = bare(orderId);
+  if (assigning.has(key)) return assigning.get(key);
+  const p = doAssign(orderId).finally(() => assigning.delete(key));
+  assigning.set(key, p);
+  return p;
+}
+async function doAssign(orderId) {
+  if (isMock()) { const o = mockOrder(orderId); return o ? { assigned: true, already: true, awb: o.shipments[0].awb, courier: o.shipments[0].courier } : { assigned: true, awb: `SRNEW${bare(orderId)}`, courier: 'Delhivery Surface (demo)' }; }
+  const g = await getOrderShipment(orderId);
+  if (!g.found) return { assigned: false, message: g.message || 'The order is not in Shiprocket.' };
+  const order = g.response.order; const s = simple(order);
+  if (s.awb) return { assigned: true, already: true, awb: s.awb, courier: s.courier };
+  if (/cancel/i.test(s.status)) return { assigned: false, message: 'The order is CANCELLED in Shiprocket, so it cannot get an AWB.' };
+  const list = Array.isArray(order.shipments) ? order.shipments : order.shipments ? [order.shipments] : [];
+  const ship = list.filter((x) => x && x.id).pop();
+  if (!ship) return { assigned: false, message: 'Shiprocket has no shipment for this order yet. Open it in Shiprocket and click Ship Now.' };
+  const body = { shipment_id: Number(ship.id) };
+  if (cfg.shiprocket.courierId) body.courier_id = Number(cfg.shiprocket.courierId);
+  const r = await call('POST', 'courier/assign/awb', { body, once: true, what: 'shipment' });
+  const d = r.data || {};
+  const inner = d.response && d.response.data ? d.response.data : {};
+  const awb = clean(inner.awb_code || inner.awb);
+  if (r.status < 400 && awb) return { assigned: true, awb, courier: clean(inner.courier_name) };
+  const why = clean(inner.awb_assign_error) || detailOf(d, r.raw) || `HTTP ${r.status}`;
+  return { assigned: false, message: `Shiprocket could not assign a courier: ${why}. Check the weight, package size, pickup address and wallet balance in Shiprocket.` };
+}
+
 // Create ONE manifest for these shipments (Shiprocket shipment ids). Shiprocket answers with a PDF link and no manifest id,
 // lib/shiprocketManifest.js reads the reply. Never retried automatically: creating a manifest is not safe to repeat.
 async function createManifest({ shipmentIds }) {
@@ -193,4 +225,4 @@ async function printManifest({ orderIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
