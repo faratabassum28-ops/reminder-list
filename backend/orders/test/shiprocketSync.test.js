@@ -264,3 +264,42 @@ test('assignAwb: the reason is found wherever Shiprocket puts it, and an unreada
   r = await rocket.assignAwb(3327);
   assert.match(r.message, /weird_flag/); // nothing sounded like an error, so the whole answer is shown, not cut at 160 characters
 });
+
+const DELHIVERY_REFUSAL = { awb_assign_status: 0, response: { data: { cash_pickups_count: 0, package_count: 1, packages: [{ waybill: '', payment: 'COD', status: 'Fail', remarks: ['Shipment restricted based on historical delivery outcomes.'] }], success: false, rmk: 'An internal Error has occurred' } } };
+const COURIERS = { data: { recommended_courier_company_id: 10, available_courier_companies: [
+  { courier_company_id: 30, courier_name: 'Ecom Express', rate: 90 },
+  { courier_company_id: 20, courier_name: 'Xpressbees', rate: 70 },
+  { courier_company_id: 10, courier_name: 'Delhivery Surface', rate: 80 },
+] } };
+
+test('assignAwb: when the first courier refuses the parcel, the next serviceable courier is tried and the first that works wins', async () => {
+  rocket._reset();
+  fake((u, opts) => {
+    if (u.pathname.endsWith('/auth/login')) return json({ token: 'T' });
+    if (u.pathname.endsWith('/orders')) return json({ data: [NEW_ORDER([{ id: 77 }])] });
+    if (u.pathname.includes('/courier/serviceability')) return json(COURIERS);
+    const b = JSON.parse(opts.body);
+    if (!b.courier_id || b.courier_id === 10) return json(DELHIVERY_REFUSAL);          // Shiprocket's own pick (and Delhivery by id) is refused
+    if (b.courier_id === 20) return json({ awb_assign_status: 1, response: { data: { awb_code: 'XB1', courier_name: 'Xpressbees' } } });
+    return json({}, 500);
+  });
+  const r = await rocket.assignAwb(3327);
+  assert.deepEqual([r.assigned, r.awb, r.courier], [true, 'XB1', 'Xpressbees']);
+  const ids = calls.filter((c) => c.path === 'courier/assign/awb').map((c) => c.body.courier_id);
+  assert.deepEqual(ids, [undefined, 10, 20]); // auto pick, then recommended (refused again), then cheapest of the rest; Ecom Express is never booked
+  assert.equal(calls.find((c) => c.path.startsWith('courier/serviceability')).search, '?order_id=5');
+});
+
+test('assignAwb: every courier refusing gives one message naming each courier and the real reason', async () => {
+  rocket._reset();
+  fake((u) => {
+    if (u.pathname.endsWith('/auth/login')) return json({ token: 'T' });
+    if (u.pathname.endsWith('/orders')) return json({ data: [NEW_ORDER([{ id: 77 }])] });
+    if (u.pathname.includes('/courier/serviceability')) return json(COURIERS);
+    return json(DELHIVERY_REFUSAL);
+  });
+  const r = await rocket.assignAwb(3327);
+  assert.equal(r.assigned, false);
+  assert.match(r.message, /restricted based on historical delivery outcomes/);
+  assert.match(r.message, /Xpressbees/); assert.match(r.message, /Ecom Express/);
+});
