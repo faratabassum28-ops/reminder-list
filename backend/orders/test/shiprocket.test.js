@@ -14,7 +14,7 @@ const apply = (d, t) => ({ ...d, ...t.set });
 
 // ------------------------------------------------------------ choosing the provider at the packing slip
 test('marking the slip done stores which provider the team chose', () => {
-  const d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket' }));
+  const d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket', awb: 'SR123456', courier: 'Delhivery' }));
   assert.equal(d.dq.step, 'manifest');
   assert.equal(d.dq.provider.name, 'shiprocket');
   assert.equal(d.dq.provider.byName, 'Rahul');
@@ -27,7 +27,7 @@ test('the slip cannot be marked done without choosing Shipway or Shiprocket', ()
 });
 
 test('the choice is case-insensitive; the log line names the provider', () => {
-  const t = P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'Shipway' });
+  const t = P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'Shipway', awb: 'SW123456', courier: 'Delhivery' });
   assert.equal(t.set.dq.provider.name, 'shipway');
   assert.match(t.entries[0].label, /Shipway/);
 });
@@ -66,7 +66,7 @@ test('groupByManifest carries the provider so the board can split the two halves
 });
 
 test('handover records the provider on the in-transit order', () => {
-  let d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket' }));
+  let d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket', awb: 'SR123456', courier: 'Delhivery' }));
   d = apply(d, P.awbSaved(d, { awb: 'SR123456', courier: 'Delhivery' }, who));
   d = apply(d, P.manifestAssigned(d, { manifestId: 'SR-1', courier: 'Delhivery' }, who));
   d = apply(d, P.packedDone(d, {}, conf, who));

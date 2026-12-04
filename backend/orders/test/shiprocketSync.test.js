@@ -198,3 +198,58 @@ test('sync: a tracked Shiprocket order is followed by its AWB, keeping the shipm
   assert.equal(store.get(2919).shipmentId, '55', 'order details from the first lookup are kept');
   assert.ok(!calls.some((c) => c.path === 'orders'), 'no order search was needed');
 });
+
+// ------------------------------------------------------------ assigning a courier when Shiprocket has the order but no AWB (status NEW)
+const NEW_ORDER = (shipments, status = 'NEW') => ({ id: 5, channel_order_id: '3327', status, shipments });
+const assignApi = (order, assign) => (u) => {
+  if (u.pathname.endsWith('/auth/login')) return json({ token: 'T' });
+  if (u.pathname.endsWith('/orders')) return json({ data: [order] });
+  if (u.pathname.endsWith('/courier/assign/awb')) return assign();
+  return json({ message: 'not found' }, 404);
+};
+
+test('assignAwb: a NEW order with a shipment id gets a courier and the new AWB comes back', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77, awb: '' }]), () => json({ awb_assign_status: 1, response: { data: { awb_code: 'SR9988', courier_name: 'Xpressbees' } } })));
+  const r = await rocket.assignAwb('#3327');
+  assert.deepEqual([r.assigned, r.awb, r.courier, !!r.already], [true, 'SR9988', 'Xpressbees', false]);
+  const post = calls.find((c) => c.path === 'courier/assign/awb');
+  assert.equal(post.method, 'POST'); assert.deepEqual(post.body, { shipment_id: 77 }); // no courier_id: Shiprocket picks by the account's rules
+});
+
+test('assignAwb: an order that already has an AWB is left alone (no second courier is booked)', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77, awb: 'SR1', courier: 'Delhivery' }], 'READY TO SHIP'), () => json({}, 500)));
+  const r = await rocket.assignAwb(3327);
+  assert.deepEqual([r.assigned, r.already, r.awb], [true, true, 'SR1']);
+  assert.equal(calls.some((c) => c.path === 'courier/assign/awb'), false);
+});
+
+test('assignAwb: Shiprocket refusing (wallet, weight...) is reported in words and nothing else happens', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77 }]), () => json({ awb_assign_status: 0, response: { data: { awb_assign_error: 'Insufficient wallet balance' } } })));
+  const r = await rocket.assignAwb(3327);
+  assert.equal(r.assigned, false);
+  assert.match(r.message, /Insufficient wallet balance/);
+  assert.match(r.message, /wallet balance in Shiprocket/);
+});
+
+test('assignAwb: no shipment yet, or a cancelled order, never calls the assign endpoint', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([]), () => json({}, 500)));
+  let r = await rocket.assignAwb(3327);
+  assert.equal(r.assigned, false); assert.match(r.message, /Ship Now/);
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77 }], 'CANCELED'), () => json({}, 500)));
+  r = await rocket.assignAwb(3327);
+  assert.equal(r.assigned, false); assert.match(r.message, /CANCELLED/);
+  assert.equal(calls.some((c) => c.path === 'courier/assign/awb'), false);
+});
+
+test('assignAwb: a double tap books one courier, not two', async () => {
+  rocket._reset();
+  fake(assignApi(NEW_ORDER([{ id: 77 }]), () => json({ response: { data: { awb_code: 'SR5', courier_name: 'Delhivery' } } })));
+  const [a, b] = await Promise.all([rocket.assignAwb(3327), rocket.assignAwb(3327)]);
+  assert.equal(a.awb, 'SR5'); assert.equal(b.awb, 'SR5');
+  assert.equal(calls.filter((c) => c.path === 'courier/assign/awb').length, 1);
+});

@@ -256,24 +256,22 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null); // after a choice: { provider, phase: 'fetching' | 'ok' | 'none' | 'err' | 'typed', awb, courier, msg }
   const [saving, setSaving] = useState(false);
-  const fetchAwb = async (provider) => {
-    setRes({ provider, phase: 'fetching' });
-    try {
-      const r = await api.get(`/desk/dispatch/${o.orderId}/awb`);
-      setRes({ provider, phase: r.awb ? 'ok' : 'none', awb: r.awb || '', courier: r.courier || '', connected: r.configured !== false && r.shipwayConfigured !== false });
-      notifyDesk();
-    } catch (e) { setRes({ provider, phase: 'err', msg: e.message }); }
-  };
+  // One call does it all: the server fetches the AWB from the chosen service (asking Shiprocket to assign a courier when it has none) and only then moves the
+  // order on. With no AWB the order stays at the packing slip and the reason comes back as the error.
   const choose = async (provider) => {
-    setBusy(provider);
-    try { await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider }); notifyDesk(); }
-    catch (e) { show(e.message, 'err'); if (e.status === 409) onDone(); setBusy(''); return; }
-    setBusy('');
-    fetchAwb(provider);
+    setBusy(provider); setRes({ provider, phase: 'fetching' });
+    try {
+      const r = await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider });
+      notifyDesk();
+      setRes({ provider, phase: 'ok', awb: r.awb || '', courier: r.courier || '', assigned: !!r.assigned });
+    } catch (e) {
+      if (e.status === 422) setRes({ provider, phase: 'none', msg: e.message });
+      else { setRes(null); show(e.message, 'err'); if (e.status === 409) onDone(); }
+    } finally { setBusy(''); }
   };
   const saveTyped = async (awb, courier) => {
     setSaving(true);
-    try { await api.post(`/desk/dispatch/${o.orderId}/awb`, { awb, courier }); notifyDesk(); setRes((r) => ({ ...r, phase: 'typed', awb: awb.replace(/\s/g, '').toUpperCase(), courier: courier.trim() })); }
+    try { await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider: res.provider, awb, courier }); notifyDesk(); setRes((r) => ({ ...r, phase: 'typed', awb: awb.replace(/\s/g, '').toUpperCase(), courier: courier.trim() })); }
     catch (e) { show(e.message, 'err'); } finally { setSaving(false); }
   };
   if (res) {
@@ -281,21 +279,21 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
     return (
       <Sheet title={`${o.orderName} · ${pl}`} onClose={onDone}>
         <ol className="dq-progress" aria-live="polite">
-          <li className="ok"><i>✓</i><span><b>Packing slip done</b> · {pl} chosen</span></li>
+          <li className={has ? 'ok' : working ? 'run' : 'wait'}><i>{has ? '✓' : working ? <span className="dq-spin" aria-hidden="true" /> : '⏳'}</i><span><b>{has ? 'Packing slip done' : 'Packing slip not done yet'}</b> · {pl} chosen</span></li>
           <li className={working ? 'run' : has ? 'ok' : 'wait'}>
             <i>{working ? <span className="dq-spin" aria-hidden="true" /> : has ? '✓' : '⏳'}</i>
             <span>
-              {working && <b>Fetching the AWB from {pl}…</b>}
-              {res.phase === 'ok' && <><b>AWB found</b> · {res.awb}{res.courier ? ` · ${res.courier}` : ''}</>}
+              {working && <b>Fetching the AWB from {pl}… {res.provider === 'shiprocket' ? 'If it has none, a courier is assigned for you.' : ''}</b>}
+              {res.phase === 'ok' && <><b>{res.assigned ? `Courier assigned in ${pl}` : 'AWB found'}</b> · {res.awb}{res.courier ? ` · ${res.courier}` : ''}</>}
               {res.phase === 'typed' && <><b>AWB saved</b> · {res.awb} · {res.courier}</>}
-              {res.phase === 'none' && <><b>{pl} has no AWB for this order yet.</b> {res.connected === false ? `${pl} is not connected on the server. ` : ''}Type it below, or fetch again after you create the shipment in {pl}.</>}
+              {res.phase === 'none' && <><b>No AWB from {pl} yet, so the order stays here.</b> {res.msg} Fix it in {pl} and try again, or type the AWB below.</>}
               {res.phase === 'err' && <><b>Could not reach {pl}.</b> {res.msg} Type the AWB below, or try again.</>}
             </span>
           </li>
         </ol>
         {(res.phase === 'none' || res.phase === 'err') && <>
           <AwbForm order={o} pl={pl} busy={saving} onSave={saveTyped} />
-          <button className="btn ghost" disabled={saving} onClick={() => fetchAwb(res.provider)}>↻ Fetch from {pl} again</button>
+          <button className="btn ghost" disabled={saving || !!busy} onClick={() => choose(res.provider)}>↻ Try {pl} again</button>
         </>}
         {has && <p className="muted">The order is now in {L('stepManifest')}.</p>}
         {has && <button className="btn big good" onClick={onGoNext}>{`Go to ${L('stepManifest')}`}</button>}
@@ -306,7 +304,7 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
   return (
     <Sheet title={`${L('stepSlip')} done · ${o.orderName}`} onClose={onClose}>
       <p className="muted">{o.name || 'No name'} · {inr(o.total)}</p>
-      <p className="sd-q">Which service is shipping this order? <Info>Press one. The AWB is fetched from that service straight away. If it has none yet you will be asked to type it. Your choice shows on the card from here on and decides where the manifest is made.</Info></p>
+      <p className="sd-q">Which service is shipping this order? <Info>Press one. The AWB is fetched from that service straight away (Shiprocket assigns a courier if the order has none). If there is still none you will be asked to type it, and the order stays here until you do. Your choice shows on the card from here on and decides where the manifest is made.</Info></p>
       <div className="prov-pick" role="group" aria-label="Shipping service">
         {PROVIDERS.map((p) => (
           <button key={p} className={p} style={providerStyle(p)} disabled={!!busy} onClick={() => choose(p)}>
@@ -319,8 +317,8 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
   );
 }
 
-// Several orders at once: choose the service once, every selected order gets its slip marked done, then the AWB is fetched for each from that service.
-// An order whose service has no AWB yet is still saved: its AWB is typed or fetched later on its card in Create manifest.
+// Several orders at once: choose the service once; for each order the server fetches the AWB from that service (assigning a Shiprocket courier when there is none)
+// and marks the slip done. An order that still has no AWB stays at the packing slip, with the reason shown.
 function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
   const { L } = useLabels();
   const [prog, setProg] = useState(null); // { provider, finished, rows: [{ id, name, phase: 'wait' | 'run' | 'ok' | 'none' | 'fail', awb, courier, msg }] }
@@ -330,20 +328,19 @@ function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
     for (let i = 0; i < orders.length; i++) {
       const o = orders[i];
       patch(i, { phase: 'run' });
-      try { await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider }); }
-      catch (e) { patch(i, { phase: 'fail', msg: e.message }); continue; }
-      try { const r = await api.get(`/desk/dispatch/${o.orderId}/awb`); patch(i, r.awb ? { phase: 'ok', awb: r.awb, courier: r.courier || '' } : { phase: 'none' }); }
-      catch (e) { patch(i, { phase: 'none', msg: e.message }); }
+      // The server fetches the AWB (assigning a Shiprocket courier if there is none) and moves the order on. No AWB: it stays at the packing slip (422).
+      try { const r = await api.post(`/desk/dispatch/${o.orderId}/slip`, { provider }); patch(i, { phase: 'ok', awb: r.awb, courier: r.courier || '', assigned: !!r.assigned }); }
+      catch (e) { patch(i, e.status === 422 ? { phase: 'none', msg: e.message } : { phase: 'fail', msg: e.message }); }
     }
     setProg((p) => ({ ...p, finished: true }));
     notifyDesk();
   };
   if (prog) {
     const pl = providerLabel(prog.provider); const n = (ph) => prog.rows.filter((r) => r.phase === ph).length;
-    const moved = n('ok') + n('none');
+    const moved = n('ok');
     return (
       <Sheet title={`${orders.length} orders · ${pl}`} onClose={onDone}>
-        <p aria-live="polite"><b>{prog.finished ? 'Done' : 'Working…'}</b> · {n('ok')} with AWB{n('none') ? ` · ${n('none')} waiting for an AWB` : ''}{n('fail') ? ` · ${n('fail')} failed` : ''}</p>
+        <p aria-live="polite"><b>{prog.finished ? 'Done' : 'Working…'}</b> · {n('ok')} with AWB{n('none') ? ` · ${n('none')} still without an AWB` : ''}{n('fail') ? ` · ${n('fail')} failed` : ''}</p>
         <ul className="dq-list" aria-label="Progress">
           {prog.rows.map((r) => (
             <li key={r.id}>
@@ -351,8 +348,8 @@ function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
               <span>
                 {r.phase === 'wait' && 'Waiting…'}
                 {r.phase === 'run' && <><span className="dq-spin" aria-hidden="true" /> Saving…</>}
-                {r.phase === 'ok' && `✓ AWB ${r.awb}${r.courier ? ` · ${r.courier}` : ''}`}
-                {r.phase === 'none' && `⏳ No AWB from ${pl} yet. Fetch or type it in ${L('stepManifest')}.`}
+                {r.phase === 'ok' && `✓ AWB ${r.awb}${r.courier ? ` · ${r.courier}` : ''}${r.assigned ? ' (courier assigned)' : ''}`}
+                {r.phase === 'none' && `⏳ No AWB yet, stays at ${L('stepSlip')}. ${(r.msg || '').replace(/^No AWB for order #\d+ from [^.]*\. It stays at [^.]*\.\s*/, '')}`}
                 {r.phase === 'fail' && `⚠ ${r.msg}`}
               </span>
             </li>
@@ -367,7 +364,7 @@ function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
   return (
     <Sheet title={`${L('stepSlip')} done · ${orders.length} orders`} onClose={onClose}>
       <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>{o.name || 'No name'} · {inr(o.total)}</span></li>)}</ul>
-      <p className="sd-q">Which service is shipping these {orders.length} orders? <Info>One choice for all of them. The AWB is fetched from that service for each order. An order with no AWB yet still moves on: you fetch or type its AWB at Create manifest.</Info></p>
+      <p className="sd-q">Which service is shipping these {orders.length} orders? <Info>One choice for all of them. The AWB is fetched from that service for each order; for Shiprocket, an order with no AWB gets a courier assigned. An order that still has no AWB stays at the packing slip with the reason shown.</Info></p>
       <div className="prov-pick" role="group" aria-label="Shipping service">
         {PROVIDERS.map((p) => (
           <button key={p} className={p} style={providerStyle(p)} onClick={() => run(p)}>

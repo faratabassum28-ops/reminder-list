@@ -97,7 +97,7 @@ if (fs.existsSync(dist)) {
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   const status = err.status || 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: err.message || 'Server error' });
+  res.status(status).json({ error: err.message || 'Server error', ...(status < 500 && typeof err.code === 'string' ? { code: err.code } : {}) });
 });
 
 mongoose.connect(cfg.mongoUri).then(() => {
