@@ -29,8 +29,8 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']; // 0 = Monday, a
 const hm = (t) => { const [h, m] = String(t || '12:00').split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const DQ_STAGES = [
   ['slip', 'stepSlip', 'An order enters this step the moment it is confirmed. Press DONE after the slip is printed and stuck on the box, then choose Shipway or Shiprocket. The AWB is fetched; if the service has none, the person types it.', false],
-  ['manifest', 'stepManifest', 'Counted from when the packing slip was marked done. The team creates one manifest per courier for the orders that have an AWB.', false],
-  ['packed', 'stepPacked', 'Counted from when the order was put on a manifest. DONE is one tap: the AWB and manifest are already known.', true],
+  ['manifest', 'stepManifest', 'Counted from when the Generate label step was marked done. The team creates one manifest per courier for the orders that have an AWB.', false],
+  ['packed', 'stepPacked', 'Counted from when the order was put on a manifest. DONE is one tap: the AWB and manifest are already known. No photo needed.', false],
   ['handover', 'stepHandover', 'Counted from when the order was packed. The person selects the manifest and adds a photo of it; the order then moves to In-transit orders.', true],
 ];
 
@@ -95,7 +95,7 @@ export default function DeskSettings() {
       await api.put('/desk/dispatch/config', {
         workingDays: dq.workingDays, holidays: dq.holidays.split(/[\s,]+/).filter(Boolean),
         allowManualAwb: dq.allowManualAwb,
-        stages: Object.fromEntries(Object.entries(dq.stages).map(([k, v]) => [k, { dueTime: v.dueTime, dayOffset: Number(v.dayOffset), ...(k === 'slip' ? {} : { requirePhoto: !!v.requirePhoto }) }])),
+        stages: Object.fromEntries(Object.entries(dq.stages).map(([k, v]) => [k, { dueTime: v.dueTime, dayOffset: Number(v.dayOffset), ...(k === 'handover' ? { requirePhoto: !!v.requirePhoto } : {}) }])),
       });
       notifyDesk(); window.dispatchEvent(new Event('desk-config-changed')); reload(); dqData.reload(); show('Settings saved. New timings apply to the next follow-up and to every order in the dispatch queue.');
     } catch (e) { show(e.message, 'err'); } finally { setBusy(false); }

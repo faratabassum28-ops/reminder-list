@@ -479,7 +479,7 @@ export function OrderDrawer({ orderId, onClose }) {
               <div className="sd-box">
                 <b>Dispatch queue</b>
                 {c.dq.hold && <span><b>On hold</b> since {D(c.dq.hold.at)} · {c.dq.hold.byName}{c.dq.hold.note ? ` · “${c.dq.hold.note}”` : ''}</span>}
-                {c.dq.slip && <span>Packing slip done · {c.dq.slip.byName} · {D(c.dq.slip.at)}{c.dq.slip.late ? ' · late' : ''}</span>}
+                {c.dq.slip && <span>Generate label done · {c.dq.slip.byName} · {D(c.dq.slip.at)}{c.dq.slip.late ? ' · late' : ''}</span>}
                 {c.dq.packed && <span>Packed · {c.dq.packed.byName} · {D(c.dq.packed.at)} · AWB {c.dq.packed.awb}{c.dq.packed.late ? ' · late' : ''}</span>}
                 {c.dq.packed && packedPhotos(c.dq.packed).map((id, i) => <ProofImg key={id} id={id} alt={`Photo of the package ${i + 1}`} onOpen={(src, title) => setProof({ src, title })} />)}
                 {c.dq.handover && <span>Handed over · {c.dq.handover.byName} · {D(c.dq.handover.at)}{c.dq.handover.late ? ' · late' : ''}</span>}

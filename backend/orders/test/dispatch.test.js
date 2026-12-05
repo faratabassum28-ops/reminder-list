@@ -9,7 +9,7 @@ const who = { id: 'u1', name: 'Ravi' };
 const confirmed = ist('2026-10-19T09:00:00');
 const doc = (extra = {}) => ({ orderId: 1500, stage: 'dispatch', confirmedAt: confirmed, orderAt: confirmed, ...extra });
 const apply = (d, t) => ({ ...d, ...t.set, log: [...(d.log || []), ...t.entries] });
-const slipWith = (d = doc(), awb = 'ABC12345', at) => apply(d, P.slipDone(d, conf, who, at, { provider: 'shipway', awb, courier: 'Delhivery' })); // slip done, AWB typed -> at Create manifest
+const slipWith = (d = doc(), awb = 'ABC12345', at) => apply(d, P.slipDone(d, conf, who, at, { provider: 'shipway', awb, courier: 'Delhivery' })); // slip done, AWB typed -> at Schedule pickup / Manifest
 const manifested = (d = slipWith(), at) => apply(d, P.manifestAssigned(d, { manifestId: 'm1', courier: 'Delhivery' }, who, at)); // -> at Order packed
 const packed = (d = manifested(), at) => apply(d, P.packedDone(d, {}, conf, who, at)); // -> at Order handover
 
@@ -57,7 +57,7 @@ test('settings are validated with plain messages', () => {
 });
 
 // ------------------------------------------------------------ the four steps
-test('an order confirmed before this feature existed starts at the packing slip', () => {
+test('an order confirmed before this feature existed starts at the Generate label step', () => {
   assert.equal(P.stepOf(doc()), 'slip');
   assert.equal(P.stepOf({ ...doc(), stage: 'confirm' }), null);
 });
@@ -98,20 +98,20 @@ test('a step done after its deadline is recorded as late', () => {
 
 test('steps cannot be skipped or repeated', () => {
   const d = doc();
-  assert.throws(() => P.awbSaved(d, { awb: 'ABC12345', courier: 'D' }, who), /at “Packing slip”/);
-  assert.throws(() => P.manifestAssigned(d, { manifestId: 'm' }, who), /at “Packing slip”/);
-  assert.throws(() => P.packedDone(d, {}, conf, who), /at “Packing slip”/);
+  assert.throws(() => P.awbSaved(d, { awb: 'ABC12345', courier: 'D' }, who), /at “Generate label”/);
+  assert.throws(() => P.manifestAssigned(d, { manifestId: 'm' }, who), /at “Generate label”/);
+  assert.throws(() => P.packedDone(d, {}, conf, who), /at “Generate label”/);
   assert.throws(() => P.handoverDone(d, { manifestId: 'm' }, conf, who), /not “Handover Orders”/);
   const d2 = slipWith(d);
-  assert.throws(() => P.slipDone(d2, conf, who), /at “Create manifest”/);
-  assert.throws(() => P.packedDone(d2, {}, conf, who), /at “Create manifest”, not “Pack Orders”/); // the manifest cannot be skipped
+  assert.throws(() => P.slipDone(d2, conf, who), /at “Schedule pickup \/ Manifest”/);
+  assert.throws(() => P.packedDone(d2, {}, conf, who), /at “Schedule pickup \/ Manifest”, not “Pack Orders”/); // the manifest cannot be skipped
   assert.throws(() => P.slipDone({ ...d, stage: 'cancelled' }, conf, who), /no longer in the dispatch queue/);
 });
 
 test('the slip needs an AWB: without one nothing moves and the error says no_awb; an AWB that is not valid is refused', () => {
   const d0 = doc();
   for (const input of [{ provider: 'shiprocket' }, { provider: 'shipway', awb: '' }]) {
-    assert.throws(() => P.slipDone(d0, conf, who, undefined, input), (e) => e.status === 422 && e.code === 'no_awb' && /stays at “Packing slip”/.test(e.message));
+    assert.throws(() => P.slipDone(d0, conf, who, undefined, input), (e) => e.status === 422 && e.code === 'no_awb' && /stays at “Generate label”/.test(e.message));
   }
   assert.throws(() => P.slipDone(d0, conf, who, undefined, {}), /Choose where this order ships from/); // the service must be chosen too
   assert.throws(() => P.slipDone(d0, conf, who, undefined, { provider: 'shipway', awb: 'AB 12$45', courier: 'D' }), /AWB/);
@@ -128,9 +128,10 @@ test('the slip needs an AWB: without one nothing moves and the error says no_awb
 test('Order packed needs nothing typed: the AWB comes from the earlier steps, photos are optional', () => {
   const d = manifested();
   assert.equal(P.packedDone(d, {}, conf, who).set.dq.packed.awb, 'ABC12345'); // no photo needed
-  assert.throws(() => P.packedDone(slipWith(), {}, conf, who), /at “Create manifest”/); // still waiting for its manifest
+  assert.throws(() => P.packedDone(slipWith(), {}, conf, who), /at “Schedule pickup \/ Manifest”/); // still waiting for its manifest
   const strict = P.normaliseDispatchConfig({ stages: { packed: { requirePhoto: true } } }, conf);
-  assert.throws(() => P.packedDone(d, {}, strict, who), /at least one photo/);
+  assert.equal(strict.stages.packed.requirePhoto, undefined); // a photo can never be forced at Order packed
+  assert.equal(P.packedDone(d, {}, strict, who).set.dq.packed.awb, 'ABC12345');
   assert.equal(P.packedDone(d, { photoId: 'p' }, strict, who).set.dq.packed.photoId, 'p');
 });
 
@@ -180,7 +181,7 @@ test('every step has its own deadline setting, and only Packed and Handover can 
   assert.deepEqual(conf.stages.manifest, { dueTime: '14:00', dayOffset: 0 });
   assert.equal(P.normaliseDispatchConfig({ stages: { manifest: { dueTime: '15:30', dayOffset: 1 } } }, conf).stages.manifest.dueTime, '15:30');
   assert.equal(P.normaliseDispatchConfig({ stages: { manifest: { requirePhoto: true } } }, conf).stages.manifest.requirePhoto, undefined);
-  assert.equal(P.normaliseDispatchConfig({ stages: { packed: { requirePhoto: true } } }, conf).stages.packed.requirePhoto, true);
+  assert.equal(P.normaliseDispatchConfig({ stages: { packed: { requirePhoto: true } } }, conf).stages.packed.requirePhoto, undefined);
 });
 
 // ------------------------------------------------------------ hold and resume
@@ -231,7 +232,7 @@ test('cancelling from the dispatch queue records reason and note', () => {
 // ------------------------------------------------------------ Shiprocket makes its own manifest
 test('a Shiprocket order with an AWB skips the manifest step and goes to Order packed; nothing is saved as a manifest', () => {
   const d = apply(doc(), P.slipDone(doc(), conf, who, undefined, { provider: 'shiprocket', awb: 'SR1234567', courier: 'Delhivery Surface' }));
-  assert.equal(P.eligibleForManifest(d), false); // never offered for "Create manifest" here
+  assert.equal(P.eligibleForManifest(d), false); // never offered for "Schedule pickup / Manifest" here
   assert.equal(P.skipsManifest(d), true);
   const n = apply(d, P.manifestSkipped(d, who));
   assert.equal(n.dq.step, 'packed'); assert.equal(P.manifestOf(n), ''); assert.equal(P.manifestError(n), null);
@@ -241,13 +242,13 @@ test('a Shiprocket order with an AWB skips the manifest step and goes to Order p
   assert.equal(apply(m, P.packedDone(m, {}, conf, who)).dq.step, 'handover');
 });
 
-test('a Shipway order is never skipped past Create manifest, and a skip needs an AWB', () => {
+test('a Shipway order is never skipped past Schedule pickup / Manifest, and a skip needs an AWB', () => {
   assert.equal(P.skipsManifest(slipWith()), false);
   assert.throws(() => P.manifestSkipped(slipWith(), who), /manifest is created here/);
 });
 
-// ------------------------------------------------------------ Create manifest: part of a manifest or the query "Manifest Missing"
-test('Create manifest check: found = goes ahead to Pack Orders with the manifest saved and the query closed', () => {
+// ------------------------------------------------------------ Schedule pickup / Manifest: part of a manifest or the query "Manifest Missing"
+test('Schedule pickup / Manifest check: found = goes ahead to Pack Orders with the manifest saved and the query closed', () => {
   let d = slipWith();
   d = apply(d, P.manifestMissing(d, { reason: 'none' }, who));
   assert.equal(P.queryOf(d).type, 'manifest_missing');
@@ -255,10 +256,10 @@ test('Create manifest check: found = goes ahead to Pack Orders with the manifest
   const n = apply(d, t);
   assert.equal(P.stepOf(n), 'packed'); assert.equal(P.manifestOf(n), 'SR-9001'); assert.equal(P.queryOf(n), null);
   assert.throws(() => P.manifestChecked(d, {}, who), /No manifest id/);
-  assert.throws(() => P.manifestChecked(n, { manifestId: 'x' }, who), /at “Pack Orders”/); // only from Create manifest
+  assert.throws(() => P.manifestChecked(n, { manifestId: 'x' }, who), /at “Pack Orders”/); // only from Schedule pickup / Manifest
 });
 
-test('Create manifest check: not found = stays at Create manifest with the query "Manifest Missing", raised once', () => {
+test('Schedule pickup / Manifest check: not found = stays at Schedule pickup / Manifest with the query "Manifest Missing", raised once', () => {
   const d = slipWith();
   const t = P.manifestMissing(d, { reason: 'Shiprocket has no manifest for this order' }, who);
   const n = apply(d, t);
@@ -275,21 +276,21 @@ test('a manifest the provider refused also raises "Manifest Missing", and a mani
   assert.equal(P.queryOf(apply(r, P.manifestAssigned(r, { manifestId: 'm9', courier: 'Delhivery' }, who))), null);
 });
 
-// ------------------------------------------------------------ orders that are in a later step without an AWB come back to Packing slip
-test('an order without an AWB is brought back to Packing slip from any later step', () => {
+// ------------------------------------------------------------ orders that are in a later step without an AWB come back to Generate label
+test('an order without an AWB is brought back to Generate label from any later step', () => {
   for (const step of ['manifest', 'packed', 'handover']) {
     const d = doc({ dq: { step, stepAt: confirmed, provider: { name: 'shipway' }, manifest: { id: 'm1' }, query: { type: 'manifest_missing' } } });
     assert.equal(P.awbOf(d).awb, '');
     const n = apply(d, P.movedBack(d, 'slip', 'no AWB yet', who));
     assert.equal(P.stepOf(n), 'slip'); assert.equal(P.manifestOf(n), ''); assert.equal(P.queryOf(n), null); assert.equal(n.dq.awb, null);
-    assert.match(n.log[n.log.length - 1].label, /Brought back to “Packing slip”/);
+    assert.match(n.log[n.log.length - 1].label, /Brought back to “Generate label”/);
   }
-  assert.throws(() => P.movedBack(doc(), 'slip', 'x', who), /at “Packing slip”/); // already there
+  assert.throws(() => P.movedBack(doc(), 'slip', 'x', who), /at “Generate label”/); // already there
   const held = doc({ dq: { step: 'packed', hold: { at: confirmed, note: 'n', step: 'packed' } } });
   assert.equal(apply(held, P.movedBack(held, 'slip', 'no AWB yet', who)).dq.hold.step, 'slip'); // a held order keeps its hold but at the right step
 });
 
-test('an order at Pack Orders that is on no manifest goes back to Create manifest to be checked', () => {
+test('an order at Pack Orders that is on no manifest goes back to Schedule pickup / Manifest to be checked', () => {
   const d = doc({ dq: { step: 'packed', stepAt: confirmed, provider: { name: 'shiprocket' }, awb: { awb: 'SR1234567', courier: 'Delhivery' } } });
   const n = apply(d, P.movedBack(d, 'manifest', 'not on any manifest', who));
   assert.equal(P.stepOf(n), 'manifest'); assert.equal(P.awbOf(n).awb, 'SR1234567'); // its AWB is kept

@@ -1,6 +1,6 @@
 import React from 'react';
 
-// The services an order can be booked and tracked through. The packing team picks one when the packing slip is marked done.
+// The services an order can be booked and tracked through. The packing team picks one when the Generate label step is marked done.
 // To add another service on the screen, add its key here (and in PROVIDER_META). Every picker, tab, board and badge in the
 // Dispatch queue is built from this list, so nothing else on the page needs to change.
 export const PROVIDERS = ['shipway', 'shiprocket'];

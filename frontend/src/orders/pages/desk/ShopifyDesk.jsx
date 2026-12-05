@@ -14,7 +14,7 @@ import HoldOrders from './HoldOrders.jsx';
 import PartialPayQueue from './PartialPayQueue.jsx';
 import DeskSettings from './DeskSettings.jsx';
 
-// Every desk page (Confirm, Pending, Dispatch, In transit, Partial, Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
+// Every desk page (Confirm, Pending, Dispatch, More = In transit / Partial / Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
 // This list says who may open which page; the sidebar and the routes below both follow it.
 function tabsFor(user, c, L, heldSeen) {
   const n = (v) => (v ? v : null);
@@ -25,9 +25,7 @@ function tabsFor(user, c, L, heldSeen) {
     ['partialq', L('tabPartialq'), c && n(c.partialq && c.partialq.total), ['admin', 'confirmation']],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
     ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
-    ['transit', L('tabTransit'), c && n(c.dispatched), ALL],
-    ['partial', L('tabPartial'), c && n(c.partial), ['admin', 'confirmation']],
-    ['cancelled', L('tabCancelled'), c && n(c.cancelled), ['admin', 'confirmation']],
+    ['more', 'More …', null, ALL],
     ['settings', L('tabSettings'), null, ['admin']],
   ];
   const mine = rolesOf(user);
@@ -35,6 +33,43 @@ function tabsFor(user, c, L, heldSeen) {
 }
 
 export { deskHome };
+
+// "More …" holds the three lists that are only looked up now and then: In-transit, Partial paid and Cancelled orders.
+function moreTabs(user, c, L) {
+  const n = (v) => (v ? v : null);
+  const ALL = ['admin', 'confirmation', 'packing'];
+  const all = [
+    ['transit', L('tabTransit'), c && n(c.dispatched), ALL],
+    ['partial', L('tabPartial'), c && n(c.partial), ['admin', 'confirmation']],
+    ['cancelled', L('tabCancelled'), c && n(c.cancelled), ['admin', 'confirmation']],
+  ];
+  const mine = rolesOf(user);
+  return all.filter((t) => t[3].some((r) => mine.includes(r)));
+}
+
+function More({ user, counts, L }) {
+  const subs = moreTabs(user, counts, L);
+  const allowed = new Set(subs.map((t) => t[0]));
+  const pages = { transit: <TransitOrders />, partial: <PartialPaid />, cancelled: <CancelledOrders /> };
+  const guard = (key) => (allowed.has(key) ? pages[key] : <Navigate to={`/orders/shopify-desk/more/${subs[0][0]}`} replace />);
+  return (
+    <>
+      <nav className="sd-subtabs" aria-label="More desk pages">
+        {subs.map(([key, label, count]) => (
+          <NavLink key={key} to={`/orders/shopify-desk/more/${key}`} className={({ isActive }) => (isActive ? 'on' : '')}>
+            {label}{count ? <span className="sd-count" title={`${count} orders`}>{count}</span> : null}
+          </NavLink>
+        ))}
+      </nav>
+      <Routes>
+        <Route path="transit" element={guard('transit')} />
+        <Route path="partial" element={guard('partial')} />
+        <Route path="cancelled" element={guard('cancelled')} />
+        <Route path="*" element={<Navigate to={`/orders/shopify-desk/more/${subs[0][0]}`} replace />} />
+      </Routes>
+    </>
+  );
+}
 
 function Refresh() {
   const [busy, setBusy] = useState(false);
@@ -85,9 +120,11 @@ function DeskInner() {
         <Route path="partialq" element={guard('partialq', <PartialPayQueue />)} />
         <Route path="dispatch" element={guard('dispatch', <DispatchBoard />)} />
         <Route path="hold" element={guard('hold', <HoldOrders />)} />
-        <Route path="transit" element={guard('transit', <TransitOrders />)} />
-        <Route path="partial" element={guard('partial', <PartialPaid />)} />
-        <Route path="cancelled" element={guard('cancelled', <CancelledOrders />)} />
+        <Route path="more/*" element={guard('more', <More user={user} counts={counts} L={L} />)} />
+        {/* old bookmarks to the three pages that now live under More */}
+        <Route path="transit" element={<Navigate to="/orders/shopify-desk/more/transit" replace />} />
+        <Route path="partial" element={<Navigate to="/orders/shopify-desk/more/partial" replace />} />
+        <Route path="cancelled" element={<Navigate to="/orders/shopify-desk/more/cancelled" replace />} />
         <Route path="settings" element={guard('settings', <DeskSettings />)} />
         <Route path="*" element={<Navigate to={deskHome(user)} replace />} />
       </Routes>

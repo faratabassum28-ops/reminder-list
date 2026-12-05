@@ -1,4 +1,4 @@
-// The two courier-booking providers an order can be shipped through. Chosen by the packing team when the packing slip is marked done.
+// The two courier-booking providers an order can be shipped through. Chosen by the packing team when the Generate label step is marked done.
 // Pure: no database, no network.
 const PROVIDERS = ['shipway', 'shiprocket'];
 const PROVIDER_LABEL = { shipway: 'Shipway', shiprocket: 'Shiprocket' };

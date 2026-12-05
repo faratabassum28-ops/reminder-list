@@ -86,7 +86,7 @@ test('Team performance: a two-team viewer sees their own calls AND dispatch work
   const r = T.build({ range, prev: null, users, desk: T.fromDesk(docs), flow: T.fromFlow([], []), totals: new Map(), open: [], now: at(18, 20), viewer: both });
   assert.deepEqual(r.people.map((p) => p.name), ['Meena']);
   assert.equal(r.team.calls, 1);          // her own confirmation, not Asha's
-  assert.equal(r.team.dispatchWork, 1);   // her own packing slip, not Ravi's
+  assert.equal(r.team.dispatchWork, 1);   // her own Generate label, not Ravi's
   assert.equal(r.scope.mine, true);
   assert.deepEqual(r.people[0].roles, ['confirmation', 'packing']);
   // and the same viewer with only one team sees only that team's kind of work

@@ -41,7 +41,7 @@ function parseShiprocketManifest(reply, sent, now = new Date()) {
 
 // ---------------------------------------------------------------------------- manifests made IN Shiprocket
 // The team creates the manifest inside Shiprocket (Shiprocket > Orders > Pickups & Manifests). This app does not create it: it READS Shiprocket and,
-// as soon as the order's shipment is on a manifest, moves the card from "Create manifest" to "Order packed". Pure: no network, no database.
+// as soon as the order's shipment is on a manifest, moves the card from "Schedule pickup / Manifest" to "Order packed". Pure: no network, no database.
 //
 // manifestSeen(status) answers from Shiprocket's own status text:
 //   'yes'    the shipment is past the manifest already (manifest generated, out for pickup, picked up, in transit ...): a manifest must exist

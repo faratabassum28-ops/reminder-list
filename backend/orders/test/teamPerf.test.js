@@ -298,7 +298,7 @@ test('departments rank people inside the Confirmation and Dispatch teams by scor
     doc(2, at(19, 1), [entry('Asha', 'u1', 'confirm', at(19, 2))]),                    // Asha: FU1 on time
     doc(3, at(19, 1), [entry('Boss', 'u9', 'confirm', at(19, 2))]),                    // Boss (admin) on time
     doc(4, at(19, 1), [entry('Boss', 'u9', 'confirm', at(19, 9))]),                    // Boss late
-    doc(5, at(18, 8), [], dq('Ravi', 'u2', false)),                                    // Ravi: packing slip on time
+    doc(5, at(18, 8), [], dq('Ravi', 'u2', false)),                                    // Ravi: Generate label on time
   ];
   const r = T.build({ range: day, prev: null, users, desk: T.fromDesk(docs), flow: T.fromFlow([], []), totals: new Map(), open: [], now: at(19, 12) });
   const conf = r.departments.find((d) => d.key === 'confirmation');
