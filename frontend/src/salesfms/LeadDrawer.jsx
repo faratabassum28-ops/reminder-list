@@ -90,7 +90,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
 
         <div className="ld-dr-sec">Lead</div>
         <div className="ld-dl">
-          {row("Name", l.name)}{admin && row("Phone", l.phone)}{admin && row("Email", l.email)}
+          {row("Name", l.name)}{row("Phone", l.phone)}{admin && row("Email", l.email)}
           {row("City", l.city)}{row("Profession", l.profession)}{row("Level", l.level)}{row("UTW date", l.utwDate)}
           {l.paid && row("Paid", `₹${Number(l.paidAmount || 0).toLocaleString("en-IN")}${l.payMethod ? " · " + l.payMethod : ""}${l.paidAt ? " · " + when(l.paidAt) : ""}`)}
           {l.waWelcomeAt && row("Welcome WhatsApp", "Sent " + when(l.waWelcomeAt))}
