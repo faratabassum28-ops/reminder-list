@@ -234,6 +234,59 @@ async function doAssign(orderId) {
 
 const MAX_COURIER_TRIES = 5;
 // Couriers that can take this Shiprocket order, Shiprocket's recommended one first, then cheapest first. -> [{ id, name }]
+// ---------------------------------------------------------------------------- partial payment: lower the COD amount
+// A customer paid part of a COD order up front, so the courier must only collect the balance. Shiprocket's COD amount is the order total, so we add the
+// amount already paid to the order's discount and let the total drop to (order total - paid). Only for orders that have NO AWB yet (after the AWB, edit it in Shiprocket by hand).
+// SHIPROCKET_PARTIAL_SYNC: unset = off, "dry" = build the update and return it WITHOUT sending, "live" = send it. Safe to repeat: it compares Shiprocket's total with the wanted balance first.
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const num = (...v) => { for (const x of v) { const n = Number(x); if (x !== undefined && x !== null && x !== '' && Number.isFinite(n)) return n; } return 0; };
+const syncMode = () => String(process.env.SHIPROCKET_PARTIAL_SYNC || '').trim().toLowerCase();
+
+async function setCodBalance(channelOrderId, { orderTotal, paid }) {
+  const mode = syncMode();
+  if (mode !== 'dry' && mode !== 'live') return { skipped: 'off', note: 'Set SHIPROCKET_PARTIAL_SYNC to dry or live to update Shiprocket' };
+  const want = r2(Number(orderTotal) - Number(paid));
+  if (!(Number(orderTotal) > 0) || !(Number(paid) > 0) || want < 0) return { skipped: 'bad amounts' };
+  const found = await getOrderShipment(channelOrderId);
+  if (!found.found) return { skipped: 'not in Shiprocket yet' };
+  const hit = found.response.order;
+  if (/cancel/i.test(clean(hit.status))) return { skipped: 'cancelled in Shiprocket' };
+  const info = simple(hit);
+  if (info.awb) return { skipped: 'AWB already made', manual: true, wantCod: want };
+  const sh = await call('GET', `orders/show/${encodeURIComponent(clean(hit.id))}`);
+  if (sh.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
+  const d = sh.data && (sh.data.data || sh.data);
+  if (sh.status >= 400 || !d || typeof d !== 'object') throw new ShiprocketError(`Could not read the order from Shiprocket (HTTP ${sh.status}): ${detailOf(sh.data, sh.raw) || 'empty'}`, { status: sh.status });
+  const pm = clean(d.payment_method || hit.payment_method);
+  if (!/cod|cash/i.test(pm)) return { skipped: `payment method is ${pm || 'unknown'}, not COD` };
+  const current = num(d.total, hit.total);
+  if (Math.abs(current - want) < 1) return { ok: true, unchanged: true, cod: current };
+  const extra = r2(current - want);
+  if (extra <= 0) return { skipped: `Shiprocket total ${current} is already below the balance ${want}` };
+  const items = (Array.isArray(d.products) ? d.products : Array.isArray(d.order_items) ? d.order_items : []).map((p) => ({ name: clean(p.name || p.product_name), sku: clean(p.sku || p.channel_sku || p.name), units: num(p.quantity, p.units, 1), selling_price: num(p.selling_price, p.price), discount: num(p.discount, 0), tax: num(p.tax, 0), hsn: p.hsn || '' }));
+  const sd = Array.isArray(d.shipments) ? d.shipments[0] : d.shipments;
+  const payload = {
+    order_id: clean(d.channel_order_id || hit.channel_order_id), shipment_id: sd && sd.id ? sd.id : undefined,
+    order_date: clean(d.order_date || d.created_at || hit.created_at).slice(0, 16) || undefined,
+    pickup_location: clean(d.pickup_location || (d.pickup_address_detail && d.pickup_address_detail.pickup_code) || (d.pickup_address_detail && d.pickup_address_detail.name)),
+    billing_customer_name: clean(d.billing_customer_name || d.customer_name), billing_last_name: clean(d.billing_last_name || ''),
+    billing_address: clean(d.billing_address || d.customer_address), billing_address_2: clean(d.billing_address_2 || d.customer_address_2 || ''),
+    billing_city: clean(d.billing_city || d.customer_city), billing_pincode: clean(d.billing_pincode || d.customer_pincode), billing_state: clean(d.billing_state || d.customer_state),
+    billing_country: clean(d.billing_country || d.customer_country || 'India'), billing_email: clean(d.billing_email || d.customer_email), billing_phone: clean(d.billing_phone || d.customer_phone),
+    shipping_is_billing: true, order_items: items, payment_method: 'COD',
+    shipping_charges: num(d.shipping_charges), giftwrap_charges: num(d.giftwrap_charges), transaction_charges: num(d.transaction_charges),
+    total_discount: r2(num(d.total_discount, d.discount) + extra),
+    sub_total: num(d.sub_total, items.reduce((a, i) => a + i.selling_price * i.units, 0)),
+    length: num(d.length, sd && sd.length, 10), breadth: num(d.breadth, sd && sd.breadth, 10), height: num(d.height, sd && sd.height, 10), weight: num(d.weight, sd && sd.weight, 0.5),
+  };
+  const need = ['order_id', 'order_date', 'pickup_location', 'billing_customer_name', 'billing_address', 'billing_city', 'billing_pincode', 'billing_state', 'billing_phone'].filter((k) => !payload[k]);
+  if (need.length || !items.length) throw new ShiprocketError(`Shiprocket did not give these order details, so the COD update was not sent: ${[...need, ...(items.length ? [] : ['order items'])].join(', ')}`);
+  if (mode === 'dry') return { dry: true, currentCod: current, wantCod: want, payload };
+  const u = await call('POST', 'orders/update/adhoc', { body: payload, once: true, what: 'update' });
+  if (u.status >= 400 || (u.data && u.data.status_code && Number(u.data.status_code) >= 400)) throw new ShiprocketError(`Shiprocket refused the COD update (HTTP ${u.status}): ${detailOf(u.data, u.raw) || 'no reason given'}`, { status: u.status });
+  return { ok: true, cod: want, was: current };
+}
+
 async function serviceableCouriers(shiprocketOrderId) {
   const r = await call('GET', 'courier/serviceability/', { query: { order_id: shiprocketOrderId } });
   const data = (r.data && r.data.data) || {};
@@ -273,4 +326,4 @@ async function printManifest({ orderIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };

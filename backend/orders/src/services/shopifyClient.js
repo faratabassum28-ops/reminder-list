@@ -186,9 +186,29 @@ async function recordManualPayment(gid, amount, { currencyCode, method = 'Partia
   return { ok: true, status: o && o.displayFinancialStatus, paid: o && o.totalReceivedSet && o.totalReceivedSet.shopMoney.amount, balance: o && o.totalOutstandingSet && o.totalOutstandingSet.shopMoney.amount };
 }
 
+// Current money state of one order: total, how much Shopify already holds as paid, what is outstanding, plus its note and cancelled flag.
+const PAY_STATE = `query($id: ID!) { order(id: $id) { id note cancelledAt displayFinancialStatus currencyCode totalPriceSet { shopMoney { amount currencyCode } } totalReceivedSet { shopMoney { amount } } totalOutstandingSet { shopMoney { amount } } } }`;
+async function getPayState(gid) {
+  const r = await graphql(PAY_STATE, { id: gid });
+  const o = r && r.order;
+  if (!o) throw new ShopifyError('Shopify has no order with that id');
+  const n = (x) => Number((x && x.shopMoney && x.shopMoney.amount) || 0);
+  return { total: n(o.totalPriceSet), received: n(o.totalReceivedSet), outstanding: n(o.totalOutstandingSet), status: o.displayFinancialStatus, note: o.note || '', cancelled: !!o.cancelledAt, currency: o.currencyCode };
+}
+
+// Replace the order note (needs write_orders). Works on every Shopify plan.
+const ORDER_NOTE = `mutation($input: OrderInput!) { orderUpdate(input: $input) { order { id note } userErrors { field message } } }`;
+async function setOrderNote(gid, note) {
+  const r = await graphql(ORDER_NOTE, { input: { id: gid, note: String(note || '') } });
+  const res = r && r.orderUpdate;
+  const err = res && res.userErrors && res.userErrors.length ? res.userErrors.map((e) => e.message).join('; ') : '';
+  if (err) throw new ShopifyError(`Shopify did not save the order note: ${err}`);
+  return { ok: true };
+}
+
 async function ping() {
   const data = await graphql('{ shop { name myshopifyDomain currencyCode } }');
   return { shop: data.shop, scopes: scopes() };
 }
 
-module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, recordManualPayment, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };
+module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, recordManualPayment, getPayState, setOrderNote, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };

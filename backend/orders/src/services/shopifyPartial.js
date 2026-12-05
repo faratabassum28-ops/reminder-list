@@ -16,6 +16,17 @@ function enabled() {
   return SC.isConfigured() && /(^|,)write_orders(,|$)/.test(cfg.shopify.scopes);
 }
 
+// Tell Shiprocket to collect only the balance on delivery. Never throws: a Shiprocket problem must not undo the Shopify update.
+async function toShiprocket(orderId, orderTotal, paid) {
+  try {
+    const SR = require('./shiprocketClient');
+    if (!SR.isConfigured()) return { skipped: 'Shiprocket login not set up' };
+    const r = await SR.setCodBalance(orderId, { orderTotal, paid });
+    if (r.skipped && r.skipped !== 'off') console.warn(`[partial] Shiprocket for #${orderId}: ${r.skipped}`);
+    return r;
+  } catch (e) { console.warn(`[partial] Shiprocket update for #${orderId} failed:`, e.message); return { error: e.message }; }
+}
+
 // Core: make Shopify's paid amount for this order equal `amount` (never lower it, never above the order total).
 async function push(orderId, amount, byName = '') {
   const SC = require('./shopifyClient');
@@ -29,8 +40,8 @@ async function push(orderId, amount, byName = '') {
   const add = r2(Math.min(want - received, outstanding));
   if (add > 0.009) {
     try {
-      const r = await SC.recordManualPayment(so.shopifyId, add, st.currency, 'Partial payment (website)');
-      received = r.received; outstanding = r.outstanding; status = r.status; recorded = add;
+      const r = await SC.recordManualPayment(so.shopifyId, add, { currencyCode: st.currency, method: 'Partial payment (website)' });
+      received = Number(r.paid); outstanding = Number(r.balance); status = r.status; recorded = add;
     } catch (e) {
       // Shopify only lets Shopify Plus stores record a payment of a chosen amount. Other stores: show it in the order note instead.
       if (!/Shopify Plus|Access denied for orderCreateManualPayment|mark_orders_as_paid/i.test(e.message)) throw e;
@@ -38,12 +49,14 @@ async function push(orderId, amount, byName = '') {
     }
   }
   const remaining = r2(outstanding);
+  if (mode === 'note') { try { await SC.setTeamTag(so.shopifyId, `partial-paid-${Math.round(received)}`, []); } catch (e) { console.warn(`[partial] tag for #${orderId}:`, e.message); } }
   const line = `${NOTE_MARK} ${fmt(received)} paid${byName ? ` (taken by ${byName})` : ''}, ${fmt(remaining)} to collect on delivery.`;
   const kept = String(st.note || '').split('\n').filter((l) => !l.startsWith(NOTE_MARK));
   const nextNote = [...kept, line].join('\n').trim();
   if (nextNote !== String(st.note || '').trim()) await SC.setOrderNote(so.shopifyId, nextNote);
   await ShopifyOrder.updateOne({ orderId }, { $set: mode === 'note' ? { note: nextNote } : { financialStatus: status, note: nextNote } }).catch(() => {});
-  return { paid: r2(received), remaining, status: mode === 'note' ? 'NOTE_ONLY' : status, recorded, mode };
+  const sr = await toShiprocket(orderId, st.total, received);
+  return { paid: r2(received), remaining, status: mode === 'note' ? 'NOTE_ONLY' : status, recorded, mode, shiprocket: sr };
 }
 
 // Desk order: push, then remember the result (or the error) on the order and in its history.
@@ -57,6 +70,8 @@ async function syncDesk(orderId) {
     const r = await push(orderId, d.partial.amount, d.partial.byName);
     await DeskOrder.updateOne({ orderId }, { $set: { 'partial.shopify': { paid: r.paid, remaining: r.remaining, status: r.status, at: new Date(), error: '' } } });
     if (r.recorded > 0 || r.mode === 'note') await log('shopify_partial', r.mode === 'note' ? `Shopify order note updated: ${fmt(r.paid)} paid, ${fmt(r.remaining)} remaining (this store cannot record a partial payment, so it is written in the note)` : `Shopify updated: ${fmt(r.paid)} paid, ${fmt(r.remaining)} remaining`);
+    const sr = r.shiprocket;
+    if (sr && !(sr.skipped === 'off')) await log('shiprocket_partial', sr.error ? `Shiprocket NOT updated: ${sr.error}` : sr.dry ? `Shiprocket dry run: COD would change from Rs ${sr.currentCod} to Rs ${sr.wantCod} (nothing sent)` : sr.manual ? `Shiprocket: AWB already made, change the COD amount to Rs ${sr.wantCod} in Shiprocket by hand` : sr.skipped ? `Shiprocket not changed: ${sr.skipped}` : sr.unchanged ? `Shiprocket COD already Rs ${sr.cod}` : `Shiprocket COD changed from Rs ${sr.was} to Rs ${sr.cod}`);
     return { ok: true, ...r };
   } catch (e) {
     console.warn(`[partial] Shopify update for #${orderId} failed:`, e.message);
