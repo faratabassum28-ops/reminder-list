@@ -107,6 +107,7 @@ router.post('/orders/:orderId/partial', need('confirmation'), takeFile('screensh
 
 // Admin: send every partial-paid order (and any whose last try failed) to Shopify as "paid X, Y remaining". Safe to press again.
 router.post('/partials/sync-shopify', adminOnly, wrap(async (req, res) => res.json(await svc.syncPartialsToShopify({ limit: 2000 }))));
+router.post('/orders/:orderId/partial/sync-shiprocket', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
 router.post('/orders/:orderId/partial/sync-shopify', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
 
 // ---------------------------------------------------------------- Dispatch queue (packing team + admin): Generate label -> order packed -> order handover
