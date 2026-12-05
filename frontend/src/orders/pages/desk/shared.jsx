@@ -543,4 +543,5 @@ export function usePager(total, limit, deps) {
 }
 
 // Settings page: show what the WhatsApp message will look like.
-export const DEFAULT_TEMPLATE_PREVIEW = (t) => String(t || '').replace(/\{name\}/g, 'Asha').replace(/\{order\}/g, '#1500').replace(/\{items\}/g, 'Soul Journal ×1').replace(/\{amount\}/g, '999').replace(/\{balance\}/g, '999');
+// Mirrors the server's renderTemplate (backend/orders/src/lib/desk.js): one "#" on the order number, and **bold** becomes WhatsApp's *bold*.
+export const DEFAULT_TEMPLATE_PREVIEW = (t) => String(t || '').replace(/#+\{order\}/g, '{order}').replace(/\{name\}/g, 'Asha').replace(/\{order\}/g, '#1500').replace(/\{items\}/g, 'Soul Journal ×1').replace(/\{amount\}/g, '999').replace(/\{balance\}/g, '999').replace(/\*{2,}([^*\n]+?)\*{2,}/g, '*$1*');
