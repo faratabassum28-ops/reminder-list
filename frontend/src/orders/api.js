@@ -42,8 +42,23 @@ async function request(method, path, { params, body, form, quiet401, brand } = {
   return data;
 }
 
+// Two screens asking for the same URL at the same moment (tab bar + sidebar badge + the page itself) share ONE network call.
+const inflight = new Map();
+const clone = (d) => { try { return structuredClone(d); } catch { return JSON.parse(JSON.stringify(d)); } };
+function dedupedGet(path, params) {
+  const key = `${getBrand().id}|${path}${qs(params)}`;
+  let p = inflight.get(key);
+  if (!p) {
+    p = request('GET', path, { params });
+    inflight.set(key, p);
+    const done = () => inflight.delete(key);
+    p.then(done, done);
+  }
+  return p.then(clone);
+}
+
 export const api = {
-  get: (path, params) => request('GET', path, { params }),
+  get: dedupedGet,
   post: (path, body, opts) => request('POST', path, { body, ...opts }),
   put: (path, body) => request('PUT', path, { body }),
   patch: (path, body) => request('PATCH', path, { body }),
@@ -74,16 +89,23 @@ export async function proofUrl(id) {
   return url;
 }
 
+// Last answer for every screen, kept for the whole session. Switching tabs shows it at once and refreshes it quietly in the
+// background (stale-while-revalidate), instead of an empty "Loading…" page every time. Keyed per workspace.
+const swr = new Map();
+const swrKey = (path, params) => `${getBrand().id}|${path}|${JSON.stringify(params || {})}`;
+const swrGet = (path, params) => swr.get(swrKey(path, params));
+function swrPut(path, params, data) { const k = swrKey(path, params); swr.delete(k); swr.set(k, data); if (swr.size > 150) swr.delete(swr.keys().next().value); }
+
 // Fetch on mount and whenever path/params change. Ignores out-of-order responses.
 export function useApi(path, params, enabled = true) {
-  const [state, setState] = useState({ data: null, error: null, loading: true });
+  const [state, setState] = useState(() => { const c = enabled ? swrGet(path, params) : undefined; return c ? { data: c, error: null, loading: false } : { data: null, error: null, loading: true }; });
   const key = JSON.stringify([path, params, enabled]);
   const [tick, setTick] = useState(0);
   // When the server reports newly synced data, quietly refetch in the background (no "Loading…" flash).
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    const on = () => api.get(path, params).then((data) => live && setState({ data, error: null, loading: false }), () => {});
+    const on = () => api.get(path, params).then((data) => { swrPut(path, params, data); if (live) setState({ data, error: null, loading: false }); }, () => {});
     window.addEventListener('data-updated', on);
     return () => { live = false; window.removeEventListener('data-updated', on); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,11 +115,12 @@ export function useApi(path, params, enabled = true) {
     if (!enabled) return undefined;
     let live = true;
     const id = ++seq.current; inflight.current = true; pending.current = false;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    const cached = swrGet(path, params); // show the last answer right away; the fresh one replaces it when it arrives
+    setState((s) => (cached ? { data: cached, error: null, loading: false } : { ...s, loading: true, error: null }));
     // a request that is still running is never thrown away by a refresh: the refresh waits for it and runs once it has finished
     const finish = () => { if (id !== seq.current) return; inflight.current = false; if (live && pending.current) { pending.current = false; setTick((t) => t + 1); } };
     api.get(path, params).then(
-      (data) => { if (live) setState({ data, error: null, loading: false }); finish(); },
+      (data) => { swrPut(path, params, data); if (live) setState({ data, error: null, loading: false }); finish(); },
       (error) => { if (live) setState({ data: null, error: error.message, loading: false }); finish(); }
     );
     return () => { live = false; };

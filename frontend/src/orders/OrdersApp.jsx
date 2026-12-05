@@ -34,6 +34,14 @@ const Issues = lazyRetry(() => import("./pages/Issues.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Compare = lazyRetry(() => import("./pages/Compare.jsx"));
 
+// Once the first screen is up, quietly download the other pages in the background so a click never waits for a file.
+const warmPages = () => [
+  import("./pages/Overview.jsx"), import("./pages/desk/DeskOverview.jsx"), import("./pages/desk/OrderFunnel.jsx"), import("./pages/desk/DeskOrders.jsx"),
+  import("./pages/desk/OrderAnalysis.jsx"), import("./pages/TeamDashboard.jsx"), import("./pages/courier/NdrPage.jsx"), import("./pages/courier/RtoPage.jsx"),
+  import("./pages/courier/WeightPage.jsx"), import("./pages/Trends.jsx"), import("./pages/PaymentMode.jsx"), import("./pages/Campaigns.jsx"),
+  import("./pages/Reasons.jsx"), import("./pages/Issues.jsx"), import("./pages/Settings.jsx"),
+].forEach((p) => p.catch(() => {}));
+
 const O = "/orders";
 // Third item 'sub' = an indented entry that lives under the item above it.
 const NAV = [
@@ -175,6 +183,7 @@ function Shell({ user }) {
   const [theme, setTheme] = useState(() => (localStorage.getItem("oa-theme") === "dark" ? "dark" : "light"));
   useEffect(() => { localStorage.setItem("oa-theme", theme); }, [theme]);
   const badges = useBadges();
+  useEffect(() => { const t = setTimeout(warmPages, 1500); return () => clearTimeout(t); }, []);
   const onCompare = pathname === O + "/compare"; // the Compare tab is a full-width page: no side menu
 
   const allowed = pagesFor(user); // null = admin: everything

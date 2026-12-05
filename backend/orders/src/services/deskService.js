@@ -1,7 +1,7 @@
 // Shopify Desk: reads orders from Shopify only, keeps one DeskOrder per order, and applies the rules in lib/desk.js.
 // Every change is checked against the state the person saw (rev), stamped with who did it, and appended to the order's log.
 const crypto = require('crypto');
-const { DeskOrder, DeskShot, DispatchProof, ShopifyOrder, ShipwayShipment, Setting, StaffUser } = require('../models');
+const { deskBus, DeskOrder, DeskShot, DispatchProof, ShopifyOrder, ShipwayShipment, Setting, StaffUser } = require('../models');
 const D = require('../lib/desk');
 const FN = require('../lib/funnel');
 const DP = require('../lib/dispatch');
@@ -71,11 +71,16 @@ async function staleQueue({ clear = false } = {}) {
   const r = await DeskOrder.deleteMany(filter);
   return { startFrom: conf.startFrom, count, removed: r.deletedCount || 0 };
 }
-let lastIngest = 0;
+let lastIngest = 0; let ingesting = null;
+// Runs in the background: a tab switch never waits for it. (Before, the first request every 15 s sat through a full Shopify -> desk ingest.)
+// The very first call after a server start still waits, so an empty desk is never shown.
 async function ingestIfStale(maxAgeMs = 15000) {
-  if (Date.now() - lastIngest < maxAgeMs) return;
+  if (ingesting) return lastIngest ? undefined : ingesting;
+  if (Date.now() - lastIngest < maxAgeMs) return undefined;
+  const first = !lastIngest;
   lastIngest = Date.now();
-  try { await ingest(); } catch (e) { console.warn('[desk] ingest failed:', e.message); }
+  ingesting = ingest().catch((e) => console.warn('[desk] ingest failed:', e.message)).finally(() => { ingesting = null; });
+  return first ? ingesting : undefined;
 }
 
 // ---------------------------------------------------------------- actions
@@ -268,7 +273,21 @@ async function searchIds(q) {
 // ---------------------------------------------------------------- queue tabs
 const SORT = { confirm: { dueAt: 1 }, pending: { dueAt: 1 }, todo: { confirmedAt: 1 }, done: { 'dispatch.at': -1 }, cancelled: { 'cancel.at': -1 }, partial: { 'partial.at': -1 } };
 
+// counts() is asked for by the tab bar, the sidebar badges and every list: one answer is shared for a few seconds,
+// and any write to a desk order throws it away so numbers still move the moment someone acts.
+let countsCache = null; let countsInflight = null; const COUNTS_TTL = 4000;
+let transitCache = new Map(); const TRANSIT_TTL = 8000;
+const CACHE_ON = !!deskBus; // test doubles for ../models have no write bus: then nothing is cached
+if (CACHE_ON) deskBus.on('write', () => { countsCache = null; transitCache = new Map(); });
 async function counts(now = new Date()) {
+  if (!CACHE_ON) return countsFresh(now);
+  if (countsCache && Date.now() - countsCache.at < COUNTS_TTL) return { ...countsCache.value, now };
+  if (!countsInflight) {
+    countsInflight = countsFresh(new Date()).then((v) => { countsCache = { at: Date.now(), value: v }; return v; }).finally(() => { countsInflight = null; });
+  }
+  return { ...(await countsInflight), now };
+}
+async function countsFresh(now = new Date()) {
   await ingestIfStale();
   const [agg, dueAgg] = await Promise.all([
     DeskOrder.aggregate([{ $group: { _id: { stage: '$stage', fuNo: '$fuNo' }, n: { $sum: 1 } } }]),
@@ -1007,10 +1026,23 @@ async function proofFile(id) {
 
 // ---------------------------------------------------------------- In-transit orders (handed over, tracked through Shipway)
 const TRANSIT_GROUPS = ['transit', 'ndr', 'rto', 'delivered', 'other'];
-async function transitList(opts = {}) {
+// The rows (before the chip / service / page filters) depend only on the search text, so they are kept for a few seconds:
+// changing a chip, a service or a page is then instant instead of re-reading up to 3000 orders.
+async function transitRows(q) {
+  const key = String(q || '').trim();
+  if (!CACHE_ON) return transitRowsFresh(key);
+  const hit = transitCache.get(key);
+  if (hit && Date.now() - hit.at < TRANSIT_TTL) return hit.p;
+  const p = transitRowsFresh(key);
+  transitCache.set(key, { at: Date.now(), p });
+  if (transitCache.size > 30) transitCache.delete(transitCache.keys().next().value);
+  p.catch(() => transitCache.delete(key));
+  return p;
+}
+async function transitRowsFresh(q) {
   await ingestIfStale();
   const filter = { stage: 'dispatched' };
-  const ids = await searchIds(opts.q);
+  const ids = await searchIds(q);
   if (ids) filter.orderId = { $in: ids };
   const desks = await DeskOrder.find(filter).sort({ 'dispatch.at': -1 }).limit(3000).lean();
   const orderIds = desks.map((d) => d.orderId);
@@ -1034,6 +1066,10 @@ async function transitList(opts = {}) {
       days: at ? Math.max(0, Math.floor((now - new Date(at).getTime()) / 864e5)) : null,
     };
   });
+  return rows;
+}
+async function transitList(opts = {}) {
+  const rows = await transitRows(opts.q);
   const byProv = { all: rows.length, shipway: rows.filter((r) => r.provider === 'shipway').length, shiprocket: rows.filter((r) => r.provider === 'shiprocket').length };
   const want = PR.norm(opts.provider);
   const pool = want ? rows.filter((r) => r.provider === want) : rows; // the status chips count only the chosen service
@@ -1074,6 +1110,7 @@ async function refreshTransit({ ids = null, limit = 60, minAgeMin = 0 } = {}) {
       }
     };
     await Promise.all([worker(), worker(), worker()]);
+    transitCache = new Map();
     if (authErr) throw httpErr(502, authErr.message || 'The courier service refused the login');
     return { checked, changed, failed, remaining: Math.max(0, want.length - checked) };
   } finally { transitBusy = false; }

@@ -42,7 +42,7 @@ const Order = conn.model('Order', new Schema({
 }, { minimize: false }));
 
 // Customer details and items from the Shopify Admin API, one document per order number.
-const ShopifyOrder = conn.model('ShopifyOrder', new Schema({
+const ShopifyOrder = conn.model('ShopifyOrder', (() => { const sc = new Schema({
   orderId: { type: Number, unique: true }, // the number in the name: "#1300" -> 1300 (matches Order.orderId)
   shopifyId: String, name: String,
   createdAt: Date, updatedAt: Date, cancelledAt: Date, test: Boolean,
@@ -62,7 +62,7 @@ const ShopifyOrder = conn.model('ShopifyOrder', new Schema({
   },
   attrsV: Number, // version of the marketing mapping this document was written with
   syncedAt: Date,
-}, { minimize: false }));
+}, { minimize: false }); sc.index({ createdAt: -1 }); return sc; })());
 
 // Tracking status from Shipway, one document per order number. Kept apart from Order: the sheet status and the Shipway status are shown side by side.
 const ShipwayShipment = conn.model('ShipwayShipment', new Schema({
@@ -221,6 +221,15 @@ deskOrderSchema.index({ stage: 1, fuNo: 1, dueAt: 1 });
 deskOrderSchema.index({ 'assignee.id': 1, stage: 1 });
 deskOrderSchema.index({ 'dq.awb.awb': 1 }, { sparse: true });
 deskOrderSchema.index({ 'dq.packed.awb': 1 }, { sparse: true }); // "is this AWB already on another order?"
+// list sorts used by the tabs (In transit, Dispatch, Cancelled, Partial paid): without these every tab switch scans the whole collection
+deskOrderSchema.index({ stage: 1, 'dispatch.at': -1 });
+deskOrderSchema.index({ stage: 1, confirmedAt: 1 });
+deskOrderSchema.index({ stage: 1, 'cancel.at': -1 });
+deskOrderSchema.index({ 'partial.amount': 1, 'partial.at': -1 });
+// any write to a desk order tells the service to drop its short-lived caches (counts, in-transit list)
+const deskBus = new (require('events').EventEmitter)();
+deskBus.setMaxListeners(50);
+['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndDelete', 'deleteOne', 'deleteMany', 'replaceOne', 'insertMany', 'save'].forEach((op) => deskOrderSchema.post(op, function () { deskBus.emit('write'); }));
 const DeskOrder = conn.model('DeskOrder', deskOrderSchema);
 
 // Payment screenshots (partial payments). Kept in MongoDB so they survive redeploys on hosts with a temporary disk.
@@ -265,4 +274,4 @@ shipCaseSchema.index({ type: 1, orderId: 1, status: 1 });
 shipCaseSchema.index({ type: 1, status: 1, step: 1, dueAt: 1 });
 const ShipCase = conn.model('ShipCase', shipCaseSchema);
 
-module.exports = { ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };
+module.exports = { deskBus, ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };
