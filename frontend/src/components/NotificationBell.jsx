@@ -32,7 +32,7 @@ export default function NotificationBell({ isAdmin }) {
     api.getUnreadNotifCount().then((r) => setUnread(r.count)).catch(() => {});
   };
   useEffect(loadCount, [isAdmin]);
-  usePolling(loadCount, 15000);
+  usePolling(loadCount, 30000);
 
   useEffect(() => {
     if (!open) return;

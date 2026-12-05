@@ -43,7 +43,7 @@ export default function Dashboard() {
   usePolling(() => {
     api.getSummary(range).then(setSummary).catch(() => {});
     api.getConsolidated(range).then(setPeople).catch(() => {});
-  }, 20000);
+  }, 30000);
 
   useEffect(() => {
     loadArchives();

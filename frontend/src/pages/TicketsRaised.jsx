@@ -60,7 +60,7 @@ export default function TicketsRaised({ onChanged }) {
     api.getTickets(`?${p}`).then((d) => { setData(d); setError(""); }).catch((e) => setError(e.message));
   };
   useEffect(load, [status, page, debouncedQ, dKey]);
-  usePolling(load, 8000);
+  usePolling(load, 20000);
   useEffect(() => { setPage(1); }, [status, debouncedQ, dKey]);
 
   const total = STATUS_FILTERS.reduce((n, s) => n + (data.summary?.[s] || 0), 0);

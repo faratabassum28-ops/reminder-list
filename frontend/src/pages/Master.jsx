@@ -139,7 +139,7 @@ export default function Master() {
   }, [focusId]);
   useEffect(load, [filterStatus, quick, dateFrom, dateTo, mineOnly, page, focusId, myDoer?._id, dColFilters]);
   // Everyone sees completions within seconds, no refresh needed.
-  usePolling(load, 20000);
+  usePolling(load, 30000);
 
   // Bring the linked task into view once it has loaded.
   const focusedRowId = focusId ? data.rows?.[0]?._id : null;
