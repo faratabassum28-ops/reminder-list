@@ -146,7 +146,7 @@ async function savePartial(user, orderId, { amount, notes, file }) {
     const t = D.transition(doc, 'partial_paid', { ...input, screenshotId: shot ? String(shot._id) : null }, conf, user, { total, orderId });
     const out = brief(await applyTransition(doc, t));
     tagShopify(orderId, 'partial_paid');
-    recordPartialInShopify(orderId, t.set.partial.amount);
+    recordPartialInShopify(orderId);
     return out;
   } catch (e) {
     if (shot) await DeskShot.deleteOne({ _id: shot._id }).catch(() => {});
@@ -177,20 +177,16 @@ async function tagShopify(orderId, action) {
 }
 // A partial payment is also recorded ON the Shopify order (a manual payment), so Shopify's Paid and Balance lines show it, not only a note.
 // Never blocks the team's action: the result, good or bad, is written to the order's history. Needs the write_orders scope.
-async function recordPartialInShopify(orderId, amount) {
+async function recordPartialInShopify(orderId) {
+  // Shopify (manual payment, or note + tag on Basic plan) and then Shiprocket COD balance. Logs its own result in the order's history and never throws.
   const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
   try {
-    const SC = require('./shopifyClient'); const cfg = require('../config');
-    if (!SC.isConfigured()) return;
-    if (!/(^|,)write_orders(,|$)/.test(cfg.shopify.scopes)) throw new Error('SHOPIFY_SCOPES does not include write_orders');
-    const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId currency').lean();
-    if (!so || !so.shopifyId) throw new Error('the order has no Shopify id yet');
-    const r = await SC.recordManualPayment(so.shopifyId, amount, { currencyCode: so.currency || undefined });
-    await ShopifyOrder.updateOne({ orderId }, { $set: { financialStatus: String(r.status || 'partially_paid').toLowerCase() } }).catch(() => {});
-    await log('shopify_payment', `Shopify payment recorded: ₹${amount} paid${r.balance != null ? `, balance ₹${r.balance}` : ''}`);
+    const SP = require('./shopifyPartial');
+    if (!SP.enabled()) { await log('shopify_payment_failed', 'Partial payment NOT sent to Shopify or Shiprocket: SHOPIFY_SCOPES does not include write_orders'); return; }
+    await SP.syncDesk(orderId);
   } catch (e) {
-    console.warn(`[desk] Shopify payment for #${orderId} failed:`, e.message);
-    await log('shopify_payment_failed', `Partial payment NOT recorded in Shopify (Paid / Balance unchanged): ${e.message}`);
+    console.warn(`[desk] partial sync for #${orderId} failed:`, e.message);
+    await log('shopify_payment_failed', `Partial payment NOT sent to Shopify or Shiprocket: ${e.message}`);
   }
 }
 // The team cancelled an order (the \"team-cancelled\" action): cancel it in Shipway too, straight away, so no AWB or pickup is made for it.

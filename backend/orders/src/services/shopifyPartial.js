@@ -17,11 +17,11 @@ function enabled() {
 }
 
 // Tell Shiprocket to collect only the balance on delivery. Never throws: a Shiprocket problem must not undo the Shopify update.
-async function toShiprocket(orderId, orderTotal, paid) {
+async function toShiprocket(orderId, orderTotal, paid, phone = '') {
   try {
     const SR = require('./shiprocketClient');
     if (!SR.isConfigured()) return { skipped: 'Shiprocket login not set up' };
-    const r = await SR.setCodBalance(orderId, { orderTotal, paid });
+    const r = await SR.setCodBalance(orderId, { orderTotal, paid, phone });
     if (r.skipped && r.skipped !== 'off') console.warn(`[partial] Shiprocket for #${orderId}: ${r.skipped}`);
     return r;
   } catch (e) { console.warn(`[partial] Shiprocket update for #${orderId} failed:`, e.message); return { error: e.message }; }
@@ -30,7 +30,7 @@ async function toShiprocket(orderId, orderTotal, paid) {
 // Core: make Shopify's paid amount for this order equal `amount` (never lower it, never above the order total).
 async function push(orderId, amount, byName = '') {
   const SC = require('./shopifyClient');
-  const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId').lean();
+  const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId customer address').lean();
   if (!so || !so.shopifyId) throw new Error('the order has no Shopify id yet');
   const want = r2(amount);
   if (!(want > 0)) throw new Error('no partial amount to send');
@@ -55,7 +55,7 @@ async function push(orderId, amount, byName = '') {
   const nextNote = [...kept, line].join('\n').trim();
   if (nextNote !== String(st.note || '').trim()) await SC.setOrderNote(so.shopifyId, nextNote);
   await ShopifyOrder.updateOne({ orderId }, { $set: mode === 'note' ? { note: nextNote } : { financialStatus: status, note: nextNote } }).catch(() => {});
-  const sr = await toShiprocket(orderId, st.total, received);
+  const sr = await toShiprocket(orderId, st.total, received, (so.address && so.address.phone) || (so.customer && so.customer.phone) || '');
   return { paid: r2(received), remaining, status: mode === 'note' ? 'NOTE_ONLY' : status, recorded, mode, shiprocket: sr };
 }
 
