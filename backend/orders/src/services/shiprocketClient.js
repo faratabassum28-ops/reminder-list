@@ -8,6 +8,8 @@ const TOKEN_LIFE_MS = 9 * 24 * 3600 * 1000; // Shiprocket tokens last 10 days: r
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clean = (v) => (v === undefined || v === null ? '' : String(v).trim());
 const bare = (v) => clean(v).replace(/^#/, '');
+const OK = require('../lib/orderKey');
+const chan = (orderId) => bare(OK.channelId(orderId)); // our key -> the name Shiprocket knows the order by: 1300, or 1300-C for a partial-payment replacement
 
 class ShiprocketError extends Error {
   constructor(message, { status, code } = {}) { super(message); this.name = 'ShiprocketError'; this.status = status; this.code = code; }
@@ -86,7 +88,7 @@ const mockOrder = (id) => {
 // -> { found: true, id, response: { order, track } } | { found: false, message }. Throws ShiprocketError for login, network and server problems.
 async function getOrderShipment(orderId) {
   if (isMock()) { const o = mockOrder(orderId); return o ? { found: true, id: String(orderId), response: { order: o, track: null } } : { found: false, message: 'In Shiprocket, but no AWB yet (demo)' }; }
-  const want = bare(orderId);
+  const want = chan(orderId);
   const r = await call('GET', 'orders', { query: { search: want, per_page: '25' } });
   if (r.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
   if (!r.data) throw new ShiprocketError(`Shiprocket sent an unreadable reply (HTTP ${r.status}): ${detailOf(r.data, r.raw) || 'empty'}`, { status: r.status });
@@ -142,7 +144,7 @@ const SCAN_PAGES = 6; // up to 600 of the newest orders
 
 // Everything Shiprocket says about one order number, step by step, for the Settings "Look up an order" box.
 async function diagnoseOrder(orderId) {
-  const want = bare(orderId);
+  const want = chan(orderId);
   const out = { orderId: want, search: null, scan: null, order: null, hint: '' };
   if (isMock()) { const o = mockOrder(want); out.search = { http: 200, returned: o ? 1 : 0, ids: o ? [want] : [], exact: !!o }; out.scan = { seen: 3, newest: '3001', oldest: '2999', found: !!o }; out.order = o ? simple(o) : null; out.hint = o ? '' : 'Demo mode: orders ending in 4 or 9 have no AWB.'; return out; }
   const r = await call('GET', 'orders', { query: { search: want, per_page: '25' } });
@@ -187,7 +189,7 @@ function assignReason(d, raw) {
 
 const assigning = new Map(); // orderId -> promise, so a double tap does not book two couriers
 function assignAwb(orderId) {
-  const key = bare(orderId);
+  const key = chan(orderId);
   if (assigning.has(key)) return assigning.get(key);
   const p = doAssign(orderId).finally(() => assigning.delete(key));
   assigning.set(key, p);

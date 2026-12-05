@@ -45,6 +45,7 @@ const Order = conn.model('Order', new Schema({
 const ShopifyOrder = conn.model('ShopifyOrder', (() => { const sc = new Schema({
   orderId: { type: Number, unique: true }, // the number in the name: "#1300" -> 1300 (matches Order.orderId)
   shopifyId: String, name: String,
+  replacementOf: { type: Number, default: null, index: true, sparse: true }, // "#1300-C" only: the order number it replaces (1300). Its own orderId is 1300 + 10,000,000 (see lib/orderKey.js)
   createdAt: Date, updatedAt: Date, cancelledAt: Date, test: Boolean,
   financialStatus: String, fulfillmentStatus: String, paymentGateways: [String],
   currency: String, subtotal: Number, shipping: Number, discounts: Number, total: Number,
@@ -195,7 +196,13 @@ const deskOrderSchema = new Schema({
   // Shiprocket's RTO risk for this order (High / Low), shown beside the COD tag
   rtoRisk: { level: String, label: String, at: Date },
   partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String },
-  cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String },
+  // Partial payment replacement ("-C") flow. The ORIGINAL order (#1300) is cancelled in Shopify and the team creates #1300-C for the balance.
+  //   on the original: replacedBy = { orderId, name, at }  once #1300-C has arrived from Shopify; awaiting = true until then
+  //   on the replacement: replacementOf = 1300, paidEarlier = what the customer had already paid on #1300
+  replacement: { awaiting: Boolean, expectedName: String, expectedTotal: Number, at: Date, orderId: Number, name: String, linkedAt: Date },
+  replacementOf: { type: Number, default: null, index: true, sparse: true },
+  paidEarlier: Number,
+  cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String, replaced: Boolean }, // replaced: partial-paid original whose -C twin carries on (no refund due)
   dispatch: { at: Date, byName: String, awb: String, courier: String, note: String },
   // Dispatch queue progress while stage === 'dispatch' (see lib/dispatch.js). Missing = still at the Generate label step step.
   dq: {

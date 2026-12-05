@@ -115,7 +115,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
         <div className="sd-id">
           {sel && <input type="checkbox" className="dq-pick" checked={sel.checked} onChange={sel.onToggle} aria-label={`Select ${o.orderName}`} />}
           <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
-          <PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}<ProviderBadge provider={prov} />
+          <PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}{o.replacementOf && <span className="sd-pay part" title={`Balance order of ${o.replacesName}${o.paidEarlier ? `: ${inr(o.paidEarlier)} already received there` : ''}`}>Partial -C{o.paidEarlier ? ` · ${inr(o.paidEarlier)} paid` : ''}</span>}<ProviderBadge provider={prov} />
         </div>
         <Due dueAt={o.dq.dueAt} now={now} offset={offset} />
       </header>
@@ -155,7 +155,7 @@ function HeldCard({ o, now, offset, canAct, busy, onResume, onCancel, onOpen }) 
   return (
     <article className={`sd-card dispatch dq-card held ${o.dq.provider ? `prov-${o.dq.provider}` : ''}`} aria-label={`${o.orderName}, on hold`}>
       <header>
-        <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}<ProviderBadge provider={o.dq.provider} /></div>
+        <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}{o.replacementOf && <span className="sd-pay part" title={`Balance order of ${o.replacesName}`}>Partial -C</span>}<ProviderBadge provider={o.dq.provider} /></div>
         <span className="sd-due wait" title={`On hold since ${fmtWhen(h.at)}`}>On hold {duration(Math.max(0, ms))}</span>
       </header>
       <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>

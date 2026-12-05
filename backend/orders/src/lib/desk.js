@@ -3,6 +3,7 @@
 // to dispatch (confirmed / partial paid) or cancelled. The service (services/deskService.js) applies what this returns.
 const { parseYmd } = require('./istTime');
 const L = require('./labels');
+const OK = require('./orderKey');
 const { deferAfterHours } = require('./afterHours'); // a due time at or after 7 PM IST opens at 9 AM the next day
 
 const HOUR = 3600 * 1000;
@@ -28,6 +29,9 @@ const httpErr = (status, message, extra = {}) => Object.assign(new Error(message
 const DEFAULT_CONFIG = {
   startFrom: null, confirmHours: [0, 2, 4], pendingHours: [24, 24, 24],
   cancelReasons: DEFAULT_CANCEL_REASONS, requireScreenshot: true, whatsappTemplate: DEFAULT_TEMPLATE, labels: {},
+  // true: a partial payment cancels the order and the team creates "#1300-C" in Shopify for the balance; that order enters the Dispatch queue by itself.
+  // false: the old way (the same order goes to dispatch and the paid amount is written onto it in Shopify).
+  partialReplace: true,
 };
 
 // Settings saved before pending follow-ups moved to hours kept a running total in days (1 / 2 / 3 = Day 1, Day 2, Day 3 after it moved to Pending).
@@ -61,6 +65,7 @@ function normaliseConfig(body = {}, current = DEFAULT_CONFIG) {
     next.cancelReasons = list;
   }
   if (body.requireScreenshot !== undefined) next.requireScreenshot = !!body.requireScreenshot;
+  if (body.partialReplace !== undefined) next.partialReplace = !!body.partialReplace;
   if (body.whatsappTemplate !== undefined) {
     const t = String(body.whatsappTemplate).trim();
     if (!t || t.length > 1000) throw httpErr(400, 'The WhatsApp message must be between 1 and 1000 characters');
@@ -114,6 +119,7 @@ function statusLabel(d, labels) {
   if (d.stage === 'confirm') return `${n('stageConfirm')} · ${L.fuName(labels, `FU${d.fuNo}`)}`;
   if (d.stage === 'pending') return `${n('stagePending')} · ${L.fuName(labels, `Day ${d.fuNo}`)}`;
   if (d.stage === 'partialq') return `Partial-pay queue · FU${d.fuNo}`;
+  if (d.stage === 'dispatch' && d.replacementOf) return `Auto-confirmed (${OK.suffixOf(d.orderId) || '-C'}) · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatch') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatch').toLowerCase()}` : `${n('actConfirm')} · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatched') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatched').toLowerCase()}` : n('stageDispatched');
   return n('stageCancelled');
@@ -128,6 +134,20 @@ function initialState(order, config, now = new Date()) {
       orderId: order.orderId, orderAt, stage: 'cancelled', fuNo: 0, dueAt: null,
       cancel: { reason: 'Cancelled in Shopify', note: '', at: new Date(order.cancelledAt), byName: 'Shopify', auto: true, fromStage: 'confirm' },
       log: [{ at: now, by: 'Shopify', action: 'shopify_cancel', stage: 'confirm', fu: '', label: 'Order was cancelled in Shopify' }],
+    };
+  }
+  // "#1300-C": the order the team creates after a partial payment on #1300. The customer was already spoken to and has paid part,
+  // so it skips the confirm queue completely: confirmed on arrival and straight at the first Dispatch step (Generate label / packing slip).
+  if (order.replacementOf) {
+    const name = order.name || OK.displayName(order.orderId);
+    return {
+      orderId: order.orderId, orderAt, stage: 'dispatch', fuNo: 0, dueAt: null,
+      confirmedAt: now, confirmedAtFu: 'Partial -C', confirmedBy: 'System', confirmedVia: 'partial_c',
+      replacementOf: order.replacementOf,
+      log: [
+        { at: now, by: 'System', byId: 'system', action: 'enter_queue', stage: 'dispatch', fu: '', label: `${name} replaces #${order.replacementOf} (partial payment): entered the Dispatch queue`, via: 'partial_c' },
+        { at: new Date(now.getTime() + 1), by: 'System', byId: 'system', action: 'confirm', stage: 'dispatch', fu: '', label: `Confirmed automatically (${name} is the balance order of #${order.replacementOf})`, via: 'partial_c' },
+      ],
     };
   }
   return {
@@ -216,6 +236,21 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
     const notes = String(input.notes || '').trim().slice(0, 500);
     if (config.requireScreenshot && !input.screenshotId) throw httpErr(400, 'Attach the payment screenshot');
     const partial = { amount: rupees(amount), balance: order.total != null ? rupees(order.total - amount) : null, notes, screenshotId: input.screenshotId || null, at: now, byName: who.name, fromFu: fu };
+    if (config.partialReplace !== false && order.orderId != null) {
+      // The team now cancels this order in Shopify and creates its "-C" twin for the balance. This order leaves every queue at once, so nobody
+      // can make a packing slip for an order that is about to be cancelled. The twin arrives from Shopify and enters Dispatch by itself.
+      const next = OK.displayName(OK.replacementIdFor(order.orderId, OK.replacementNo(order.orderId) + 1));
+      const orderName = OK.displayName(order.orderId);
+      const bal = partial.balance != null ? ` for ₹${partial.balance}` : '';
+      return {
+        set: {
+          stage: 'cancelled', fuNo: 0, dueAt: null, partial,
+          replacement: { awaiting: true, expectedName: next, expectedTotal: partial.balance, at: now },
+          cancel: { reason: `Partial payment: replaced by ${next}`, note: '', at: now, byName: who.name, auto: false, fromStage: doc.stage, replaced: true },
+        },
+        entries: [{ ...base, action: 'partial_paid', amount: partial.amount, label: `Partial paid on ${shown}: ₹${partial.amount} received${partial.balance != null ? `, ₹${partial.balance} to collect` : ''}${notes ? ` · ${notes}` : ''}. Next: cancel ${orderName} in Shopify and create ${next}${bal}` }],
+      };
+    }
     return {
       set: { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: now, confirmedAtFu: fu, confirmedBy: who.name, partial },
       entries: [{ ...base, action: 'partial_paid', amount: partial.amount, label: `Partial paid on ${shown}: ₹${partial.amount} received${partial.balance != null ? `, ₹${partial.balance} to collect` : ''}${notes ? ` · ${notes}` : ''}` }],
@@ -248,7 +283,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
   // restore (admin only; the route enforces that): undo a cancellation and start the confirm queue again at FU1
   if (doc.stage !== 'cancelled') throw wrong();
   return {
-    set: { stage: 'confirm', fuNo: 1, dueAt: deferAfterHours(now), cancel: null, partial: null, pendingSince: null, restoredAt: now },
+    set: { stage: 'confirm', fuNo: 1, dueAt: deferAfterHours(now), cancel: null, partial: null, replacement: null, pendingSince: null, restoredAt: now },
     entries: [{ ...base, action: 'restore', stage: 'cancelled', label: `Restored to the confirm queue (${L.fuName(config.labels, 'FU1')})` }],
   };
 }
@@ -264,11 +299,13 @@ function overviewStats(rows, now = new Date()) {
   let decided = 0; let decideMs = 0; let dueNow = 0; let overdue = 0; let confirmedNow = 0; let totalOrders = 0; let partialCount = 0;
   const agent = (n) => { if (!agents.has(n)) agents.set(n, { name: n, calls: 0, confirmed: 0, partial: 0, cancelled: 0, dnp: 0, dispatched: 0 }); return agents.get(n); };
   for (const { desk: d, total } of rows) {
-    totalOrders++;
-    const t = total || 0; money.all += t;
+    const replaced = !!(d && d.stage === 'cancelled' && d.cancel && d.cancel.replaced); // partial-paid original: its "-C" twin is the order that counts, so it is not counted twice
+    if (!replaced) totalOrders++;
+    const t = total || 0; if (!replaced) money.all += t;
     if (!d) { stageCount.none++; continue; }
-    stageCount[d.stage] = (stageCount[d.stage] || 0) + 1;
-    if (d.stage === 'cancelled') { money.cancelled += t; const c = d.cancel || {}; if (c.auto) autoCancelled++; else manualCancelled++; const r = c.reason || 'No reason'; reasons.set(r, (reasons.get(r) || { reason: r, count: 0, value: 0 })); reasons.get(r).count++; reasons.get(r).value += t; }
+    if (!replaced) stageCount[d.stage] = (stageCount[d.stage] || 0) + 1;
+    if (replaced) { /* counted through its -C twin */ }
+    else if (d.stage === 'cancelled') { money.cancelled += t; const c = d.cancel || {}; if (c.auto) autoCancelled++; else manualCancelled++; const r = c.reason || 'No reason'; reasons.set(r, (reasons.get(r) || { reason: r, count: 0, value: 0 })); reasons.get(r).count++; reasons.get(r).value += t; }
     else if (d.stage === 'dispatch' || d.stage === 'dispatched') { money.confirmed += t; confirmedNow++; }
     else money.open += t;
     if (hasPartial(d)) { partialCount++; money.collected += d.partial.amount || 0; if (d.stage !== 'cancelled') money.balance += d.partial.balance || 0; }
