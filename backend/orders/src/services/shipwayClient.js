@@ -59,7 +59,8 @@ async function authenticate() {
 
 const idsFor = (orderId) => {
   const fmt = cfg.shipway.orderIdFormat;
-  const num = String(orderId); const hash = `#${orderId}`;
+  const chanId = require('../lib/orderKey').channelId(orderId); // 1300, or 1300-C for a partial-payment replacement
+  const num = chanId; const hash = `#${chanId}`;
   if (fmt === 'number') return [num];
   if (fmt === 'hash') return [hash];
   return preferred === 'hash' ? [hash, num] : [num, hash];

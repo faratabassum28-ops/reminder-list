@@ -20,10 +20,10 @@ export function PartialPaid() {
   const s = data && data.sums;
   return (
     <section>
-      <p className="sd-hint">Orders where the customer paid part of the amount up front. They also sit in the Dispatch queue with the balance to collect.</p>
+      <p className="sd-hint">Orders where the customer paid part of the amount up front. The order is cancelled in Shopify and re-created as “-C” for the balance (for example #1300 becomes #1300-C). The “-C” order confirms itself and goes straight to the packing slip step in Dispatch.</p>
       <div className="sd-stats">
         <Stat label="Partial paid orders" value={s ? s.orders : '–'} tone="violet" />
-        <Stat label="Received so far" value={s ? inr(s.collected) : '–'} tone="good" sub="Excludes cancelled orders" />
+        <Stat label="Received so far" value={s ? inr(s.collected) : '–'} tone="good" sub="Includes orders replaced by a -C order" />
         <Stat label="Balance still to collect" value={s ? inr(s.balance) : '–'} tone="warn" sub="Courier collects on delivery" />
       </div>
       <div className="filters"><Search q={q} setQ={setQ} /></div>
@@ -35,7 +35,7 @@ export function PartialPaid() {
               <tr key={o.orderId} className={`click ${o.stage === 'cancelled' ? 'cancelled' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                 <td><b>{o.orderName}</b></td>
                 <td>{o.name || 'No name'}<div className="muted">{fmtPhone(o.phone)}</div></td>
-                <td><StageTag stage={o.stage}>{o.stage === 'cancelled' ? 'Cancelled' : o.stage === 'dispatched' ? 'Dispatched' : 'To dispatch'}</StageTag>{o.refundDue && <div className="bad-text">refund {inr(o.partial.amount)}</div>}</td>
+                <td>{o.replacement ? (o.replacement.awaiting ? <><StageTag stage="pending">Create {o.replacement.expectedName || '-C order'}</StageTag><div className="muted">in Shopify, total {inr(o.replacement.expectedTotal)}</div></> : <><StageTag stage="dispatch">Replaced by {o.replacement.name}</StageTag></>) : <StageTag stage={o.stage}>{o.stage === 'cancelled' ? 'Cancelled' : o.stage === 'dispatched' ? 'Dispatched' : 'To dispatch'}</StageTag>}{o.refundDue && <div className="bad-text">refund {inr(o.partial.amount)}</div>}</td>
                 <td className="num">{inr(o.total)}</td>
                 <td className="num good-text">{inr(o.partial.amount)}</td>
                 <td className="num">{inr(o.partial.balance)}</td>

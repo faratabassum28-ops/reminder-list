@@ -152,11 +152,13 @@ export function dnpOutcome(o, conf, L = (k) => LABEL_FALLBACK[k], fu = (c) => c)
 }
 
 // ---------------------------------------------------------------- update-status sheet: choose an outcome, fill its form, save
+// "#1300" -> "#1300-C", "#1300-C" -> "#1300-C2": the name the team gives the balance order in Shopify (same rule as the server, lib/orderKey.js)
+export const nextCName = (name) => { const m = String(name || '').match(/^(.*?)(?:-C(\d*))?$/); return m && m[2] !== undefined && /-C\d*$/.test(String(name)) ? `${m[1]}-C${(Number(m[2] || 1) + 1)}` : `${name}-C`; };
 const CHOICES = [
   ['confirm', 'actConfirm', (L) => `Customer confirmed. Moves to ${L('tabDispatch')}.`, 'good'],
   ['dnp', 'actDnp', () => 'Did not pick up. Log the WhatsApp message.', 'warn'],
   ['confirm_wa', 'actConfirmWa', (L) => `Customer confirmed on the team WhatsApp. Moves to ${L('tabDispatch')}.`, 'good'],
-  ['partial_paid', 'actPartial', (L) => `Customer paid part of the amount. Moves to ${L('tabDispatch')}.`, 'violet'],
+  ['partial_paid', 'actPartial', (L, conf, o) => (conf && conf.partialReplace === false ? `Customer paid part of the amount. Moves to ${L('tabDispatch')}.` : `Customer paid part of the amount. This order closes; you create ${nextCName(o.orderName)} in Shopify for the balance.`), 'violet'],
   ['to_ppq', 'actToPartialq', () => 'Customer will pay part of the amount. Moves to the Partial-pay queue for 3 follow-ups.', 'violet'],
   ['cancel', 'actCancel', () => 'Customer cancelled or cannot be reached. A reason is required.', 'bad'],
 ];
@@ -181,7 +183,7 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
             const off = k === 'dnp' && notDue;
             return (
               <button key={k} className={`sd-choice ${tone}`} disabled={off} onClick={() => setChoice(k)}>
-                <b>{L(key)}</b><span>{off ? `Opens ${fmtWhen(o.dueAt)}` : hint(L)}</span>
+                <b>{L(key)}</b><span>{off ? `Opens ${fmtWhen(o.dueAt)}` : hint(L, conf, o)}</span>
               </button>
             );
           })}
@@ -202,7 +204,7 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
       {choice === 'to_ppq' && <ToPartialqForm o={o} busy={busy} onSave={(note) => run(() => post({ action: 'to_partialq', note }), () => `${o.orderName} sent to the Partial-pay queue.`)} />}
       {choice === 'dnp' && <DnpForm o={o} conf={conf} busy={busy} onSave={(wa) => run(() => post({ action: 'dnp', whatsappShared: wa }), (r) => r.stage === 'pending' && o.stage === 'confirm' ? `${o.orderName}: no answer on ${fu('FU3')}. Moved to ${L('tabPending')}.` : r.stage === 'cancelled' ? `${o.orderName}: last follow-up got no answer. Auto-cancelled.` : `${o.orderName}: ${L('actDnp')} saved. Next: ${fu(r.stage === 'pending' ? `Day ${r.fuNo}` : `FU${r.fuNo}`)}.`)} />}
       {choice === 'cancel' && <CancelForm o={o} conf={conf} busy={busy} onSave={(reason, note) => run(() => post({ action: 'cancel', reason, note }), () => `${o.orderName} cancelled.`)} />}
-      {choice === 'partial_paid' && <PartialForm o={o} conf={conf} busy={busy} onSave={(fd) => run(() => api.upload(`/desk/orders/${o.orderId}/partial`, fd), () => `${o.orderName} marked ${L('actPartial').toLowerCase()}. It is now in ${L('tabDispatch')}.`)} />}
+      {choice === 'partial_paid' && <PartialForm o={o} conf={conf} busy={busy} onSave={(fd) => run(() => api.upload(`/desk/orders/${o.orderId}/partial`, fd), (r) => (r && r.createNext ? `${o.orderName} marked ${L('actPartial').toLowerCase()}. Now cancel it in Shopify and create ${r.createNext.name}${r.createNext.total != null ? ` for ${inr(r.createNext.total)}` : ''}. It appears in ${L('tabDispatch')} by itself.` : `${o.orderName} marked ${L('actPartial').toLowerCase()}. It is now in ${L('tabDispatch')}.`))} />}
       {choice && !start && <button className="btn ghost" disabled={busy} onClick={() => setChoice(null)}>Back</button>}
     </Sheet>
   );
@@ -285,6 +287,7 @@ function PartialForm({ o, conf, busy, onSave }) {
       {total > 0 && <div className="chips">{[0.25, 0.5, 0.75].map((p) => <button key={p} className="btn ghost" onClick={() => setAmount(String(q(p)))}>{inr(q(p))}</button>)}</div>}
       {amount && !okAmt && <div className="banner err">Enter an amount above ₹0 and below {inr(total)}. If the customer paid everything, use Confirmed.</div>}
       {okAmt && total != null && <div className="sd-next"><b>Balance to collect on delivery</b>{inr(total - n)}</div>}
+      {okAmt && total != null && !(conf && conf.partialReplace === false) && <div className="sd-next"><b>Next, in Shopify</b>Cancel {o.orderName} and create {nextCName(o.orderName)} with the total set to {inr(total - n)}. {nextCName(o.orderName)} then confirms itself and lands in Dispatch at the packing slip step.</div>}
       <label className="sheet-label" htmlFor="ps">Payment screenshot{need ? '' : ' (optional)'}</label>
       <input id="ps" type="file" accept="image/*" onChange={pick} />
       {preview && <div className="photo-pick"><img src={preview} alt="Screenshot to upload" /></div>}
@@ -473,6 +476,10 @@ export function OrderDrawer({ orderId, onClose }) {
                 {c.partial.screenshotId && <ShotImg id={c.partial.screenshotId} onOpen={setShot} />}
               </div>
             )}
+            {c.replacement && (c.replacement.awaiting
+              ? <div className="sd-box warn"><b>Waiting for {c.replacement.expectedName || 'the -C order'}</b><span>Cancel this order in Shopify and create {c.replacement.expectedName || 'the -C order'}{c.replacement.expectedTotal != null ? ` with the total set to ${inr(c.replacement.expectedTotal)}` : ''}. It enters Dispatch by itself after the next Shopify sync.</span></div>
+              : <div className="sd-box good"><b>Replaced by {c.replacement.name}</b><span>The balance is collected on {c.replacement.name}; nothing to refund.</span></div>)}
+            {c.replacementOf && <div className="sd-box violet"><b>Balance order of {c.replacesName}</b><span>{c.paidEarlier ? `${inr(c.paidEarlier)} was already received on ${c.replacesName}. ` : ''}Confirmed automatically, so it starts at the packing slip step.</span></div>}
             {c.cancel && <div className="sd-box bad"><b>Cancelled: {c.cancel.reason}</b><span>{c.cancel.auto ? 'Automatically' : `By ${c.cancel.byName}`} · {D(c.cancel.at)}{c.cancel.fromStage ? ` · from ${STAGE_NAME[c.cancel.fromStage] || c.cancel.fromStage}` : ''}</span>{c.cancel.note && <span>“{c.cancel.note}”</span>}{c.refundDue && <span><b>Refund due:</b> {inr(c.partial.amount)} was received before the cancellation.</span>}</div>}
             {c.dispatch && <div className="sd-box good"><b>Dispatched {D(c.dispatch.at)}</b><span>By {c.dispatch.byName}{c.dispatch.courier ? ` · ${c.dispatch.courier}` : ''}{c.dispatch.awb ? ` · AWB ${c.dispatch.awb}` : ''}</span>{c.dispatch.note && <span>“{c.dispatch.note}”</span>}</div>}
             {c.dq && (c.dq.slip || c.dq.packed || c.dq.handover || c.dq.hold) && (

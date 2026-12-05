@@ -7,6 +7,7 @@ const FN = require('../lib/funnel');
 const DP = require('../lib/dispatch');
 const PR = require('../lib/providers');
 const AS = require('../lib/assign');
+const OK = require('../lib/orderKey');
 const F = require('../lib/flow');
 const { resolveWindow } = require('../lib/windows');
 const { parseYmd, fmtDate } = require('../lib/istTime');
@@ -38,7 +39,7 @@ async function saveConfig(body) {
 async function ingest(now = new Date()) {
   const conf = await getConfig();
   const start = parseYmd(conf.startFrom);
-  const orders = await ShopifyOrder.find({ createdAt: { $gte: start }, test: { $ne: true } }).select('orderId createdAt cancelledAt').lean();
+  const orders = await ShopifyOrder.find({ createdAt: { $gte: start }, test: { $ne: true } }).select('orderId name createdAt cancelledAt replacementOf').lean();
   if (!orders.length) return { added: 0, cancelled: 0 };
   const have = await DeskOrder.find({ orderId: { $in: orders.map((o) => o.orderId) } }).select('orderId stage restoredAt').lean();
   const restored = new Set(have.filter((d) => d.restoredAt).map((d) => d.orderId)); // an admin restored these on purpose: leave them be
@@ -47,18 +48,41 @@ async function ingest(now = new Date()) {
   if (fresh.length) {
     try { await DeskOrder.insertMany(fresh, { ordered: false }); } catch (e) { if (e.code !== 11000 && !e.writeErrors) throw e; } // two syncs at once: the duplicate is simply skipped
   }
+  await linkReplacements(orders, now); // "#1300-C" arrived: tell #1300 (and #1300-C) about each other
+  const twinOf = new Map(orders.filter((o) => o.replacementOf && !o.cancelledAt).map((o) => [o.replacementOf, o])); // #1300 -> its live "-C" twin
   // Orders cancelled inside Shopify while the team was still working them
   let cancelled = 0;
   for (const o of orders.filter((x) => x.cancelledAt && !restored.has(x.orderId) && OPEN_STAGES.includes(stageOf.get(x.orderId)))) {
+    const twin = twinOf.get(o.orderId); // cancelled because the team replaced it with "#1300-C" after a partial payment: not a lost sale
     const r = await DeskOrder.updateOne({ orderId: o.orderId, stage: { $in: OPEN_STAGES } }, {
-      $set: { stage: 'cancelled', dueAt: null, cancel: { reason: 'Cancelled in Shopify', note: '', at: new Date(o.cancelledAt), byName: 'Shopify', auto: true, fromStage: stageOf.get(o.orderId) } },
-      $push: { log: { at: now, by: 'Shopify', action: 'shopify_cancel', stage: stageOf.get(o.orderId), fu: '', label: 'Order was cancelled in Shopify' } },
+      $set: { stage: 'cancelled', dueAt: null, cancel: { reason: twin ? `Partial payment: replaced by ${twin.name || OK.displayName(twin.orderId)}` : 'Cancelled in Shopify', note: '', at: new Date(o.cancelledAt), byName: 'Shopify', auto: true, fromStage: stageOf.get(o.orderId), ...(twin ? { replaced: true } : {}) } },
+      $push: { log: { at: now, by: 'Shopify', action: 'shopify_cancel', stage: stageOf.get(o.orderId), fu: '', label: twin ? `Order was cancelled in Shopify and replaced by ${twin.name || OK.displayName(twin.orderId)}` : 'Order was cancelled in Shopify' } },
       $inc: { rev: 1 },
     });
     cancelled += r.modifiedCount || 0;
   }
   if (fresh.length) await autoAssign().catch((e) => console.warn('[desk] auto-assign failed:', e.message)); // new orders get their FU1 person at once
   return { added: fresh.length, cancelled };
+}
+// "#1300-C" is in the desk: write the link on both sides (the original shows "replaced by #1300-C", the twin shows how much was already paid).
+// Safe to repeat: only desk orders that are not linked yet are touched, so this is a few cheap lookups on every ingest.
+async function linkReplacements(orders, now = new Date()) {
+  const twins = orders.filter((o) => o.replacementOf);
+  if (!twins.length) return 0;
+  const todo = await DeskOrder.find({ orderId: { $in: twins.map((o) => o.orderId) }, 'replacement.linkedAt': null }).select('orderId').lean();
+  let linked = 0;
+  for (const t of todo) {
+    const so = twins.find((o) => o.orderId === t.orderId); if (!so) continue;
+    const baseId = so.replacementOf; const name = so.name || OK.displayName(so.orderId);
+    // the original can itself be a "-C" (a second partial payment): its own key is baseId + (n - 1) * offset
+    const origId = so.orderId - OK.C_OFFSET;
+    const orig = await DeskOrder.findOne({ orderId: origId }).select('orderId partial stage').lean();
+    const paid = orig && orig.partial && orig.partial.amount > 0 ? orig.partial.amount : null;
+    await DeskOrder.updateOne({ orderId: so.orderId, 'replacement.linkedAt': null }, { $set: { replacementOf: origId, ...(paid != null ? { paidEarlier: paid } : {}), replacement: { orderId: origId, name: OK.displayName(origId), linkedAt: now } }, $push: { log: { at: now, by: 'System', action: 'partial_c_link', stage: 'dispatch', fu: '', label: paid != null ? `Balance order of ${OK.displayName(origId)}: ₹${paid} was already received there` : `Replaces ${OK.displayName(origId)}` } } });
+    if (orig) await DeskOrder.updateOne({ orderId: origId }, { $set: { 'replacement.awaiting': false, 'replacement.orderId': so.orderId, 'replacement.name': name, 'replacement.linkedAt': now }, $push: { log: { at: now, by: 'System', action: 'partial_c_link', stage: orig.stage, fu: '', label: `${name} was created in Shopify and is in the Dispatch queue` } } });
+    linked++;
+  }
+  return linked;
 }
 // Orders from before the start date that nobody has touched (see lib/staleQueue.js). preview = just count them.
 async function staleQueue({ clear = false } = {}) {
@@ -146,7 +170,8 @@ async function savePartial(user, orderId, { amount, notes, file }) {
     const t = D.transition(doc, 'partial_paid', { ...input, screenshotId: shot ? String(shot._id) : null }, conf, user, { total, orderId });
     const out = brief(await applyTransition(doc, t));
     tagShopify(orderId, 'partial_paid');
-    recordPartialInShopify(orderId);
+    if (conf.partialReplace === false) recordPartialInShopify(orderId); // old way. In the "-C" way the order is cancelled and re-created, so nothing is written onto it (and nothing is changed in Shiprocket)
+    else out.createNext = { name: OK.displayName(OK.replacementIdFor(orderId, OK.replacementNo(orderId) + 1)), total: t.set.partial ? t.set.partial.balance : null, original: OK.displayName(orderId) };
     return out;
   } catch (e) {
     if (shot) await DeskShot.deleteOne({ _id: shot._id }).catch(() => {});
@@ -233,11 +258,11 @@ function cardOf(desk, shop, conf, ship) {
   const total = s.total == null ? null : s.total;
   const collect = D.collectAmount(total, s.financialStatus, desk.partial);
   const itemsShort = String(s.itemsSummary || '').slice(0, 90);
-  const text = D.renderTemplate(conf.whatsappTemplate, { name: D.firstName(c.name || a.name), order: s.name || `#${desk.orderId}`, items: itemsShort, amount: total == null ? '' : Math.round(total), balance: collect == null ? '' : Math.round(collect) });
+  const text = D.renderTemplate(conf.whatsappTemplate, { name: D.firstName(c.name || a.name), order: s.name || OK.displayName(desk.orderId), items: itemsShort, amount: total == null ? '' : Math.round(total), balance: collect == null ? '' : Math.round(collect) });
   const last = (desk.log || []).filter((e) => e.action !== 'enter_queue' && e.action !== 'assign').slice(-1)[0];
   const asg = desk.assignee && desk.assignee.id ? desk.assignee : null;
   return {
-    orderId: desk.orderId, orderName: s.name || `#${desk.orderId}`, orderAt: desk.orderAt, stage: desk.stage, fuNo: desk.fuNo, fu: D.fuLabel(desk), fuShown: D.fuName(conf.labels, D.fuLabel(desk)), status: D.statusLabel(desk, conf.labels),
+    orderId: desk.orderId, orderName: s.name || OK.displayName(desk.orderId), orderAt: desk.orderAt, stage: desk.stage, fuNo: desk.fuNo, fu: D.fuLabel(desk), fuShown: D.fuName(conf.labels, D.fuLabel(desk)), status: D.statusLabel(desk, conf.labels),
     assignee: asg ? { id: asg.id, name: asg.name, auto: !!asg.auto, at: asg.at || null } : null,
     dueAt: desk.dueAt || null, pendingSince: desk.pendingSince || null, dnpCount: desk.dnpCount || 0, lastDnpAt: desk.lastDnpAt || null, lastAction: last ? { label: last.label, by: last.by, at: last.at } : null,
     name: c.name || a.name || null, phone: D.dialNumber(rawPhone), wa: D.waLink(rawPhone, text), email: c.email || null,
@@ -251,7 +276,10 @@ function cardOf(desk, shop, conf, ship) {
     dq: desk.dq && desk.dq.step ? { step: desk.dq.step, provider: deskProviderOrNull(desk), shipCheck: desk.dq.shipCheck && desk.dq.shipCheck.state ? desk.dq.shipCheck : null, slip: desk.dq.slip || null, awb: desk.dq.awb && desk.dq.awb.awb ? desk.dq.awb : null, packed: desk.dq.packed || null, handover: desk.dq.handover || null, manifest: desk.dq.manifest && desk.dq.manifest.id ? desk.dq.manifest : null, manifestError: DP.manifestError(desk), hold: desk.dq.hold && desk.dq.hold.at ? desk.dq.hold : null } : null,
     partialQueue: desk.partialQueue && desk.partialQueue.at ? desk.partialQueue : null, confirmedVia: desk.confirmedVia || '',
     rtoRisk: desk.rtoRisk && desk.rtoRisk.level ? { level: desk.rtoRisk.level, label: desk.rtoRisk.label || '' } : null,
-    refundDue: !!(desk.stage === 'cancelled' && desk.partial && desk.partial.amount),
+    refundDue: !!(desk.stage === 'cancelled' && desk.partial && desk.partial.amount && !(desk.cancel && desk.cancel.replaced)),
+    // "-C" flow: on the original -> what it was replaced by (or is still waiting for); on the twin -> what was already paid on the original
+    replacement: desk.replacement && (desk.replacement.awaiting || desk.replacement.name) ? { awaiting: !!desk.replacement.awaiting, expectedName: desk.replacement.expectedName || '', expectedTotal: desk.replacement.expectedTotal == null ? null : desk.replacement.expectedTotal, name: desk.replacement.name || '' } : null,
+    replacementOf: desk.replacementOf || null, replacesName: desk.replacementOf ? OK.displayName(desk.replacementOf) : '', paidEarlier: desk.paidEarlier || null,
   };
 }
 
@@ -351,8 +379,8 @@ async function queue(key, opts = {}) {
     const shops = await ShopifyOrder.find({ orderId: { $in: all.map((d) => d.orderId) } }).select('orderId total').lean();
     const tBy = new Map(shops.map((s) => [s.orderId, s.total || 0]));
     sums = key === 'cancelled'
-      ? { orders: all.length, value: D.rupees(all.reduce((n, d) => n + (tBy.get(d.orderId) || 0), 0)), auto: all.filter((d) => d.cancel && d.cancel.auto).length, refundDue: D.rupees(all.reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)) }
-      : { orders: all.length, collected: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)), balance: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason).reduce((n, d) => n + ((d.partial && d.partial.balance) || 0), 0)) };
+      ? { orders: all.length, value: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).reduce((n, d) => n + (tBy.get(d.orderId) || 0), 0)), auto: all.filter((d) => d.cancel && d.cancel.auto).length, refundDue: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)) } // a partial-paid original replaced by its -C twin is neither lost value nor a refund
+      : { orders: all.length, collected: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason || d.cancel.replaced).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)), balance: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason).reduce((n, d) => n + ((d.partial && d.partial.balance) || 0), 0)) };
   }
   return { now, total, page, limit, items, counts: c, sums };
 }
@@ -1170,7 +1198,7 @@ async function ordersList(q = {}) {
   const out = slice.map((o) => {
     const s = sBy.get(o.orderId) || {}; const d = fBy.get(o.orderId) || null;
     return {
-      orderId: o.orderId, orderName: s.name || `#${o.orderId}`, createdAt: s.createdAt, name: (s.customer && s.customer.name) || (s.address && s.address.name) || null,
+      orderId: o.orderId, orderName: s.name || OK.displayName(o.orderId), createdAt: s.createdAt, name: (s.customer && s.customer.name) || (s.address && s.address.name) || null,
       phone: D.dialNumber((s.customer && s.customer.phone) || (s.address && s.address.phone)), city: s.address && s.address.city, items: s.itemsSummary || '',
       total: s.total, payment: paymentLabel(s), financialStatus: s.financialStatus, stage: d ? d.stage : 'none', fu: d ? D.fuLabel(d) : '', fuShown: d ? D.fuName(dconf.labels, D.fuLabel(d)) : '', status: D.statusLabel(d, dconf.labels),
       partialAmount: d && d.partial ? d.partial.amount : null, collect: D.collectAmount(s.total, s.financialStatus, d && d.partial), cancelReason: d && d.cancel ? d.cancel.reason : null,

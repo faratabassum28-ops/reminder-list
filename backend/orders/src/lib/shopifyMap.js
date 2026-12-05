@@ -1,14 +1,16 @@
 // Turns one Shopify GraphQL order node into the flat document we store. Pure: no network, no database.
-const ATTRS_V = 2; // bump when the mapped fields change (2: fulfillment tracking numbers added): the next Shopify sync then reloads every order once
+const OK = require('./orderKey');
+const ATTRS_V = 3; // bump when the mapped fields change (2: fulfillment tracking numbers added, 3: partial-payment replacement orders "#1300-C"): the next Shopify sync then reloads every order once
 const money = (set) => {
   const v = set && set.shopMoney && set.shopMoney.amount;
   return v === undefined || v === null || v === '' ? null : Number(v);
 };
 
 // "#1300" -> 1300. Also copes with a store prefix/suffix such as "MS-1300".
+// "#1300-C" (the order that replaces #1300 after a partial payment) gets its OWN key, 10001300, so it can never overwrite #1300 (see lib/orderKey.js).
 function orderIdFromName(name) {
-  const m = String(name || '').match(/(\d+)\s*\D*$/);
-  return m ? Number(m[1]) : null;
+  const p = OK.parseName(name);
+  return p ? p.orderId : null;
 }
 
 
@@ -101,11 +103,13 @@ function normalizeOrder(n) {
   }));
   const ship = n.shippingAddress || {};
   const c = n.customer || {};
+  const isRep = OK.isReplacement(orderId);
   const name = c.displayName || ship.name || null;
   return {
     orderId,
     shopifyId: n.id,
     name: n.name,
+    replacementOf: isRep ? OK.baseOf(orderId) : null, // set only for "#1300-C": the order number it replaces (1300)
     createdAt: n.createdAt ? new Date(n.createdAt) : null,
     updatedAt: n.updatedAt ? new Date(n.updatedAt) : null,
     cancelledAt: n.cancelledAt ? new Date(n.cancelledAt) : null,

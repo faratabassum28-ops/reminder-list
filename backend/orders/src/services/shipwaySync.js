@@ -41,7 +41,7 @@ async function lookup(orderId, provider, hint = {}) {
     if (hint.awb) {
       let td = null;
       try { td = await rocket.trackByAwb(hint.awb); } catch (e) { if (e.code === 'auth' || e.code === 'not_configured') throw e; }
-      const shaped = td && fromShiprocket({ channel_order_id: String(orderId), shipments: [{ awb: hint.awb, courier: hint.courier }] }, td);
+      const shaped = td && fromShiprocket({ channel_order_id: require("./../lib/orderKey").channelId(orderId), shipments: [{ awb: hint.awb, courier: hint.courier }] }, td);
       if (shaped) return { found: true, id: String(orderId), viaAwb: true, doc: normalizeShiprocket(shaped, String(orderId)) };
     }
     const r = await rocket.getOrderShipment(orderId);
@@ -194,7 +194,7 @@ async function syncRtoRisk({ fresh = false } = {}) {
   const ops = []; const fields = new Set(); let withRisk = 0;
   const at = new Date();
   for (const o of list) {
-    const id = Number(clean(o.channel_order_id).replace(/^#/, ''));
+    const id = require('../lib/orderKey').fromChannel(o.channel_order_id); // "1300" and "1300-C" both map back to our key
     RR.diagnose(o).forEach((f) => fields.add(f.field));
     if (!Number.isInteger(id)) continue;
     const r = RR.rtoRiskOf(o);
