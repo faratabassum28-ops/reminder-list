@@ -229,3 +229,16 @@ test('Overview does not count a replaced original as a second order or as a canc
   assert.equal(s.money.cancelled, 500); assert.equal(s.partialCount, 1); assert.equal(s.money.collected, 400);
   assert.equal(s.agents.find((a) => a.name === 'Asha').partial, 1); // the person who took the partial payment still gets the credit
 });
+
+test('a replaced original cannot be restored while its "-C" order is live (no duplicate); it can once the -C order is cancelled', async () => {
+  reset();
+  const admin = { id: 'a1', name: 'Admin', role: 'admin', roles: ['admin'] };
+  shopRow(1800, { total: 1000, cancelledAt: T0 });
+  models.DeskOrder.docs.push({ _id: newId(), orderId: 1800, orderAt: T0, stage: 'cancelled', fuNo: 0, rev: 0, log: [], partial: { amount: 400, balance: 600 }, cancel: { reason: 'Partial payment: replaced by #1800-C', replaced: true }, replacement: { awaiting: false, orderId: 10001800, name: '#1800-C', linkedAt: T0 } });
+  models.DeskOrder.docs.push({ _id: newId(), orderId: 10001800, orderAt: T0, stage: 'dispatch', fuNo: 0, rev: 0, log: [], replacementOf: 1800 });
+  await rejects(svc.act(admin, 1800, 'restore'), 409, /replaced by #1800-C.*still live.*duplicate/);
+  assert.equal(get1(1800).stage, 'cancelled');
+  get1(10001800).stage = 'cancelled'; // the -C order was a mistake and is cancelled
+  const out = await svc.act(admin, 1800, 'restore');
+  assert.equal(out.stage, 'confirm');
+});

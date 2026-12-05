@@ -147,6 +147,11 @@ async function loadForAction(orderId, user = null) {
 async function act(user, orderId, action, input = {}) {
   if (action === 'partial_paid') throw httpErr(400, 'Use the partial payment form');
   const { doc, total } = await loadForAction(orderId, user);
+  if (action === 'restore' && doc.cancel && doc.cancel.replaced && doc.replacement && doc.replacement.orderId) {
+    // A partial-paid original whose "-C" order is live: bringing it back would make two live orders for one customer (double dispatch).
+    const twin = await DeskOrder.findOne({ orderId: doc.replacement.orderId }).select('orderId stage').lean();
+    if (twin && twin.stage !== 'cancelled') throw httpErr(409, `${OK.displayName(orderId)} was replaced by ${doc.replacement.name || OK.displayName(twin.orderId)} after a partial payment, and that order is still live. Restoring this one would create a duplicate. Cancel ${doc.replacement.name || OK.displayName(twin.orderId)} first if it was a mistake.`);
+  }
   const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId });
   const out = brief(await applyTransition(doc, t));
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
