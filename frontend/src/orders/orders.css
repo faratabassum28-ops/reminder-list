@@ -1298,3 +1298,20 @@
 .oa-scope .sd-subtabs a:hover {color: var(--ink);}
 .oa-scope .sd-subtabs a.on {background: var(--ink-solid); border-color: var(--ink); color: #fff;}
 .oa-scope .sd-table tr.cancelled td {opacity: .7;}
+
+/* ---- Pack Orders: manifest cards. Orders start minimised, total on top, Download manifest next to DONE ---- */
+.oa-scope .dq-pack header {align-items: center;}
+.oa-scope .dq-count {display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; white-space: nowrap;}
+.oa-scope .dq-count b {font-size: 17px; font-weight: 800; line-height: 1;}
+.oa-scope .dq-meta {display: block; margin: -1px 0 2px;}
+.oa-scope .dq-toggle {display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 10px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;}
+.oa-scope .dq-toggle:hover:not(:disabled) {background: var(--line-2);}
+.oa-scope .dq-toggle:disabled {cursor: default; opacity: .85;}
+.oa-scope .dq-chev {flex: 0 0 auto; width: 12px; color: var(--ink-2);}
+.oa-scope .dq-toggle-text {flex: 0 0 auto; font-weight: 700;}
+.oa-scope .dq-preview {flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2);}
+.oa-scope .dq-packed-list {max-height: 260px; overflow-y: auto; margin-top: 2px;}
+.oa-scope .dq-actions {flex-wrap: wrap; justify-content: space-between;}
+.oa-scope .dq-actions .dq-dl {flex: 0 0 auto; min-height: 30px; padding: 4px 14px; border-radius: 99px; font-size: 12px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; color: var(--ink);}
+.oa-scope .dq-actions .dq-done {margin-left: auto;}
+.oa-scope[data-oa-theme="dark"] .dq-count {background: rgba(255,255,255,.08); color: var(--ink);}

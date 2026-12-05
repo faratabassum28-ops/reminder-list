@@ -436,21 +436,52 @@ function PackedSheet({ order: o, show, onClose, onDone }) {
   );
 }
 
+// Manifest sheet for download: used when the courier service did not give a manifest PDF (Shipway), so there is always something to save.
+// Opens in Excel / Google Sheets. A cell that starts with = + @ is prefixed with a quote so a spreadsheet never runs it as a formula.
+const csvCell = (v) => { let t = String(v == null ? '' : v); if (/^[=+@]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+function downloadManifestSheet(g, orders) {
+  const rows = [['No.', 'Order', 'AWB', 'Courier'], ...orders.map((o, i) => [i + 1, o.orderName, awbOf(o), awbCourierOf(o) || g.courier || ''])];
+  const body = [['Manifest', g.manifestId], ['Service', providerLabel(g.provider)], ['Total orders', orders.length], [], ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([`\ufeff${body}`], { type: 'text/csv;charset=utf-8' })); // \ufeff: Excel reads the file as UTF-8
+  const a = document.createElement('a');
+  a.href = url; a.download = `manifest-${String(g.manifestId).replace(/[^\w.-]+/g, '_')}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Order packed, grouped: one card per manifest, ONE DONE packs every order on it and moves them all to Order handover.
-function PackGroup({ g, orders, canAct, busy, onDone, onOpen }) {
+// The orders of a manifest start minimised (a manifest can hold dozens): the card shows the total on top, a one-line preview, and Show / Hide orders.
+// forceOpen: a search is active, so the matching order is never hidden inside a closed list.
+function PackGroup({ g, orders, canAct, busy, onDone, onOpen, forceOpen = false }) {
   const { L } = useLabels();
+  const [expanded, setExpanded] = useState(false);
+  const open = expanded || forceOpen;
+  const n = orders.length;
+  const listId = `pack-orders-${String(g.provider || '')}-${String(g.manifestId).replace(/[^\w-]+/g, '')}`;
+  const preview = orders.slice(0, 3).map((o) => o.orderName).join(', ') + (n > 3 ? ` +${n - 3} more` : '');
   return (
-    <article className={`sd-card dispatch dq-card manifest-group ${g.provider ? `prov-${g.provider}` : ''}`} style={providerStyle(g.provider)} aria-label={`Manifest ${g.manifestId}, ${providerLabel(g.provider)}`}>
+    <article className={`sd-card dispatch dq-card manifest-group dq-pack ${g.provider ? `prov-${g.provider}` : ''}`} style={providerStyle(g.provider)} aria-label={`Manifest ${g.manifestId}, ${providerLabel(g.provider)}, ${n} ${n === 1 ? 'order' : 'orders'}`}>
       <header>
         <div className="sd-id"><b>Manifest {g.manifestId}</b><ProviderBadge provider={g.provider} /></div>
-        <span className="sd-due wait">{orders.length} {orders.length === 1 ? 'order' : 'orders'}{g.courier ? ` · ${g.courier}` : ''}</span>
+        <span className="dq-count" title="Total orders on this manifest"><b>{n}</b>{n === 1 ? 'order' : 'orders'}</span>
       </header>
-      <ul className="dq-list">
-        {orders.map((o) => <li key={o.orderId}><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><span>AWB {awbOf(o) || '—'}</span></li>)}
-      </ul>
-      {g.byName && <small className="muted">{g.provider === 'shiprocket' ? 'Fetched' : 'Created'} by {g.byName}{g.at ? `, ${fmtWhen(g.at)}` : ''}</small>}
-      {g.url && <small><a href={g.url} target="_blank" rel="noreferrer">Open manifest PDF</a></small>}
-      {canAct && <div className="dq-row"><button className="btn good dq-done" disabled={busy} onClick={() => onDone(g, orders)}>{busy ? 'Saving…' : `${L('btnDone')} · pack ${orders.length === 1 ? '1 order' : `all ${orders.length} orders`}`}</button></div>}
+      {(g.courier || g.byName) && <small className="muted dq-meta">{g.courier}{g.courier && g.byName ? ' · ' : ''}{g.byName ? `${g.provider === 'shiprocket' ? 'Fetched' : 'Created'} by ${g.byName}${g.at ? `, ${fmtWhen(g.at)}` : ''}` : ''}</small>}
+      <button type="button" className="dq-toggle" aria-expanded={open} aria-controls={listId} disabled={forceOpen} onClick={() => setExpanded((v) => !v)}>
+        <span className="dq-chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span className="dq-toggle-text">{open ? 'Hide orders' : `Show ${n === 1 ? '1 order' : `all ${n} orders`}`}</span>
+        {!open && <span className="dq-preview">{preview}</span>}
+      </button>
+      {open && (
+        <ul id={listId} className="dq-list dq-packed-list">
+          {orders.map((o) => <li key={o.orderId}><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><span>AWB {awbOf(o) || '—'}</span></li>)}
+        </ul>
+      )}
+      <div className="dq-row dq-actions">
+        {g.url
+          ? <a className="btn ghost dq-dl" href={g.url} target="_blank" rel="noreferrer" download={`manifest-${g.manifestId}.pdf`} title="Download the manifest PDF">⬇ Download manifest</a>
+          : <button type="button" className="btn ghost dq-dl" onClick={() => downloadManifestSheet(g, orders)} title={`${providerLabel(g.provider)} did not give a manifest PDF, so this saves a sheet with the manifest number and all ${n} ${n === 1 ? 'order' : 'orders'} and AWBs`}>⬇ Download manifest</button>}
+        {canAct && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(g, orders)}>{busy ? 'Saving…' : `${L('btnDone')} · pack ${n === 1 ? '1 order' : `all ${n} orders`}`}</button>}
+      </div>
     </article>
   );
 }
@@ -836,7 +867,7 @@ export default function DispatchBoard() {
         {all.length === 0
           ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : pv === 'shiprocket' ? 'Create the manifest in Shiprocket, then press Fetch manifest. Its orders appear here, grouped by manifest.' : `Orders appear here once their ${pl} manifest is created.`}</Empty>
           : <>
-            {groups.length > 0 && <div className="dq-grid">{groups.map(({ g, orders }) => <PackGroup key={g.manifestId} g={g} orders={orders} canAct={actor} busy={busyGroup === g.manifestId} onDone={packGroup} onOpen={setOpen} />)}</div>}
+            {groups.length > 0 && <div className="dq-grid">{groups.map(({ g, orders }) => <PackGroup key={g.manifestId} g={g} orders={orders} canAct={actor} busy={busyGroup === g.manifestId} onDone={packGroup} onOpen={setOpen} forceOpen={!!q} />)}</div>}
             {loose.length > 0 && <div className="dq-grid">{loose.map((o) => cardFor(o, COLS[2]))}</div>}
           </>}
       </section>
