@@ -1,6 +1,6 @@
 // Order analysis sheet: one styled Excel workbook that shows, for every order, everything that happened to it.
 //   Summary        totals, stage split, cancel reasons, per-person work
-//   Order Journey  one row per order: customer, calls, confirmation, cancel, packing slip, packed (AWB + photo), handover, Shipway, timings
+//   Order Journey  one row per order: customer, calls, confirmation, cancel, Generate label, packed (AWB + photo), handover, Shipway, timings
 //   Activity Log   one row per saved action (who, when, what, reason), grouped by order
 // No database and no network in here: the service hands in plain objects, so this file is unit-testable.
 // Phone, e-mail and street address are left out on purpose (the dashboard keeps them behind a Reveal button).
@@ -16,7 +16,7 @@ const yes = (v) => (v ? 'Yes' : '');
 
 const ACTION_LABEL = {
   enter_queue: 'Entered queue', dnp: 'Did not pick up', confirm: 'Confirmed', partial_paid: 'Partial payment', cancel: 'Cancelled', auto_cancel: 'Auto-cancelled',
-  restore: 'Restored', dispatch: 'Handed over', slip_done: 'Packing slip done', packed: 'Pack Orders', shopify_cancel: 'Cancelled in Shopify', move_pending: 'Moved to Pending',
+  restore: 'Restored', dispatch: 'Handed over', slip_done: 'Generate label done', packed: 'Pack Orders', shopify_cancel: 'Cancelled in Shopify', move_pending: 'Moved to Pending',
 };
 const actionName = (a) => ACTION_LABEL[a] || String(a || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -75,7 +75,7 @@ function summarise(rows) {
     const p = people.get(e.by) || { name: e.by, calls: 0, confirmed: 0, partial: 0, cancelled: 0, slips: 0, packed: 0, handed: 0 };
     if (e.action === 'Did not pick up') p.calls++;
     else if (e.action === 'Confirmed') { p.confirmed++; p.calls++; } else if (e.action === 'Partial payment') { p.partial++; p.calls++; }
-    else if (e.action === 'Cancelled') { p.cancelled++; p.calls++; } else if (e.action === 'Packing slip done') p.slips++;
+    else if (e.action === 'Cancelled') { p.cancelled++; p.calls++; } else if (e.action === 'Generate label done') p.slips++;
     else if (e.action === 'Pack Orders') p.packed++; else if (e.action === 'Handed over') p.handed++;
     people.set(e.by, p);
   }

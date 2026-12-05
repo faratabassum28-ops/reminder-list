@@ -48,7 +48,7 @@ function Detail({ r }) {
   );
 }
 
-// Every order and everything that happened to it, on one screen: calls, confirmation, packing slip, packed, handover, Shipway, timings.
+// Every order and everything that happened to it, on one screen: calls, confirmation, Generate label, packed, handover, Shipway, timings.
 export default function OrderAnalysis() {
   const f = useFilters();
   const [stage, setStage] = useState('');
@@ -88,7 +88,7 @@ export default function OrderAnalysis() {
               <div className="tablewrap"><table className="sd-table oa-table">
                 <thead>
                   <tr className="oa-band"><th colSpan={3}>Order</th><th colSpan={2} className="c">Confirmation</th><th colSpan={3} className="d">Dispatch queue</th><th colSpan={2} className="s">Shipway</th><th className="t">Time</th></tr>
-                  <tr><th>Order</th><th>Customer</th><th>Status</th><th>Calls</th><th>Confirmed</th><th>Packing slip</th><th>Packed</th><th>Handed over</th><th>Shipway</th><th>Courier / AWB</th><th className="num">Order → handover</th></tr>
+                  <tr><th>Order</th><th>Customer</th><th>Status</th><th>Calls</th><th>Confirmed</th><th>Generate label</th><th>Packed</th><th>Handed over</th><th>Shipway</th><th>Courier / AWB</th><th className="num">Order → handover</th></tr>
                 </thead>
                 <tbody>{data.rows.map((r) => (
                   <Fragment key={r.orderId}>

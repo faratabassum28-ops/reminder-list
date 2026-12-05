@@ -225,7 +225,7 @@ function ShiprocketCard() {
   return (
     <div className="card">
       <h2>Shiprocket (second dispatch and tracking service)</h2>
-      <p className="muted">When the packing team marks a packing slip done they choose Shipway or Shiprocket. Shiprocket orders get their AWB, manifest and tracking from here.</p>
+      <p className="muted">When the packing team marks a Generate label done they choose Shipway or Shiprocket. Shiprocket orders get their AWB, manifest and tracking from here.</p>
       <Loading error={error} loading={loading}>
         {data && !data.configured && (
           <div className="banner err">

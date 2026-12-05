@@ -81,7 +81,7 @@ test('check: cancelled, waiting and AWB-ready orders each get the right answer, 
   assert.equal(by[2900].state, 'awb_ready');
   assert.equal(by[2900].awb, 'SR900');
   assert.equal(by[2900].courier, 'Delhivery');
-  const awbSaved = writes.find((w) => w.filter.orderId === 2900).set['dq.awb']; // the fetched AWB is kept on the order for Create manifest
+  const awbSaved = writes.find((w) => w.filter.orderId === 2900).set['dq.awb']; // the fetched AWB is kept on the order for Schedule pickup / Manifest
   assert.equal(awbSaved.awb, 'SR900'); assert.equal(awbSaved.courier, 'Delhivery'); assert.equal(awbSaved.source, 'provider');
   assert.equal(writes.find((w) => w.filter.orderId === 2828).set['dq.awb'], undefined);
   assert.equal(by[3000].state, 'not_found');

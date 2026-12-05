@@ -167,7 +167,7 @@ async function diagnoseOrder(orderId) {
 const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filter((x) => x && (x.awb || x.awb_code)).pop() : o.shipments && (o.shipments.awb || o.shipments.awb_code) ? o.shipments : null; return { channelOrderId: clean(o.channel_order_id), shiprocketId: clean(o.id), status: clean(o.status), awb: clean(sh && (sh.awb || sh.awb_code)), courier: clean(sh && sh.courier), rtoFields: require('../lib/rtoRisk').diagnose(o) }; };
 
 // Ask Shiprocket to assign a courier to an order that is in Shiprocket but has no AWB yet (status NEW). Assigning a courier is what creates the AWB, and it
-// uses wallet balance, so it is only called when the packing team presses "Packing slip done" and never repeated automatically.
+// uses wallet balance, so it is only called when the packing team presses "Generate label done" and never repeated automatically.
 // -> { assigned: true, awb, courier, already? } | { assigned: false, message }. Login and network problems are thrown.
 // Shiprocket puts the reason for a refused assignment in different places (awb_assign_error, message, error_message...) next to a lot of counters.
 // Walk the whole answer for text under a key that sounds like an error; if there is none, show the answer itself so the reason is never hidden.

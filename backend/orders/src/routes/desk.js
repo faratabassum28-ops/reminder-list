@@ -109,7 +109,7 @@ router.post('/orders/:orderId/partial', need('confirmation'), takeFile('screensh
 router.post('/partials/sync-shopify', adminOnly, wrap(async (req, res) => res.json(await svc.syncPartialsToShopify({ limit: 2000 }))));
 router.post('/orders/:orderId/partial/sync-shopify', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
 
-// ---------------------------------------------------------------- Dispatch queue (packing team + admin): packing slip -> order packed -> order handover
+// ---------------------------------------------------------------- Dispatch queue (packing team + admin): Generate label -> order packed -> order handover
 router.get('/dispatch/config', wrap(async (req, res) => res.json(await svc.getDispatchConfig())));
 router.put('/dispatch/config', adminOnly, wrap(async (req, res) => res.json(await svc.saveDispatchConfig(req.body || {}))));
 router.get('/dispatch/board', need('packing'), wrap(async (req, res) => res.json(await svc.dispatchBoard({ ...req.query, viewer: req.staff }))));

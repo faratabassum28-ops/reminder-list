@@ -1,7 +1,7 @@
 // Dispatch queue rules: pure functions only (no database, no network), so every rule can be unit-tested.
 // A confirmed order (DeskOrder.stage === 'dispatch') walks four steps, each with its own deadline:
-//   slip      Packing slip            -> the team picks Shipway / Shiprocket and presses DONE: the AWB is fetched from that service. NO AWB = the order stays here
-//   manifest  Create manifest         -> the order must be part of a manifest (Shiprocket: looked up; Shipway: created here). Not part of one = query "Manifest Missing"
+//   slip      Generate label            -> the team picks Shipway / Shiprocket and presses DONE: the AWB is fetched from that service. NO AWB = the order stays here
+//   manifest  Schedule pickup / Manifest         -> the order must be part of a manifest (Shiprocket: looked up; Shipway: created here). Not part of one = query "Manifest Missing"
 //   packed    Pack Orders             -> the orders are grouped by manifest; DONE on a manifest packs every order on it (photo optional)
 //   handover  Handover Orders         -> ONE image of the manifest hands over the whole group; the order then leaves the queue (stage 'dispatched' = In-transit orders)
 // The service (services/deskService.js) stores what these functions return.
@@ -9,10 +9,10 @@ const { istParts, istToDate, startOfDay, fmtDate, parseYmd, DAY } = require('./i
 const PR = require('./providers');
 
 const STEPS = ['slip', 'manifest', 'packed', 'handover'];
-const STEP_LABEL = { slip: 'Packing slip', manifest: 'Create manifest', packed: 'Pack Orders', handover: 'Handover Orders' };
+const STEP_LABEL = { slip: 'Generate label', manifest: 'Schedule pickup / Manifest', packed: 'Pack Orders', handover: 'Handover Orders' };
 const MAX_HANDOVER_BATCH = 50;
 const MAX_PHOTOS = 10; // photos per package
-const MANIFEST_MISSING = 'manifest_missing'; // the query raised when an order at Create manifest is not part of any manifest
+const MANIFEST_MISSING = 'manifest_missing'; // the query raised when an order at Schedule pickup / Manifest is not part of any manifest
 const MANIFEST_MISSING_LABEL = 'Manifest Missing';
 
 const httpErr = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
@@ -29,7 +29,7 @@ const DEFAULT_DISPATCH_CONFIG = {
   stages: {
     slip: { dueTime: '12:00', dayOffset: 0 },
     manifest: { dueTime: '14:00', dayOffset: 0 },
-    packed: { dueTime: '12:00', dayOffset: 0, requirePhoto: false },
+    packed: { dueTime: '12:00', dayOffset: 0 },
     handover: { dueTime: '18:00', dayOffset: 0, requirePhoto: true },
   },
 };
@@ -68,7 +68,7 @@ function normaliseDispatchConfig(body = {}, current = DEFAULT_DISPATCH_CONFIG) {
         if (!Number.isInteger(n) || n < 0 || n > 10) throw httpErr(400, `${STEP_LABEL[k]}: days must be a whole number from 0 to 10`);
         cur.dayOffset = n;
       }
-      if (s.requirePhoto !== undefined && (k === 'packed' || k === 'handover')) cur.requirePhoto = !!s.requirePhoto;
+      if (s.requirePhoto !== undefined && k === 'handover') cur.requirePhoto = !!s.requirePhoto;
       next.stages[k] = cur;
     }
   }
@@ -103,7 +103,7 @@ function dueFor(startAt, stageConf, conf) {
 }
 
 // ------------------------------------------------------------------------------------------------ where an order is
-// Orders confirmed before this feature existed have no dq record: they simply start at the packing slip step.
+// Orders confirmed before this feature existed have no dq record: they simply start at the Generate label step step.
 const stepOf = (doc) => (doc && doc.stage === 'dispatch' ? (doc.dq && doc.dq.step) || 'slip' : null);
 const stepStart = (doc) => (doc.dq && doc.dq.stepAt) || doc.confirmedAt || doc.orderAt || null;
 // An order can be put on hold at any step. It keeps its step, but the deadline clock is paused (no due time, never overdue) until someone resumes it.
@@ -144,8 +144,8 @@ function cleanAwb(raw) {
 const cleanCourier = (raw) => String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 
 // The AWB and courier of an order: what the packing team typed or the service gave (dq.awb).
-// At Packing slip and Create manifest ONLY dq.awb counts: a stale dq.packed.awb left from an earlier trip through the queue (or from before a service switch)
-// must never make an order look like it has an AWB, or it would never be sent back to Packing slip. From Pack Orders on, the AWB saved when it was packed counts too (older orders).
+// At Generate label and Schedule pickup / Manifest ONLY dq.awb counts: a stale dq.packed.awb left from an earlier trip through the queue (or from before a service switch)
+// must never make an order look like it has an AWB, or it would never be sent back to Generate label. From Pack Orders on, the AWB saved when it was packed counts too (older orders).
 const awbOf = (doc) => {
   const dq = (doc && doc.dq) || {};
   const own = dq.awb || {};
@@ -155,7 +155,7 @@ const awbOf = (doc) => {
 };
 
 // input: { provider, awb, courier, source? } = which service books this order, and the AWB that service gave. The AWB is REQUIRED: without one the order stays at
-// the packing slip and nothing is saved (the service layer fetches the AWB first, then calls this).
+// the Generate label step and nothing is saved (the service layer fetches the AWB first, then calls this).
 function slipDone(doc, conf, who = { id: 'system', name: 'System' }, now = new Date(), input = {}) {
   if (stepOf(doc) !== 'slip' || isHeld(doc)) throw wrongStep(doc, 'slip');
   const provider = cleanProvider(input.provider);
@@ -169,11 +169,11 @@ function slipDone(doc, conf, who = { id: 'system', name: 'System' }, now = new D
     provider: { name: provider, at: now, byName: who.name, byId: who.id },
     awb: { ...got, source, at: now, byName: who.name, byId: who.id },
   };
-  return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'slip_done', label: `Packing slip done · ${PR.labelOf(provider)} · AWB ${got.awb}${got.courier ? ` (${got.courier})` : ''} ${source === 'manual' ? 'typed' : 'fetched'}${t.late ? ' (late)' : ''}` }] };
+  return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'slip_done', label: `Generate label done · ${PR.labelOf(provider)} · AWB ${got.awb}${got.courier ? ` (${got.courier})` : ''} ${source === 'manual' ? 'typed' : 'fetched'}${t.late ? ' (late)' : ''}` }] };
 }
 
-// An order at Create manifest / Pack Orders / Handover Orders that has no AWB cannot go on: it is brought back to "Packing slip" (the manifest and query it had are cleared).
-// Also used to send an order at Pack Orders that is not on any manifest back to Create manifest, where it is checked again.
+// An order at Schedule pickup / Manifest / Pack Orders / Handover Orders that has no AWB cannot go on: it is brought back to "Generate label" (the manifest and query it had are cleared).
+// Also used to send an order at Pack Orders that is not on any manifest back to Schedule pickup / Manifest, where it is checked again.
 function movedBack(doc, toStep, reason, who = { id: 'system', name: 'System' }, now = new Date()) {
   const from = stepOf(doc);
   if (!from || from === toStep) throw wrongStep(doc, toStep);
@@ -194,12 +194,12 @@ function awbSaved(doc, input = {}, who = { id: 'system', name: 'System' }, now =
   return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'awb', label: `AWB ${awb}${courier ? ` · ${courier}` : ''} ${source === 'manual' ? 'typed' : 'fetched'}` }] };
 }
 
-// Change which service an order ships through. Only at "Create manifest", before it is on a manifest: the AWB belongs to the service that made it.
+// Change which service an order ships through. Only at "Schedule pickup / Manifest", before it is on a manifest: the AWB belongs to the service that made it.
 // Needed for orders that were already past the slip step before Shiprocket existed (they count as Shipway), and for a wrong tap.
 function providerChanged(doc, input = {}, who = { id: 'system', name: 'System' }, now = new Date()) {
   if (stepOf(doc) !== 'manifest') {
     throw httpErr(409, stepOf(doc) === 'slip'
-      ? `Order #${doc.orderId} is still at the packing slip: choose Shipway or Shiprocket when you press DONE.`
+      ? `Order #${doc.orderId} is still at the Generate label step: choose Shipway or Shiprocket when you press DONE.`
       : `Order #${doc.orderId} is already on a manifest, so its service cannot be changed any more. Refresh to see its latest step.`);
   }
   const to = cleanProvider(input.provider);
@@ -215,12 +215,11 @@ const idsOf = (many, one) => [...new Set((Array.isArray(many) && many.length ? m
 // Pack Orders: the box is packed. The AWB and the manifest were settled in the steps before, so nothing is typed here. input: { photoIds } (photoId still works for one photo)
 function packedDone(doc, input = {}, conf, who = { id: 'system', name: 'System' }, now = new Date()) {
   if (stepOf(doc) !== 'packed' || isHeld(doc)) throw wrongStep(doc, 'packed');
-  if (!manifestOf(doc)) throw httpErr(409, `Order #${doc.orderId} is not on a manifest yet. It goes back to Create manifest, where its manifest is fetched.`);
+  if (!manifestOf(doc)) throw httpErr(409, `Order #${doc.orderId} is not on a manifest yet. It goes back to Schedule pickup / Manifest, where its manifest is fetched.`);
   const known = awbOf(doc);
   const awb = cleanAwb(input.awb || known.awb);
   const photoIds = idsOf(input.photoIds, input.photoId);
   if (photoIds.length > MAX_PHOTOS) throw httpErr(400, `Add at most ${MAX_PHOTOS} photos`);
-  if (conf.stages.packed.requirePhoto && !photoIds.length) throw httpErr(400, 'Add at least one photo of the packed box first');
   const courier = cleanCourier(input.courier || known.courier);
   const t = timing(doc, conf, now);
   const dq = { ...(doc.dq || {}), step: 'handover', stepAt: now, packed: { at: now, byName: who.name, byId: who.id, awb, courier, photoId: photoIds[0] || null, photoIds, ...t } };
@@ -266,7 +265,7 @@ function manifestAssigned(doc, input = {}, who = { id: 'system', name: 'System' 
   return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest', label: `Added to ${PR.labelOf(provider)} manifest ${id}${courier ? ` (${courier})` : ''}` }] };
 }
 
-// Create manifest CHECK, found: the order IS part of a manifest, so it goes ahead to Pack Orders with that manifest saved (and any query is closed).
+// Schedule pickup / Manifest CHECK, found: the order IS part of a manifest, so it goes ahead to Pack Orders with that manifest saved (and any query is closed).
 function manifestChecked(doc, input = {}, who = { id: 'system', name: 'System' }, now = new Date()) {
   if (stepOf(doc) !== 'manifest' || isHeld(doc)) throw wrongStep(doc, 'manifest');
   const id = String(input.manifestId || '').trim().slice(0, 60);
@@ -278,7 +277,7 @@ function manifestChecked(doc, input = {}, who = { id: 'system', name: 'System' }
   return { set: { dq }, entries: [{ ...base(doc, who, now), action: 'manifest', label: `Part of ${PR.labelOf(provider)} manifest ${id}${courier ? ` (${courier})` : ''} · moved to ${STEP_LABEL.packed}` }] };
 }
 
-// Create manifest CHECK, not found: the order is not part of any manifest. It stays at Create manifest and a "Manifest Missing" query is raised on it.
+// Schedule pickup / Manifest CHECK, not found: the order is not part of any manifest. It stays at Schedule pickup / Manifest and a "Manifest Missing" query is raised on it.
 // Asked again and again by the background check: the query is raised once, not once per check.
 const queryOf = (doc) => (doc && doc.dq && doc.dq.query && doc.dq.query.type ? doc.dq.query : null);
 function manifestMissing(doc, input = {}, who = { id: 'system', name: 'System' }, now = new Date()) {
@@ -300,7 +299,7 @@ function manifestRejected(doc, input = {}, who = { id: 'system', name: 'System' 
 }
 
 // Shiprocket makes its own manifest (the team creates it in the Shiprocket panel), so this app never creates one for those orders.
-// A Shiprocket order at "Create manifest" that has its AWB goes straight to "Order packed". Nothing is sent to Shiprocket and no manifest id is saved.
+// A Shiprocket order at "Schedule pickup / Manifest" that has its AWB goes straight to "Order packed". Nothing is sent to Shiprocket and no manifest id is saved.
 const needsOwnManifest = (doc) => PR.providerOf(doc) !== 'shiprocket';
 const skipsManifest = (doc) => stepOf(doc) === 'manifest' && !isHeld(doc) && !needsOwnManifest(doc) && !manifestOf(doc) && !!awbOf(doc).awb;
 function manifestSkipped(doc, who = { id: 'system', name: 'System' }, now = new Date()) {

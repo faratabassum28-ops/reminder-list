@@ -8,7 +8,7 @@ const cfg = (slots) => A.normaliseAssignConfig({ slots }, A.DEFAULT_ASSIGN, team
 test('an order sits in the slot of the column it is in', () => {
   assert.equal(A.slotOf({ stage: 'confirm', fuNo: 2 }), 'confirm2');
   assert.equal(A.slotOf({ stage: 'pending', fuNo: 3 }), 'pending3');
-  assert.equal(A.slotOf({ stage: 'dispatch' }), 'slip'); // no dq record yet = packing slip
+  assert.equal(A.slotOf({ stage: 'dispatch' }), 'slip'); // no dq record yet = Generate label
   assert.equal(A.slotOf({ stage: 'dispatch', dq: { step: 'handover' } }), 'handover');
   assert.equal(A.slotOf({ stage: 'dispatched' }), null);
   assert.equal(A.slotOf({ stage: 'cancelled' }), null);

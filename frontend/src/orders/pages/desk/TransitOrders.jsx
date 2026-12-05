@@ -42,7 +42,7 @@ export default function TransitOrders() {
 
   return (
     <section>
-      <p className="sd-hint">Orders handed over to the courier. Their status comes from the service you chose at the packing slip (Shipway or Shiprocket) and refreshes by itself every few minutes; press the button to fetch it right now.</p>
+      <p className="sd-hint">Orders handed over to the courier. Click an order to see its details and photos. Their status comes from the service you chose at the Generate label step (Shipway or Shiprocket) and refreshes by itself every few minutes; press the button to fetch it right now.</p>
       <div className="prov-filter" role="tablist" aria-label="Shipping service">
         {SERVICES.map(([key, label, ck]) => <button key={key} role="tab" aria-selected={provider === key} className={provider === key ? 'on' : ''} onClick={() => setProvider(key)}>{label}<b>{bp ? bp[ck] : '–'}</b></button>)}
       </div>

@@ -37,7 +37,7 @@ test('cancelled and not-in-queue orders still produce a row', () => {
 test('a dispatch-queue order past its deadline is flagged overdue', () => {
   const d = { orderId: 1504, stage: 'dispatch', orderAt: ist('2026-10-12T09:00:00'), confirmedAt: ist('2026-10-12T10:00:00'), log: [] };
   const r = A.journeyRow({ orderId: 1504, shop: shop(1504), desk: d, now: ist('2026-10-14T10:00:00') });
-  assert.equal(r.waitingAt, 'Packing slip'); assert.equal(r.overdue, 'Overdue');
+  assert.equal(r.waitingAt, 'Generate label'); assert.equal(r.overdue, 'Overdue');
 });
 
 test('workbook has three styled tabs and leaks no phone, email or street', async () => {

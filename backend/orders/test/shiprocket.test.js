@@ -12,7 +12,7 @@ const confirmed = ist('2026-10-19T09:00:00');
 const doc = (extra = {}) => ({ orderId: 2919, stage: 'dispatch', confirmedAt: confirmed, orderAt: confirmed, ...extra });
 const apply = (d, t) => ({ ...d, ...t.set });
 
-// ------------------------------------------------------------ choosing the provider at the packing slip
+// ------------------------------------------------------------ choosing the provider at the Generate label step
 test('marking the slip done stores which provider the team chose', () => {
   const d = apply(doc(), P.slipDone(doc(), conf, who, ist('2026-10-19T10:00:00'), { provider: 'shiprocket', awb: 'SR123456', courier: 'Delhivery' }));
   assert.equal(d.dq.step, 'manifest');
@@ -163,7 +163,7 @@ test('a "success" with no link is NOT treated as a manifest', () => {
 // ------------------------------------------------------------ switching the service at "Order packed"
 const atPacked = (extra = {}) => ({ orderId: 2509, stage: 'dispatch', dq: { step: 'manifest', ...extra } });
 
-test('an order at Create manifest can be moved from Shipway to Shiprocket and back, and the change is logged', () => {
+test('an order at Schedule pickup / Manifest can be moved from Shipway to Shiprocket and back, and the change is logged', () => {
   const d = atPacked(); // no choice recorded = Shipway
   const t = P.providerChanged(d, { provider: 'shiprocket' }, who, ist('2026-10-19T10:00:00'));
   assert.equal(t.set.dq.provider.name, 'shiprocket');
@@ -182,7 +182,7 @@ test('switching to the service the order already uses, or to nothing, is refused
 
 test('the service cannot be changed once the AWB is saved, or before the slip is done', () => {
   assert.throws(() => P.providerChanged({ orderId: 1, stage: 'dispatch', dq: { step: 'handover' } }, { provider: 'shiprocket' }, who), (e) => e.status === 409 && /already on a manifest/.test(e.message));
-  assert.throws(() => P.providerChanged({ orderId: 1, stage: 'dispatch', dq: { step: 'slip' } }, { provider: 'shiprocket' }, who), (e) => e.status === 409 && /packing slip/.test(e.message));
+  assert.throws(() => P.providerChanged({ orderId: 1, stage: 'dispatch', dq: { step: 'slip' } }, { provider: 'shiprocket' }, who), (e) => e.status === 409 && /Generate label/.test(e.message));
   assert.throws(() => P.providerChanged({ orderId: 1, stage: 'cancelled' }, { provider: 'shiprocket' }, who), (e) => e.status === 409);
 });
 
