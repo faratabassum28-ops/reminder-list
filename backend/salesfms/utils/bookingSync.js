@@ -66,7 +66,7 @@ export async function syncBookings() {
           if (!lead.workshop && ws) lead.workshop = ws;
           if (!lead.assignedTo) { const o = A.pick(); if (o) { lead.assignedTo = o; lead.assignedBy = "auto"; lead.assignedAt = now; } }
           if (!lead.fus?.length) lead.fus = S.planNew(now, cfg);
-          else if (!lead.fus[0].actual) { lead.fus[0].planned = now; lead.markModified("fus"); } // FU1 not done yet -> due now
+          else if (!lead.fus[0].actual && !lead.fus[0].fixed) { lead.fus[0].planned = now; lead.markModified("fus"); } // FU1 not done yet -> due now
           S.trail(lead, "payment", `Booking received: ${what}`, "Booking sheet");
           await lead.save();
           await list("matched", lead);

@@ -39,11 +39,18 @@ export const stageWho = (l, set) =>
 // every follow-up that is actionable right now (not done, not closed, previous one done)
 // (steps beyond what Settings declares — e.g. an old FU4 — are never actionable)
 export const planLen = (cfg, set) => (set === "fus" ? cfg?.plan : cfg?.attPlan)?.length ?? Infinity;
-export const tasksOf = (leads, who, cfg) =>
-  leads
+// A person is called at most DAILY_CAP times a day (same rule as the server). After that, their next follow-up waits for tomorrow —
+// EXCEPT a call the caller scheduled themselves ("Call later" -> f.fixed): that one shows at its exact minute, never earlier, and never hidden.
+export const DAILY_CAP = 2;
+const callsTodayOf = (l, sod) => ["fus", "d1Fus", "d2Fus", "d3Fus"].reduce((s, k) => s + (l[k] || []).filter((x) => x.actual && new Date(x.actual) >= sod).length, 0);
+export const tasksOf = (leads, who, cfg, now = new Date()) => {
+  const sod = new Date(now); sod.setHours(0, 0, 0, 0);
+  return leads
     .flatMap((l) => SETS.flatMap(([set, lb]) => (l[set] || []).slice(0, planLen(cfg, set)).map((f, i) => ({ l, f, i, set, lb }))))
     .filter((t) => !(t.set === "fus" && t.l.source === "razorpay")) // paid-by-Razorpay leads live in the Razorpay Payments tab, not in FU1
-    .filter((t) => t.f.planned && !t.f.actual && !t.f.skipped && (t.i === 0 || t.l[t.set][t.i - 1].actual || t.l[t.set][t.i - 1].skipped) && (!who || stageWho(t.l, t.set) === who.toLowerCase()));
+    .filter((t) => t.f.planned && !t.f.actual && !t.f.skipped && (t.i === 0 || t.l[t.set][t.i - 1].actual || t.l[t.set][t.i - 1].skipped) && (!who || stageWho(t.l, t.set) === who.toLowerCase()))
+    .filter((t) => (t.f.fixed ? new Date(t.f.planned) <= now : callsTodayOf(t.l, sod) < DAILY_CAP)); // chosen time: exactly then · otherwise: max 2 calls a day per person
+};
 
 // the person a follow-up belongs to, as they are spelled on the lead ("Unassigned" when nobody has it yet)
 export const ownerOf = (l, set) => (set === "fus" ? "" : l["d" + dayOf(set) + "Assigned"]) || l.assignedTo || "Unassigned";

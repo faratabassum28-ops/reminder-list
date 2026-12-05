@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import { useAuth } from "./auth.jsx";
 import { useToast } from "../components/Toast.jsx";
@@ -37,6 +37,32 @@ export function LeadsProvider({ children }) {
   usePolling(() => load().catch(() => {}), 90000); // pick up leads imported / updated by others
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(t); }, []); // overdue flips live
 
+  // CALL LATER: a time the caller chose must fire at that exact minute — don't wait for the 30-second tick.
+  // Sleep until the next chosen time, refresh the clock then, and say it out loud (toast + browser notification when allowed).
+  const told = useRef(new Set());
+  useEffect(() => {
+    if (!leads) return;
+    const me = (leadName || "").toLowerCase(), t0 = Date.now();
+    let next = Infinity;
+    for (const l of leads) {
+      const mine = (l.assignedTo || "").toLowerCase() === me;
+      (l.fus || []).forEach((f, i) => {
+        if (!f.fixed || f.actual || f.skipped || !f.planned) return;
+        const at = +new Date(f.planned);
+        if (at > t0) { next = Math.min(next, at); return; }
+        const id = l._id + ":" + i + ":" + at;
+        if (mine && t0 - at < 15 * 60000 && !told.current.has(id)) {
+          told.current.add(id);
+          toast(`📞 Time to call ${l.name} — you asked for this call now`, "good");
+          try { if (window.Notification && Notification.permission === "granted") new Notification("Call " + l.name + " now", { body: "Scheduled call-later time reached" }); } catch { /* notifications are optional */ }
+        }
+      });
+    }
+    if (next === Infinity) return;
+    const t = setTimeout(() => setNow(new Date()), Math.min(next - t0 + 400, 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [leads, now, leadName]);
+
   const replace = (u) => setLeads((p) => p.map((x) => (x._id === u._id ? u : x)));
   const saveFollowUp = async (l, n, body, set) => {
     replace(await api.ldSaveFollowUp(l._id, n, { ...body, set }));
@@ -56,7 +82,8 @@ export function LeadsProvider({ children }) {
 
   const all = leads || [];
   // callers: the Leads tab / Dashboard show their own lead-qualification leads (Day 1/2 live in Attendance)
-  const lqLeads = useMemo(() => (admin ? all : all.filter((l) => (l.assignedTo || "").toLowerCase() === (leadName || "").toLowerCase())), [all, admin, leadName]);
+  // Sales FMS is visible to everyone: callers see every lead (their own WORK lists still show only their own calls)
+  const lqLeads = all;
   const names = useMemo(() => [...new Set([...callers, ...all.map((l) => l.assignedTo).filter(Boolean)])].sort(), [callers, all]);
 
   // Workshops come straight from the "Workshop Name" column: the moment a lead arrives with a new name, it gets a filter.

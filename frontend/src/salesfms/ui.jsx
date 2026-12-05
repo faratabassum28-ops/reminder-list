@@ -72,7 +72,7 @@ export function UpdateModal({ m, cfg, leads, admin, onSave, onClose }) {
           <button type="button" className="modal-x" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="ld-actions">
-          <a className="ld-btn ld-btn-solid" href={"tel:" + l.phone}>📞 {admin ? l.phone : "Call"}</a>
+          <a className="ld-btn ld-btn-solid" href={"tel:" + l.phone}>📞 {l.phone || "Call"}</a>
           <a className="ld-btn" href={wa(l.phone, waText(l, cfg))} target="_blank" rel="noreferrer">💬 WhatsApp</a>
         </div>
         <div className="card-label" style={{ marginTop: 14 }}>How did the call go?</div>

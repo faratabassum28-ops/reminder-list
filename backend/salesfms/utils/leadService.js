@@ -85,11 +85,16 @@ export const setCfg = (v) => LeadConfig.findByIdAndUpdate("main", { v }, { upser
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const nameRe = (user) => new RegExp("^" + esc(leadCallerName(user) || "~") + "$", "i");
 // a caller sees a lead if they own its lead-qualification, Day 1 or Day 2 follow-ups
+// Sales FMS is open to every signed-in team member: everyone can SEE all leads (with phone numbers), history, activity and
+// bookings. Each caller's WORK lists (Today / Delayed) still show only their own calls, and only the lead's owner (or an admin)
+// can change a lead. Set SALES_SEE_ALL=0 in the environment to go back to "callers see only their own leads".
+export const SEE_ALL = process.env.SALES_SEE_ALL !== "0";
 export const mineFilter = (user) => {
-  if (user.leadAdmin) return {};
+  if (user.leadAdmin || SEE_ALL) return {};
   const re = nameRe(user);
   return { $or: [{ assignedTo: re }, { d1Assigned: re }, { d2Assigned: re }, { d3Assigned: re }] };
 };
+export const canSee = (user) => user.leadAdmin || SEE_ALL;
 export const ownsLead = (user, l) =>
   user.leadAdmin || [l.assignedTo, l.d1Assigned, l.d2Assigned, l.d3Assigned].some((x) => (x || "").toLowerCase() === leadCallerName(user).toLowerCase());
 
@@ -171,6 +176,23 @@ export const planFor = (ts, cfg, plan = cfg.plan) =>
     l.setUTCHours(h, m, 0, 0);
     return { planned: adj(U(l), cfg) };
   });
+// ---------------------------------------------------------------------------
+// One person is called at most DAILY_CAP times a day. After that, the lead's next follow-up waits for the next working
+// morning — so a lead is never chased 3-4 times in one day (DNP retries, overdue chains, callbacks piling up).
+// A call the caller scheduled themselves (Call Later -> "fixed") is the one exception: it always shows at its exact time.
+// ---------------------------------------------------------------------------
+export const DAILY_CAP = Math.max(1, Number(process.env.SALES_DAILY_FU_CAP) || 2);
+export const callsToday = (l, now = new Date()) => {
+  const sod = startOfDay(now);
+  return ["fus", "d1Fus", "d2Fus", "d3Fus"].reduce((s, k) => s + (l[k] || []).filter((x) => x.actual && new Date(x.actual) >= sod).length, 0);
+};
+// the start of the next working day (tomorrow's opening time; Sundays skipped when Settings say so)
+export function nextWorkingStart(cfg, now = new Date()) {
+  const l = L(now), [sh, sm] = hm(cfg.workStart || "09:00");
+  l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0);
+  if (cfg.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
+  return U(l);
+}
 export const DAYS = [1, 2, 3];
 export const ATTSETS = DAYS.map((d) => `d${d}Fus`); // d1Fus / d2Fus / d3Fus
 export const ALLSETS = ["fus", ...ATTSETS];
@@ -746,7 +768,7 @@ export async function reports(user, months) {
   let from = new Date(0);
   if (months > 0) { const l = L(new Date()); l.setUTCMonth(l.getUTCMonth() - months + 1, 1); l.setUTCHours(0, 0, 0, 0); from = U(l); }
   const leads = await Lead.find({ ...mineFilter(user), ts: { $gte: from } }).select("-trail").lean();
-  const acts = await LeadActivity.find({ at: { $gte: from }, ...(user.leadAdmin ? {} : { caller: nameRe(user) }) }).lean();
+  const acts = await LeadActivity.find({ at: { $gte: from }, ...(canSee(user) ? {} : { caller: nameRe(user) }) }).lean();
   const M = {}, C = {}, O = {}, W = {}, wsOf = new Map(leads.map((l) => [l.key, l.workshop || "No workshop"]));
   const m = (k) => (M[k] ||= { month: k, leads: 0, contacted: 0, connected: 0, day1: 0, day2: 0, calls: 0 });
   const c = (k) => (C[k || "Unassigned"] ||= { caller: k || "Unassigned", leads: 0, calls: 0, connected: 0, day1: 0, day2: 0 });
@@ -908,9 +930,9 @@ export async function clearDelayed() {
   let calls = 0;
   for (const set of ALLSETS) {
     const r = await Lead.updateMany(
-      { [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod } } } },
+      { [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, fixed: { $ne: true }, planned: { $lt: sod } } } },
       { $set: { [`${set}.$[e].skipped`]: true } },
-      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true }, "e.planned": { $lt: sod } }] }
+      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true }, "e.fixed": { $ne: true }, "e.planned": { $lt: sod } }] }
     );
     calls += r.modifiedCount || 0;
   }

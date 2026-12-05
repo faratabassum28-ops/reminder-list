@@ -47,13 +47,13 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
 
   if (calm) {
     const cbName = "Call later";
-    const tag = cb ? cbName + " · " + clock(f.callbackAt) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
+    const tag = cb ? cbName + " · " + clock(f.callbackAt) : f.fixed ? cbName + " · " + clock(f.planned) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
     return (
       <div className="ld-task ld-task-calm">
         <div className="ld-task-head">
           <div className="ld-who">
             <span className="ld-avatar" aria-hidden="true">{(l.name || "?").trim()[0]?.toUpperCase()}</span>
-            <div>{nameBtn}<div className="ld-small">{cb ? "They asked for a call back" : step}{detail ? " · " + detail : ""}</div></div>
+            <div>{nameBtn}<div className="ld-small"><a className="ld-phone" href={"tel:" + l.phone}>{l.phone}</a> · {cb || f.fixed ? "They asked for a call back" : step}{detail ? " · " + detail : ""}</div></div>
           </div>
           <span className="ld-soft">{tag}</span>
         </div>
@@ -69,7 +69,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
     <div className={"ld-task ld-task-sm ld-task-" + tone}>
       <div className="ld-nameline">{nameBtn}<a className="ld-phone" href={"tel:" + l.phone}>{l.phone}</a></div>
       <div className="ld-tags">
-        <Pill s={tone}>{cb ? "Call later " + fmt(f.callbackAt) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
+        <Pill s={tone}>{cb ? "Call later " + fmt(f.callbackAt) : f.fixed ? "Call later " + fmt(f.planned) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
         {l.workshop && <span className="ld-ws" title="Workshop">{l.workshop}</span>}
         <span className={"ld-who-tag" + (owner === "Unassigned" ? " none" : "")} title="Assigned to"><UserIco />{owner}</span>
       </div>
@@ -107,7 +107,7 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
   const calm = !admin, eod = endOfToday().getTime(), sod = new Date().setHours(0, 0, 0, 0);
 
   // everything actionable up to the end of today for this person, oldest first — recomputed only when the data changes
-  const due = useMemo(() => tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) <= eod).sort(byPlanned), [leads, who, cfg, eod]);
+  const due = useMemo(() => tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) <= eod).sort(byPlanned), [leads, who, cfg, eod, now]);
   // "Today": planned for today. "Delayed": planned on an earlier day. Attendee calls have their own page.
   const poolAll = useMemo(
     () => (attendees ? due.filter((t) => t.set !== "fus") : due.filter((t) => t.set === "fus" && (delayed ? !isDueToday(t) : isDueToday(t)))),
@@ -115,8 +115,10 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
   );
   const cbs = useMemo(() => (!today ? [] : leads
     .flatMap((l) => l.fus.map((f, i) => ({ l, f, i, set: "fus" })))
-    .filter((x) => needsWhen(x.f.status) && x.f.callbackAt && new Date(x.f.callbackAt) <= eod && (!who || stageWho(x.l, "fus") === who.toLowerCase()))
-    .sort((a, b) => new Date(a.f.callbackAt) - new Date(b.f.callbackAt))), [leads, who, eod, today]);
+    // a callback card exists only when NO later follow-up carries it (that one shows as the normal FU card at the chosen time) —
+    // so the same person never appears twice — and only from the chosen minute on, never before
+    .filter((x) => needsWhen(x.f.status) && x.f.callbackAt && new Date(x.f.callbackAt) <= now && !x.l.fus.slice(x.i + 1).some((y) => y.actual || y.fixed) && (!who || stageWho(x.l, "fus") === who.toLowerCase()))
+    .sort((a, b) => new Date(a.f.callbackAt) - new Date(b.f.callbackAt))), [leads, who, now, today]);
   const doneToday = useMemo(
     () => leads.flatMap((l) => SETS.flatMap(([set]) => (l[set] || []).filter((f) => f.actual && new Date(f.actual) >= sod && (!who || stageWho(l, set) === who.toLowerCase())))).length,
     [leads, who, sod]

@@ -78,9 +78,9 @@ function Shell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggleCollapsed = () => setCollapsed((v) => { localStorage.setItem("ld-sidebar-collapsed", v ? "0" : "1"); return !v; });
 
-  const overdue = tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) < now).length;
+  const overdue = tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) < now).length;
   const eod = new Date(now); eod.setHours(23, 59, 59, 999);
-  const pending = tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) <= eod);
+  const pending = tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) <= eod);
   const todayCount = pending.filter(isDueToday).length, followCount = pending.length - todayCount;
   // Sales FMS: every lead lands in FU1 straight from the sheet — no Day 1 / Day 2 attendee stages.
   const links = [

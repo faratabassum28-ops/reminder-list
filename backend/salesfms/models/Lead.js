@@ -6,9 +6,10 @@ import { db } from "../db.js";
 
 const { Schema } = mongoose;
 
+// fixed = the caller chose this exact time (Call Later): it shows at that minute, never earlier, and the daily cap never hides it.
 // One follow-up call: planned time, when it was actually done, the outcome, a note.
 const Fu = new Schema(
-  { skipped: Boolean, planned: Date, actual: Date, status: String, note: String, callbackAt: Date },
+  { skipped: Boolean, fixed: Boolean, planned: Date, actual: Date, status: String, note: String, callbackAt: Date },
   { _id: false }
 );
 

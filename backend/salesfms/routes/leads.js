@@ -125,7 +125,7 @@ router.post("/booking-test", adminOnly, wrap(async (req, res) => {
 // response is kept for a few seconds per person (admins share one copy) and retired the moment anything in the leads
 // collection changes, so people never wait on the same big query twice but never see stale data either.
 router.get("/leads", wrap(async (req, res) => {
-  const who = req.lu.leadAdmin ? "admin" : "u:" + S.leadCallerName(req.lu).toLowerCase();
+  const who = S.canSee(req.lu) ? "admin" : "u:" + S.leadCallerName(req.lu).toLowerCase();
   const body = await memo(`sd:leads:${getLeadsVersion()}:${who}`, 10_000, async () => JSON.stringify(await Lead.find(S.mineFilter(req.lu)).select("-trail").sort({ ts: -1 }).lean()));
   res.type("application/json").send(body);
 }));
@@ -133,7 +133,7 @@ router.get("/leads", wrap(async (req, res) => {
 // one lead's whole story: how it came in, who it was assigned to, every call ever made
 router.get("/leads/:id/history", wrap(async (req, res) => {
   const l = await loadLead(req.params.id);
-  if (!S.ownsLead(req.lu, l)) throw fail("Not your lead", 403);
+  if (!S.canSee(req.lu) && !S.ownsLead(req.lu, l)) throw fail("Not your lead", 403);
   const calls = await LeadActivity.find({ key: l.key }).sort({ at: -1 }).limit(200).lean();
   res.json({ trail: l.trail || [], calls: calls.map((c) => ({ at: c.at, stage: c.stage, step: c.step, status: c.status, note: c.note, caller: c.caller, delayMs: c.delayMs })) });
 }));
@@ -290,18 +290,36 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   f.note = b.note || "";
   f.callbackAt = when || undefined;
   f.actual = b.status ? new Date() : undefined;
-  const later = arr.slice(n), nx = arr[n];
+  const later = arr.slice(n), nx = arr[n], now = new Date();
   // AUTO-CLOSE: "Already enrolled", "Not interested" and "Wrong number" always end the CURRENT follow-up track (Lead FU1-3, or
   // Day 1 / Day 2 / Day 3 FU1-3) — the lead is closed, so no further FU of that same track is shown or called. The other tracks (the attendee FU1 / FU2 / FU3 of
   // Day 1 / 2 / 3) are separate arrays and are not touched: the lead still enters them as usual. If the caller later
   // corrects the status to something else, the closed steps re-open (the else-branch below).
-  if (S.closesFollowUps(cfg, f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; });
+  if (S.closesFollowUps(cfg, f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; x.fixed = false; });
   else {
     later.forEach((x) => { x.skipped = false; });
-    if (cfg.retryStatuses.includes(f.status) && nx && !nx.actual) { // AUTO-RETRY
-      const d = S.adj(new Date(Date.now() + cfg.retryHours * 36e5), cfg);
-      if (d < nx.planned) nx.planned = d;
+    if (when && nx && !nx.actual) {
+      // CALL LATER: the next follow-up is moved to EXACTLY the date and time the caller chose — it appears then, not before.
+      nx.planned = when; nx.fixed = true;
+      let prev = +when; // the steps after it keep their order (each at least a day after the one before)
+      for (const x of later.slice(1)) {
+        if (x.actual) { prev = +new Date(x.actual); continue; }
+        if (!x.fixed && +new Date(x.planned) <= prev) x.planned = S.adj(new Date(prev + 864e5), cfg);
+        prev = +new Date(x.planned);
+      }
+    } else if (nx && !nx.actual) {
+      if (nx.fixed) { // the caller changed Call Later to another status: the next call goes back to the normal plan
+        const p = S.planFor(l.ts || now, cfg, set === "fus" ? cfg.plan : cfg.attPlan)[n]?.planned;
+        nx.fixed = false; nx.planned = p && p > now ? p : S.adj(now, cfg);
+      }
+      if (cfg.retryStatuses.includes(f.status)) { // AUTO-RETRY
+        const d = S.adj(new Date(Date.now() + cfg.retryHours * 36e5), cfg);
+        if (d < nx.planned) nx.planned = d;
+      }
     }
+    // DAILY CAP: this person has already had DAILY_CAP calls today -> the next follow-up waits for the next working morning
+    // (the one thing the cap never touches is a time the caller chose themselves)
+    if (nx && !nx.actual && !nx.fixed && S.callsToday(l, now) >= S.DAILY_CAP && new Date(nx.planned) <= S.endOfDay(now)) nx.planned = S.nextWorkingStart(cfg, now);
   }
   l.markModified(set);
   await l.save();
@@ -444,7 +462,7 @@ router.post("/attendance/sheet", adminOnly, wrap(async (req, res) => {
 
 // ---------- history ----------
 router.get("/activity", wrap(async (req, res) =>
-  res.json(await LeadActivity.find(req.lu.leadAdmin ? {} : { caller: S.nameRe(req.lu) }).sort({ at: -1 }).limit(500).lean())));
+  res.json(await LeadActivity.find(S.canSee(req.lu) ? {} : { caller: S.nameRe(req.lu) }).sort({ at: -1 }).limit(500).lean())));
 
 // ---------- admin: daily board, nightly history, reports ----------
 router.get("/today", adminOnly, wrap(async (_req, res) => res.json(await S.board())));
@@ -460,7 +478,7 @@ router.get("/payments", adminOnly, wrap(async (_req, res) => {
 }));
 // "New Bookings": every booking from the New Order FMS sheet. Admins see all; a caller sees the bookings of the leads assigned to them.
 router.get("/bookings", wrap(async (req, res) => {
-  const filter = req.lu.leadAdmin ? {} : { leadKey: { $in: await Lead.find(S.mineFilter(req.lu)).distinct("key") } };
+  const filter = S.canSee(req.lu) ? {} : { leadKey: { $in: await Lead.find(S.mineFilter(req.lu)).distinct("key") } };
   const rows = await LeadBooking.find(filter).sort({ ts: -1 }).limit(1000).lean();
   res.json({ rows, total: rows.reduce((s, r) => s + (r.amount || 0), 0) });
 }));
