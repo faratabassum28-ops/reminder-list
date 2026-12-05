@@ -166,6 +166,9 @@ test('phone numbers and the WhatsApp link', () => {
   assert.equal(l, 'https://wa.me/919876543210?text=Hi%20%26%20bye');
   assert.equal(D.waLink('', 'x'), null);
   assert.equal(D.renderTemplate('Hi {name}, {order} ₹{amount} {nope}', { name: 'Asha', order: '#1500', amount: 999 }), 'Hi Asha, #1500 ₹999 {nope}');
+  // "#{order}" with a Shopify name that already has the "#" must not print two; **bold** must become WhatsApp's *bold*
+  assert.equal(D.renderTemplate('*Order - #{order}*', { order: '#3539' }), '*Order - #3539*');
+  assert.equal(D.renderTemplate('**Confirm today** reply **one word**', {}), '*Confirm today* reply *one word*');
 });
 
 test('collect amount: paid orders collect nothing, COD collects total minus partial', () => {

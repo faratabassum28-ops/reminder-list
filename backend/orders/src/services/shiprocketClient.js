@@ -167,7 +167,7 @@ async function diagnoseOrder(orderId) {
 const simple = (o) => { const sh = Array.isArray(o.shipments) ? o.shipments.filter((x) => x && (x.awb || x.awb_code)).pop() : o.shipments && (o.shipments.awb || o.shipments.awb_code) ? o.shipments : null; return { channelOrderId: clean(o.channel_order_id), shiprocketId: clean(o.id), status: clean(o.status), awb: clean(sh && (sh.awb || sh.awb_code)), courier: clean(sh && sh.courier), rtoFields: require('../lib/rtoRisk').diagnose(o) }; };
 
 // Ask Shiprocket to assign a courier to an order that is in Shiprocket but has no AWB yet (status NEW). Assigning a courier is what creates the AWB, and it
-// uses wallet balance, so it is only called when the packing team presses "Packing slip done" and never repeated automatically.
+// uses wallet balance, so it is only called when the packing team presses "Generate label done" and never repeated automatically.
 // -> { assigned: true, awb, courier, already? } | { assigned: false, message }. Login and network problems are thrown.
 // Shiprocket puts the reason for a refused assignment in different places (awb_assign_error, message, error_message...) next to a lot of counters.
 // Walk the whole answer for text under a key that sounds like an error; if there is none, show the answer itself so the reason is never hidden.
@@ -175,7 +175,7 @@ function assignReason(d, raw) {
   const found = [];
   const walk = (v, key, depth) => {
     if (depth > 6 || v == null) return;
-    if (typeof v === 'string') { if (/error|message|msg|reason|detail|status_text/i.test(key) && v.trim() && !found.includes(v.trim())) found.push(v.trim()); return; }
+    if (typeof v === 'string') { if (/error|message|msg|reason|detail|status_text|remark|rmk/i.test(key) && v.trim() && !found.includes(v.trim())) found.push(v.trim()); return; }
     if (Array.isArray(v)) { v.forEach((x) => walk(x, key, depth + 1)); return; }
     if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => walk(x, k, depth + 1));
   };
@@ -203,16 +203,47 @@ async function doAssign(orderId) {
   const list = Array.isArray(order.shipments) ? order.shipments : order.shipments ? [order.shipments] : [];
   const ship = list.filter((x) => x && x.id).pop();
   if (!ship) return { assigned: false, message: 'Shiprocket has no shipment for this order yet. Open it in Shiprocket and click Ship Now.' };
-  const body = { shipment_id: Number(ship.id) };
-  if (cfg.shiprocket.courierId) body.courier_id = Number(cfg.shiprocket.courierId);
-  const r = await call('POST', 'courier/assign/awb', { body, once: true, what: 'shipment' });
-  const d = r.data || {};
-  const inner = d.response && d.response.data ? d.response.data : {};
-  const awb = clean(inner.awb_code || inner.awb);
-  if (r.status < 400 && awb) return { assigned: true, awb, courier: clean(inner.courier_name) };
-  const why = assignReason(d, r.raw) || `HTTP ${r.status}`;
-  console.warn(`[shiprocket] courier/assign/awb for order ${bare(orderId)} (shipment ${ship.id}) failed: HTTP ${r.status} ${clean(r.raw).slice(0, 2000)}`);
-  return { assigned: false, message: `Shiprocket could not assign a courier: ${why}. Check the weight, package size, pickup address and wallet balance in Shiprocket.` };
+  // One attempt with one courier (or with none: Shiprocket then picks by the account's own rules).
+  const attempt = async (courierId) => {
+    const body = { shipment_id: Number(ship.id) };
+    if (courierId) body.courier_id = Number(courierId);
+    const r = await call('POST', 'courier/assign/awb', { body, once: true, what: 'shipment' });
+    const d = r.data || {};
+    const inner = d.response && d.response.data ? d.response.data : {};
+    const awb = clean(inner.awb_code || inner.awb);
+    if (r.status < 400 && awb) return { ok: true, awb, courier: clean(inner.courier_name) };
+    console.warn(`[shiprocket] courier/assign/awb order ${bare(orderId)} shipment ${ship.id} courier ${courierId || 'auto'}: HTTP ${r.status} ${clean(r.raw).slice(0, 2000)}`);
+    return { ok: false, why: assignReason(d, r.raw) || `HTTP ${r.status}` };
+  };
+  const first = await attempt(cfg.shiprocket.courierId);
+  if (first.ok) return { assigned: true, awb: first.awb, courier: first.courier };
+  const failures = [`${cfg.shiprocket.courierId ? `Courier ${cfg.shiprocket.courierId}` : 'Shiprocket\'s first choice'}: ${first.why}`];
+  // A courier can refuse one particular parcel (for example "restricted based on historical delivery outcomes" for COD to some customers or pincodes).
+  // Shiprocket does not move on by itself, so try the other couriers that serve this order, best first. Nothing is charged for a refused attempt, and the first one that works stops the loop.
+  if (!cfg.shiprocket.courierId) {
+    let others = [];
+    try { others = await serviceableCouriers(order.id); } catch (e) { failures.push(`could not list other couriers: ${e.message}`); }
+    for (const c of others.slice(0, MAX_COURIER_TRIES)) {
+      const t = await attempt(c.id);
+      if (t.ok) return { assigned: true, awb: t.awb, courier: t.courier || c.name };
+      failures.push(`${c.name || `Courier ${c.id}`}: ${t.why}`);
+    }
+  }
+  return { assigned: false, message: `Shiprocket could not assign any courier. ${failures.join(' | ').slice(0, 1200)}. Check the weight, package size, pickup address and wallet balance in Shiprocket.` };
+}
+
+const MAX_COURIER_TRIES = 5;
+// Couriers that can take this Shiprocket order, Shiprocket's recommended one first, then cheapest first. -> [{ id, name }]
+async function serviceableCouriers(shiprocketOrderId) {
+  const r = await call('GET', 'courier/serviceability/', { query: { order_id: shiprocketOrderId } });
+  const data = (r.data && r.data.data) || {};
+  const list = Array.isArray(data.available_courier_companies) ? data.available_courier_companies : [];
+  const rec = Number(data.recommended_courier_company_id) || 0;
+  const rate = (c) => Number(c.rate ?? c.freight_charge ?? Infinity) || Infinity;
+  return list
+    .filter((c) => c && c.courier_company_id && !c.blocked)
+    .sort((x, y) => (Number(y.courier_company_id) === rec) - (Number(x.courier_company_id) === rec) || rate(x) - rate(y))
+    .map((c) => ({ id: Number(c.courier_company_id), name: clean(c.courier_name) }));
 }
 
 // Create ONE manifest for these shipments (Shiprocket shipment ids). Shiprocket answers with a PDF link and no manifest id,

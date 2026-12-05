@@ -271,11 +271,11 @@ export default function TeamDashboard() {
               <details className="tp-how">
                 <summary>How is the score worked out?</summary>
                 <ul>
-                  <li><b>Due</b> = follow-up calls (FU1–FU3, Day 1–3) and dispatch steps (packing slip, manifest, packed, handover) whose deadline fell in the period.</li>
+                  <li><b>Due</b> = follow-up calls (FU1–FU3, Day 1–3) and dispatch steps (Generate label, manifest, packed, handover) whose deadline fell in the period.</li>
                   <li><b>Completed</b> = done, on time or late. <b>Late</b> = done after the deadline, for calls with 2 hours of grace; dispatch steps use the deadline set in Settings. <b>Not done</b> = overdue and still open.</li>
                   <li><b>Score</b> = (on time + half of late) ÷ tasks due × 100. Not done earns nothing. <b>Grades</b>: 90+ Excellent, 75–89 Good, 50–74 Needs improvement, below 50 Poor.</li>
                   <li>Tasks that are done belong to the person who did them. Open tasks belong to whoever holds the order; if nobody holds it, it counts against the team only.</li>
-                  <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; packing slip, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
+                  <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; Generate label, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
                   <li><b>Confirmation head to head</b>: <b>Confirmation %</b> = orders won (confirmed or partial paid) ÷ orders the person decided. <b>COD → Partial %</b> = COD orders that paid part up front ÷ COD orders the person decided. <b>Cancelled %</b> = cancelled ÷ orders decided (lower is better). <b>On-time %</b> = calls done on time ÷ calls due. &ldquo;Did not pick up&rdquo; is not a decision. These match the definitions on the Order funnel page.</li>
                   <li>A call due after 7 PM is due at 9 AM the next day, the same as in the queue.</li>
                 </ul>

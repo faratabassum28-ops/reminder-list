@@ -3,7 +3,7 @@
 //
 // What counts as one piece of work (an "action"), counted on the day it was DONE (not the order date):
 //   calls     : dnp (call not answered), confirm, partial (partial paid), cancel (cancelled by a person)
-//   dispatch  : slip (packing slip done), packed, handover (handed to the courier)
+//   dispatch  : slip (Generate label done), packed, handover (handed to the courier)
 // System and Shopify actions (auto-cancel, assignment, "cancelled in Shopify") never count for anyone.
 const { DAY, fmtDate, istParts } = require('./istTime');
 const DP = require('./dispatch');
@@ -27,7 +27,7 @@ const scoreOf = (onTime, late, due) => (due ? Math.round(((onTime + LATE_CREDIT 
 // The "area" of a task = which step it is due in. Used for the per-person breakdown on the Team performance page.
 const AREAS = [
   ['FU1', 'FU1 call'], ['FU2', 'FU2 call'], ['FU3', 'FU3 call'], ['Day 1', 'Pending Day 1 call'], ['Day 2', 'Pending Day 2 call'], ['Day 3', 'Pending Day 3 call'],
-  ['slip', 'Packing slip'], ['manifest', 'Manifest / AWB'], ['packed', 'Packed'], ['handover', 'Courier handover'], ['other', 'Other'],
+  ['slip', 'Generate label'], ['manifest', 'Manifest / AWB'], ['packed', 'Packed'], ['handover', 'Courier handover'], ['other', 'Other'],
 ];
 const AREA_LABEL = Object.fromEntries(AREAS);
 const areaKey = (a) => (AREA_LABEL[a] ? a : 'other');

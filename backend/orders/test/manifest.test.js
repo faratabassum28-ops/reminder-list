@@ -61,14 +61,14 @@ test('manifestAssigned saves the id and moves the order on to Order packed', () 
   assert.throws(() => P.manifestAssigned({ ...next, dq: { ...next.dq, step: 'manifest' } }, { manifestId: 'MF-2' }, who), /already on manifest MF-1/);
 });
 
-test('only orders at Create manifest with an AWB and courier, not held, not yet on a manifest, can get a manifest', () => {
+test('only orders at Schedule pickup / Manifest with an AWB and courier, not held, not yet on a manifest, can get a manifest', () => {
   assert.equal(P.eligibleForManifest(packedDoc(1)), true);
   assert.equal(P.eligibleForManifest({ ...packedDoc(1), dq: { step: 'packed', awb: { awb: 'AWB100', courier: 'D' } } }), false); // already past the manifest
   assert.equal(P.eligibleForManifest({ ...packedDoc(1), dq: { step: 'manifest' } }), false); // no AWB yet
   assert.equal(P.eligibleForManifest(packedDoc(1, '')), false); // no courier name
   assert.equal(P.eligibleForManifest(packedDoc(1, 'X', { hold: { at, note: 'x' } })), false);
   assert.equal(P.eligibleForManifest(packedDoc(1, 'X', { manifest: { id: 'M' } })), false);
-  assert.throws(() => P.manifestAssigned({ ...packedDoc(1), dq: { step: 'slip' } }, { manifestId: 'M' }, who), /at “Packing slip”/);
+  assert.throws(() => P.manifestAssigned({ ...packedDoc(1), dq: { step: 'slip' } }, { manifestId: 'M' }, who), /at “Generate label”/);
   assert.throws(() => P.manifestAssigned(packedDoc(1), {}, who), /no manifest id/);
 });
 

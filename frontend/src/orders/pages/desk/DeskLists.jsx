@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { useAutoRefresh, fmtWhen } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { fmtPhone, Empty, Lightbox, OrderDrawer, ShotImg, StageTag, notifyDesk, useDebounced, usePager } from './shared.jsx';
+import { fmtPhone, Empty, OrderDrawer, StageTag, notifyDesk, useDebounced, usePager } from './shared.jsx';
 
 const useRefreshEvent = (reload) => useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 const Search = ({ q, setQ }) => <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />;
@@ -16,7 +16,7 @@ export function PartialPaid() {
   const [q, setQ] = useState(''); const qd = useDebounced(q);
   const { data, error, loading, reload } = useApi('/desk/queue/partial', { q: qd, limit: 200 });
   useAutoRefresh(reload, 30); useRefreshEvent(reload);
-  const [open, setOpen] = useState(null); const [shot, setShot] = useState(null);
+  const [open, setOpen] = useState(null);
   const s = data && data.sums;
   return (
     <section>
@@ -28,24 +28,24 @@ export function PartialPaid() {
       </div>
       <div className="filters"><Search q={q} setQ={setQ} /></div>
       <Loading error={error} loading={loading && !data}>
-        {data && (data.items.length === 0 ? <Empty title="No partial payments yet">When someone taps Update status, then Partial paid, the amount and screenshot are kept here.</Empty> : (
-          <div className="sd-grid">
-            {data.items.map((o) => (
-              <article key={o.orderId} className={`sd-card partial ${o.stage === 'cancelled' ? 'cancelled' : ''}`}>
-                <header><div className="sd-id"><button className="link" onClick={() => setOpen(o.orderId)}>{o.orderName}</button><StageTag stage={o.stage}>{o.stage === 'cancelled' ? 'Cancelled' : o.stage === 'dispatched' ? 'Dispatched' : 'To dispatch'}</StageTag></div><span className="muted">{fmtWhen(o.partial.at)}</span></header>
-                <div className="sd-who"><b>{o.name || 'No name'}</b><span className="muted"> · {fmtPhone(o.phone)}</span></div>
-                <div className="sd-money"><div><span>Order total</span><b>{inr(o.total)}</b></div><div><span>Paid</span><b className="good-text">{inr(o.partial.amount)}</b></div><div><span>Balance</span><b>{inr(o.partial.balance)}</b></div></div>
-                {o.partial.notes && <p className="sd-note">“{o.partial.notes}”</p>}
-                {o.refundDue && <div className="banner err" style={{ margin: 0 }}>Order cancelled after payment: refund {inr(o.partial.amount)}.</div>}
-                <div className="sd-foot"><span>Taken by {o.partial.byName}{o.partial.fromFu ? ` on ${o.partial.fromFu}` : ''}</span></div>
-                {o.partial.screenshotId && <ShotImg id={o.partial.screenshotId} onOpen={setShot} />}
-              </article>
-            ))}
-          </div>
+        {data && (data.items.length === 0 ? <Empty title="No partial payments yet">When someone taps Update status, then Partial paid, the order is listed here. Click an order to see the payment screenshot.</Empty> : (
+          <div className="tablewrap"><table className="sd-table">
+            <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th className="num">Order total</th><th className="num">Paid</th><th className="num">Balance</th><th>Taken by</th><th>When</th></tr></thead>
+            <tbody>{data.items.map((o) => (
+              <tr key={o.orderId} className={`click ${o.stage === 'cancelled' ? 'cancelled' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
+                <td><b>{o.orderName}</b></td>
+                <td>{o.name || 'No name'}<div className="muted">{fmtPhone(o.phone)}</div></td>
+                <td><StageTag stage={o.stage}>{o.stage === 'cancelled' ? 'Cancelled' : o.stage === 'dispatched' ? 'Dispatched' : 'To dispatch'}</StageTag>{o.refundDue && <div className="bad-text">refund {inr(o.partial.amount)}</div>}</td>
+                <td className="num">{inr(o.total)}</td>
+                <td className="num good-text">{inr(o.partial.amount)}</td>
+                <td className="num">{inr(o.partial.balance)}</td>
+                <td>{o.partial.byName}{o.partial.fromFu ? <div className="muted">{o.partial.fromFu}</div> : null}{o.partial.notes && <div className="muted clip" title={o.partial.notes}>“{o.partial.notes}”</div>}</td>
+                <td>{fmtWhen(o.partial.at)}</td>
+              </tr>))}</tbody>
+          </table></div>
         ))}
       </Loading>
       {open && <OrderDrawer orderId={open} onClose={() => setOpen(null)} />}
-      {shot && <Lightbox src={shot} onClose={() => setShot(null)} />}
     </section>
   );
 }

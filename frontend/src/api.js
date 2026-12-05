@@ -15,6 +15,7 @@ export function setAuthToken(token) {
   // Lists like Tasks are per-person (members only see their own) — never
   // carry one person's cached copy over to the next sign-in.
   listCache.clear();
+  shortCache.clear();
 
   if (token) {
     localStorage.setItem("authToken", token);
@@ -57,6 +58,8 @@ export async function netFetch(url, init) {
 }
 
 async function request(path, options = {}) {
+  // Any write may change what the cached page reads show — drop them so the next read is always fresh.
+  if (options.method && options.method !== "GET") shortCache.clear();
   const headers = {
     "Content-Type": "application/json",
     ...(options.headers || {}),
@@ -71,6 +74,7 @@ async function request(path, options = {}) {
     headers,
   });
 
+  if (options.method && options.method !== "GET") shortCache.clear(); // and again once the write has landed
   if (res.status === 401) {
     setAuthToken(null);
     onUnauthorized?.();
@@ -105,6 +109,23 @@ function cachedList(path) {
     throw err;
   });
   listCache.set(path, { at: Date.now(), promise });
+  return promise;
+}
+
+// Short-lived read cache for the heavy page reads (Master, Dashboard, Submission Log...). Switching to a tab you just
+// left, or two components asking for the same thing at once, reuses one request instead of hitting the server again.
+// Kept for a few seconds only and wiped by every write (see request above), so data never looks stale after an edit.
+const SHORT_TTL_MS = 10_000;
+const shortCache = new Map(); // path -> { at, promise }
+function shortGet(path, ttl = SHORT_TTL_MS) {
+  const hit = shortCache.get(path);
+  if (hit && Date.now() - hit.at < ttl) return hit.promise;
+  const promise = request(path).catch((err) => {
+    shortCache.delete(path);
+    throw err;
+  });
+  shortCache.set(path, { at: Date.now(), promise });
+  if (shortCache.size > 60) shortCache.delete(shortCache.keys().next().value);
   return promise;
 }
 
@@ -270,7 +291,7 @@ export const api = {
   // ============================================================
 
   getMaster: (params = "") =>
-    request(`/master${params}`),
+    shortGet(`/master${params}`),
 
   getMasterOne: (id) =>
     request(`/master/${id}`),
@@ -363,12 +384,12 @@ export const api = {
   // ============================================================
 
   getConsolidated: (range) =>
-    request(
+    shortGet(
       `/consolidated${range ? `?range=${range}` : ""}`
     ),
 
   getSummary: (range) =>
-    request(
+    shortGet(
       `/consolidated/summary${range ? `?range=${range}` : ""}`
     ),
 
@@ -401,10 +422,10 @@ export const api = {
   // ============================================================
 
   getSubmissions: (params = "") =>
-    request(`/submissions${params}`),
+    shortGet(`/submissions${params}`),
 
   getSubmissionsSummary: () =>
-    request("/submissions/summary"),
+    shortGet("/submissions/summary"),
 
   // ============================================================
   // SETTINGS

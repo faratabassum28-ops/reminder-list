@@ -47,6 +47,10 @@ taskInstanceSchema.pre("save", function (next) {
 taskInstanceSchema.index({ planned: -1 });
 taskInstanceSchema.index({ doer: 1, planned: -1 });
 taskInstanceSchema.index({ status: 1, planned: -1 });
+// Task List "scheduled" filter (distinct task by date window), per-task regenerate / delete (task + actual) and the
+// per-person Pending/Delayed counts all used to scan far more rows than they return.
+taskInstanceSchema.index({ task: 1, actual: 1, planned: 1 });
+taskInstanceSchema.index({ doer: 1, status: 1, planned: -1 });
 
 // Any write to this collection retires every cached Master list / Dashboard
 // rollup (they're keyed by a data version — see utils/cache.js), so people
