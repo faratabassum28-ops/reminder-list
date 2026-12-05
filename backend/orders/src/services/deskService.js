@@ -84,7 +84,18 @@ async function ingestIfStale(maxAgeMs = 15000) {
   if (ingesting || Date.now() - lastIngest < maxAgeMs) return;
   lastIngest = Date.now();
   // Never waits, not even the first time after a restart: the desk already holds every order it knew; new ones appear a moment later.
-  ingesting = ingest().catch((e) => console.warn('[desk] ingest failed:', e.message)).finally(() => { ingesting = null; });
+  ingesting = ingestIfChanged().catch((e) => console.warn('[desk] ingest failed:', e.message)).finally(() => { ingesting = null; });
+}
+// The full ingest reads every Shopify order and every desk order. Over a slow database link that competes with the people using the desk,
+// so it only runs when the Shopify orders changed (count or newest update), and at least every 5 minutes regardless.
+let ingestStamp = ''; let ingestFullAt = 0;
+async function ingestIfChanged() {
+  const [n, newest] = await Promise.all([ShopifyOrder.estimatedDocumentCount(), ShopifyOrder.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean()]);
+  const stamp = `${n}|${newest && newest.updatedAt ? new Date(newest.updatedAt).getTime() : 0}`;
+  if (stamp === ingestStamp && Date.now() - ingestFullAt < 300000) return;
+  const r = await ingest();
+  ingestStamp = stamp; ingestFullAt = Date.now();
+  return r;
 }
 
 // ---------------------------------------------------------------- actions
@@ -249,9 +260,9 @@ function cardOf(desk, shop, conf, ship) {
 }
 
 async function withShop(desks, { ship = false } = {}) {
-  const conf = await getConfig();
   const ids = desks.map((d) => d.orderId);
-  const [shops, ships] = await Promise.all([
+  const [conf, shops, ships] = await Promise.all([
+    getConfig(),
     ShopifyOrder.find({ orderId: { $in: ids } }).select(SHOP_FIELDS).lean(),
     ship ? ShipwayShipment.find({ orderId: { $in: ids }, found: true }).select('orderId status group carrier awb provider').lean() : [],
   ]);
@@ -293,9 +304,13 @@ async function counts(now = new Date()) {
 }
 async function countsFresh(now = new Date()) {
   await ingestIfStale();
-  const [agg, dueAgg] = await Promise.all([
+  // everything counts() needs is asked for at the same moment (one round trip to the database, not three)
+  const [agg, dueAgg, partialN, inQueue, dconf] = await Promise.all([
     DeskOrder.aggregate([{ $group: { _id: { stage: '$stage', fuNo: '$fuNo' }, n: { $sum: 1 } } }]),
     DeskOrder.aggregate([{ $match: { stage: { $in: ['confirm', 'pending'] }, dueAt: { $lte: now } } }, { $group: { _id: { stage: '$stage', fuNo: '$fuNo' }, n: { $sum: 1 } } }]),
+    DeskOrder.countDocuments({ 'partial.amount': { $gt: 0 } }),
+    DeskOrder.find({ stage: 'dispatch' }).select('orderId dq confirmedAt orderAt').lean(),
+    getDispatchConfig(),
   ]);
   const dueBy = new Map(dueAgg.map((r) => [`${r._id.stage}:${r._id.fuNo}`, r.n]));
   const out = { confirm: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, pending: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, partialq: { total: 0, fu: [0, 0, 0] }, dispatch: 0, dispatched: 0, cancelled: 0, partial: 0, now };
@@ -308,8 +323,7 @@ async function countsFresh(now = new Date()) {
       out.partialq.total += r.n; if (fuNo >= 1 && fuNo <= 3) out.partialq.fu[fuNo - 1] += r.n;
     } else out[stage] = (out[stage] || 0) + r.n;
   }
-  out.partial = await DeskOrder.countDocuments({ 'partial.amount': { $gt: 0 } });
-  const [inQueue, dconf] = await Promise.all([DeskOrder.find({ stage: 'dispatch' }).select('orderId dq confirmedAt orderAt').lean(), getDispatchConfig()]);
+  out.partial = partialN;
   out.dispatchSteps = DP.stepCounts(inQueue, dconf, now); // { slip, packed, handover, overdue, overdueBy }
   out.hold = out.dispatchSteps.hold; // orders on hold, shown on the On hold tab
   return out;
@@ -333,7 +347,7 @@ async function queue(key, opts = {}) {
   if (ids) filter.orderId = { $in: ids };
   const limit = Math.min(200, Math.max(1, parseInt(opts.limit) || 100));
   const page = Math.max(1, parseInt(opts.page) || 1);
-  const [total, desks] = await Promise.all([DeskOrder.countDocuments(filter), DeskOrder.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).lean()]);
+  const [total, desks] = await Promise.all([DeskOrder.countDocuments(filter), DeskOrder.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).select({ log: { $slice: -10 } }).lean()]);
   const [items, c] = await Promise.all([withShop(desks, { ship: key === 'dispatch' || key === 'partial' }), counts(now)]);
   let sums = null;
   if (key === 'cancelled' || key === 'partial') { // totals across the whole list, not just this page
@@ -489,11 +503,10 @@ async function callBoard(kind, opts = {}) {
   if (kind !== 'confirm' && kind !== 'pending' && kind !== 'partialq') throw httpErr(404, 'Unknown board');
   await ingestIfStale();
   const now = new Date();
-  const acfg = await getAssignConfig();
+  const [acfg, ids] = await Promise.all([getAssignConfig(), searchIds(opts.q)]);
   const filter = { stage: kind, ...(kind === 'partialq' ? {} : assigneeFilter(opts, acfg)) };
-  const ids = await searchIds(opts.q);
   if (ids) filter.orderId = { $in: ids };
-  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : { dueAt: 1 }).limit(1000).lean();
+  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
   const [cards, c] = await Promise.all([withShop(desks), counts(now)]);
   const columns = { 1: [], 2: [], 3: [] };
   for (const card of cards) if (columns[card.fuNo]) columns[card.fuNo].push(card);
@@ -604,7 +617,7 @@ async function dispatchBoard(opts = {}) {
   const filter = { stage: 'dispatch', ...assigneeFilter(opts, acfg) };
   const ids = await searchIds(opts.q);
   if (ids) filter.orderId = { $in: ids };
-  const desks = await DeskOrder.find(filter).sort({ confirmedAt: 1 }).limit(500).lean();
+  const desks = await DeskOrder.find(filter).sort({ confirmedAt: 1 }).limit(500).select({ log: { $slice: -10 } }).lean();
   const [cards, all] = await Promise.all([
     withShop(desks, { ship: true }),
     DeskOrder.find({ stage: 'dispatch' }).select('orderId stage dq confirmedAt orderAt').lean(),

@@ -37,11 +37,14 @@ const rangeOut = (w) => ({
 
 // ---------- sync ----------
 router.get('/sync/status', wrap(async (req, res) => {
-  const last = await SyncRun.findOne().sort({ at: -1 }).lean();
-  const lastCheck = await SyncRun.findOne({ ok: true }).sort({ at: -1 }).select('at changed trigger').lean(); // sheet reached, even if nothing new
-  const lastOk = await SyncRun.findOne({ ok: true, changed: { $ne: false } }).sort({ at: -1 }).lean();   // data actually updated
-  const lastWebhook = await SyncRun.findOne({ trigger: 'webhook' }).sort({ at: -1 }).select('at').lean(); // last signal from the sheet itself
-  const sc = await getSheetConfig();
+  // five independent reads, asked for at the same moment instead of one after another
+  const [last, lastCheck, lastOk, lastWebhook, sc] = await Promise.all([
+    SyncRun.findOne().sort({ at: -1 }).lean(),
+    SyncRun.findOne({ ok: true }).sort({ at: -1 }).select('at changed trigger').lean(), // sheet reached, even if nothing new
+    SyncRun.findOne({ ok: true, changed: { $ne: false } }).sort({ at: -1 }).lean(), // data actually updated
+    SyncRun.findOne({ trigger: 'webhook' }).sort({ at: -1 }).select('at').lean(), // last signal from the sheet itself
+    getSheetConfig(),
+  ]);
   res.json({
     last, lastOk, lastCheck, lastWebhook,
     config: { source: sc.source, sheetConfigured: !!sc.sheetId, autoSyncMin: cfg.syncIntervalMin, cronEnabled: !!cfg.cronSecret, orderTab: sc.orderTab },

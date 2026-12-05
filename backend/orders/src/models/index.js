@@ -62,7 +62,7 @@ const ShopifyOrder = conn.model('ShopifyOrder', (() => { const sc = new Schema({
   },
   attrsV: Number, // version of the marketing mapping this document was written with
   syncedAt: Date,
-}, { minimize: false }); sc.index({ createdAt: -1 }); return sc; })());
+}, { minimize: false }); sc.index({ createdAt: -1 }); sc.index({ updatedAt: -1 }); return sc; })());
 
 // Tracking status from Shipway, one document per order number. Kept apart from Order: the sheet status and the Shipway status are shown side by side.
 const ShipwayShipment = conn.model('ShipwayShipment', new Schema({
