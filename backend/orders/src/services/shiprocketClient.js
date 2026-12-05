@@ -316,9 +316,17 @@ async function setCodBalance(channelOrderId, { orderTotal, paid, phone }) {
   const need = ['order_id', 'order_date', 'pickup_location', 'billing_customer_name', 'billing_address', 'billing_city', 'billing_pincode', 'billing_state', 'billing_phone'].filter((k) => !payload[k]);
   if (need.length || !items.length) throw new ShiprocketError(`Shiprocket did not give these order details, so the COD update was not sent: ${[...need, ...(items.length ? [] : ['order items'])].join(', ')}`);
   if (mode === 'dry') return { dry: true, currentCod: current, wantCod: want, newTotal, payload };
-  const u = await call('POST', 'orders/update/adhoc', { body: payload, once: true, what: 'update' });
-  if (u.status >= 400 || (u.data && u.data.status_code && Number(u.data.status_code) >= 400)) throw new ShiprocketError(`Shiprocket refused the COD update (HTTP ${u.status}): ${detailOf(u.data, u.raw) || 'no reason given'}`, { status: u.status });
-  return { ok: true, cod: want, was: current };
+  // Shiprocket's update call wants ITS OWN order id (the number in the order's Shiprocket link), not the Shopify order number. Try that first, then the channel number.
+  const tries = [clean(d.id || hit.id), payload.order_id].filter((x, i, a) => x && a.indexOf(x) === i);
+  let lastMsg = ''; let lastStatus = 0;
+  for (const oid of tries) {
+    const u = await call('POST', 'orders/update/adhoc', { body: { ...payload, order_id: /^\d+$/.test(oid) ? Number(oid) : oid }, once: true, what: 'update' });
+    const failed = u.status >= 400 || (u.data && u.data.status_code && Number(u.data.status_code) >= 400);
+    if (!failed) return { ok: true, cod: want, was: current, usedId: oid };
+    lastMsg = detailOf(u.data, u.raw) || 'no reason given'; lastStatus = u.status;
+    if (!/exist|not found/i.test(lastMsg)) break; // a different problem: another id will not help
+  }
+  throw new ShiprocketError(`Shiprocket refused the COD update (HTTP ${lastStatus}): ${lastMsg}. Tried order id ${tries.join(' then ')}.`, { status: lastStatus });
 }
 
 async function serviceableCouriers(shiprocketOrderId) {
