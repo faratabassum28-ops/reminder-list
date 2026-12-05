@@ -124,6 +124,7 @@ const corsOptions = {
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
+  maxAge: 7200, // let the browser remember the preflight: without this EVERY api call is two round trips (OPTIONS, then the call)
 };
 
 app.use(cors(corsOptions)); // also answers OPTIONS preflight
@@ -194,6 +195,12 @@ app.use("/api/workshops", requireAuth, requireApp("workshop"), workshopRoutes);
 // points (Sheet/Shopify webhooks, cron trigger, Shopify approval callback) carry
 // their own secret or signature instead. Admins see everything inside it; other
 // people see the desk team(s) (Confirmation / Dispatch) set on the Users page.
+// Slow-request log for Order Analytics: look for "[slow]" lines in the host logs to see which call is the slow one.
+app.use(["/api/orders", "/api/orders-atwaa"], (req, res, next) => {
+  const t = Date.now();
+  res.on("finish", () => { const ms = Date.now() - t; if (ms > 700) console.log(`[slow] ${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${ms}ms`); });
+  next();
+});
 app.use("/api/orders", orders.publicRouter);
 app.use("/api/orders", requireAuth, requireApp("orders"), orders.router);
 // Atwaa Orders: the same Order Analytics code as a second, separate copy (own empty database, own settings, own integrations),

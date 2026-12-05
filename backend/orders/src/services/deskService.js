@@ -577,11 +577,24 @@ async function returnUnmanifestedPacked() {
   }
 }
 
+// The two clean-up sweeps scan the whole dispatch queue. Opening the board no longer waits for them: they run in the background, at most every 30 s.
+let sweepAt = 0; let sweeping = null;
+async function sweepDispatch() {
+  await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
+  await returnUnmanifestedPacked().catch((e) => console.warn('[desk] packed sweep failed:', e.message));
+}
+function sweepDispatchSoon() {
+  if (!CACHE_ON) return sweepDispatch(); // test doubles: run it inline, as before
+  if (sweeping || Date.now() - sweepAt < 30000) return undefined;
+  sweepAt = Date.now();
+  sweeping = sweepDispatch().finally(() => { sweeping = null; });
+  return undefined;
+}
+
 async function dispatchBoard(opts = {}) {
   await ingestIfStale();
   adoptSoon();
-  await upgradeOldOrders().catch((e) => console.warn('[desk] old-order upgrade failed:', e.message));
-  await returnUnmanifestedPacked().catch((e) => console.warn('[desk] packed sweep failed:', e.message));
+  await sweepDispatchSoon();
   const now = new Date();
   const [dconf, acfg] = await Promise.all([getDispatchConfig(), getAssignConfig()]);
   const filter = { stage: 'dispatch', ...assigneeFilter(opts, acfg) };

@@ -222,6 +222,7 @@ deskOrderSchema.index({ 'assignee.id': 1, stage: 1 });
 deskOrderSchema.index({ 'dq.awb.awb': 1 }, { sparse: true });
 deskOrderSchema.index({ 'dq.packed.awb': 1 }, { sparse: true }); // "is this AWB already on another order?"
 // list sorts used by the tabs (In transit, Dispatch, Cancelled, Partial paid): without these every tab switch scans the whole collection
+deskOrderSchema.index({ stage: 1, 'dq.step': 1 });
 deskOrderSchema.index({ stage: 1, 'dispatch.at': -1 });
 deskOrderSchema.index({ stage: 1, confirmedAt: 1 });
 deskOrderSchema.index({ stage: 1, 'cancel.at': -1 });
