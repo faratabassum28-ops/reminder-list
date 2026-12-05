@@ -18,6 +18,24 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       />
     </noscript>
+    <!-- Wake the server (a sleeping free-tier host takes a long time to answer the first call) and open the connection to it
+         while the app files are still downloading, instead of after they have run. -->
+    <script>
+      (function () {
+        try {
+          var u = "%VITE_API_URL%";
+          if (u.charAt(0) === "%") u = "/api";
+          u = u.replace(/\/$/, "");
+          var o = new URL(u, location.href).origin;
+          if (o !== location.origin) {
+            var l = document.createElement("link");
+            l.rel = "preconnect"; l.href = o; l.crossOrigin = "anonymous";
+            document.head.appendChild(l);
+          }
+          fetch(u + "/health", { mode: "no-cors", keepalive: true }).catch(function () {});
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>MySoulSchool Ops — Reminder List &amp; Workshop PMS</title>
     <meta name="theme-color" content="#1c2130" />

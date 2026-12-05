@@ -75,12 +75,16 @@ let lastIngest = 0; let ingesting = null;
 // Runs in the background: a tab switch never waits for it. (Before, the first request every 15 s sat through a full Shopify -> desk ingest.)
 // The very first call after a server start still waits, so an empty desk is never shown.
 async function ingestIfStale(maxAgeMs = 15000) {
-  if (ingesting) return lastIngest ? undefined : ingesting;
-  if (Date.now() - lastIngest < maxAgeMs) return undefined;
-  const first = !lastIngest;
+  if (!CACHE_ON) { // test doubles: run it inline, as before
+    if (Date.now() - lastIngest < maxAgeMs) return;
+    lastIngest = Date.now();
+    try { await ingest(); } catch (e) { console.warn('[desk] ingest failed:', e.message); }
+    return;
+  }
+  if (ingesting || Date.now() - lastIngest < maxAgeMs) return;
   lastIngest = Date.now();
+  // Never waits, not even the first time after a restart: the desk already holds every order it knew; new ones appear a moment later.
   ingesting = ingest().catch((e) => console.warn('[desk] ingest failed:', e.message)).finally(() => { ingesting = null; });
-  return first ? ingesting : undefined;
 }
 
 // ---------------------------------------------------------------- actions
@@ -1313,7 +1317,7 @@ async function refresh() {
 }
 
 function start() {
-  setTimeout(() => ingestIfStale(0), 15000);
+  setTimeout(() => { ingestIfStale(0); counts().catch(() => {}); }, 2000); // warm up right after start, so the first person to open the desk does not pay for it
   setInterval(() => ingestIfStale(0), 60 * 1000);
   const cfg = require('../config');
   const every = Math.min(...[cfg.shipway.syncIntervalMin, cfg.shiprocket.syncIntervalMin].filter((n) => n > 0), Infinity); // Shipway and Shiprocket share one rhythm (0 = only by button)
