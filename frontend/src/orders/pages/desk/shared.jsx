@@ -476,7 +476,7 @@ export function OrderDrawer({ orderId, onClose }) {
                 {c.partial.screenshotId && <ShotImg id={c.partial.screenshotId} onOpen={setShot} />}
               </div>
             )}
-            {c.replacement && (c.replacement.awaiting
+            {c.replacement && !c.replacementOf && (c.replacement.awaiting
               ? <div className="sd-box warn"><b>Waiting for {c.replacement.expectedName || 'the -C order'}</b><span>Cancel this order in Shopify and create {c.replacement.expectedName || 'the -C order'}{c.replacement.expectedTotal != null ? ` with the total set to ${inr(c.replacement.expectedTotal)}` : ''}. It enters Dispatch by itself after the next Shopify sync.</span></div>
               : <div className="sd-box good"><b>Replaced by {c.replacement.name}</b><span>The balance is collected on {c.replacement.name}; nothing to refund.</span></div>)}
             {c.replacementOf && <div className="sd-box violet"><b>Balance order of {c.replacesName}</b><span>{c.paidEarlier ? `${inr(c.paidEarlier)} was already received on ${c.replacesName}. ` : ''}Confirmed automatically, so it starts at the packing slip step.</span></div>}
