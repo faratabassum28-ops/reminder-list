@@ -242,7 +242,34 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const num = (...v) => { for (const x of v) { const n = Number(x); if (x !== undefined && x !== null && x !== '' && Number.isFinite(n)) return n; } return 0; };
 const syncMode = () => String(process.env.SHIPROCKET_PARTIAL_SYNC || '').trim().toLowerCase();
 
-async function setCodBalance(channelOrderId, { orderTotal, paid }) {
+const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const p2 = (n) => String(n).padStart(2, '0');
+// Shiprocket wants "YYYY-MM-DD HH:mm"; its own order view may give "5 Dec 2026".
+function srDate(v) {
+  const t = clean(v);
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]} ${m[4] || '00'}:${m[5] || '00'}`;
+  m = t.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m && MON[m[2].toLowerCase()]) return `${m[3]}-${p2(MON[m[2].toLowerCase()])}-${p2(m[1])} ${p2(m[4] || 0)}:${p2(m[5] || 0)}`;
+  return '';
+}
+// Shiprocket's order view hides the phone as xxxxxxxxxx. Use it only if it is a real number, else the number we hold from Shopify.
+const realPhone = (...v) => { for (const x of v) { const d = clean(x).replace(/\D/g, ''); if (d.length >= 10) return d.slice(-10); } return ''; };
+// The update call wants the pickup location's NAME (nickname, e.g. "work"), but the order view only gives the address.
+async function pickupName(d) {
+  const forced = clean(process.env.SHIPROCKET_PICKUP_LOCATION);
+  if (forced) return forced;
+  const r = await call('GET', 'settings/company/pickup');
+  const list = r.data && r.data.data && Array.isArray(r.data.data.shipping_address) ? r.data.data.shipping_address : [];
+  const text = `${clean(d.pickup_location)} ${JSON.stringify(d.pickup_address_detail || '')}`;
+  const pid = d.pickup_address_detail && (d.pickup_address_detail.id || d.pickup_address_detail.pickup_id);
+  const m = list.find((x) => pid && String(x.id) === String(pid)) || list.find((x) => x.address && text.includes(clean(x.address).slice(0, 25))) || (list.length === 1 ? list[0] : null);
+  const name = clean(m && m.pickup_location);
+  if (!name) throw new ShiprocketError(`Could not tell which Shiprocket pickup location this order uses${list.length ? ` (yours: ${list.map((x) => x.pickup_location).join(', ')})` : ''}. Set SHIPROCKET_PICKUP_LOCATION on the server to the pickup name, for example work.`);
+  return name;
+}
+
+async function setCodBalance(channelOrderId, { orderTotal, paid, phone }) {
   const mode = syncMode();
   if (mode !== 'dry' && mode !== 'live') return { skipped: 'off', note: 'Set SHIPROCKET_PARTIAL_SYNC to dry or live to update Shiprocket' };
   const want = r2(Number(orderTotal) - Number(paid));
@@ -265,23 +292,30 @@ async function setCodBalance(channelOrderId, { orderTotal, paid }) {
   if (extra <= 0) return { skipped: `Shiprocket total ${current} is already below the balance ${want}` };
   const items = (Array.isArray(d.products) ? d.products : Array.isArray(d.order_items) ? d.order_items : []).map((p) => ({ name: clean(p.name || p.product_name), sku: clean(p.sku || p.channel_sku || p.name), units: num(p.quantity, p.units, 1), selling_price: num(p.selling_price, p.price), discount: num(p.discount, 0), tax: num(p.tax, 0), hsn: p.hsn || '' }));
   const sd = Array.isArray(d.shipments) ? d.shipments[0] : d.shipments;
+  const subTotal = num(d.sub_total, items.reduce((x, i) => x + i.selling_price * i.units, 0));
+  const oldDiscount = num(d.total_discount, d.discount);
+  const ship = num(d.shipping_charges); const gift = num(d.giftwrap_charges); let trans = num(d.transaction_charges);
+  const hidden = r2(current - (subTotal - oldDiscount + ship + gift + trans)); // charges Shiprocket counts in the total but does not list (for example the COD charge)
+  if (hidden > 0) trans = r2(trans + hidden);
   const payload = {
     order_id: clean(d.channel_order_id || hit.channel_order_id), shipment_id: sd && sd.id ? sd.id : undefined,
-    order_date: clean(d.order_date || d.created_at || hit.created_at).slice(0, 16) || undefined,
-    pickup_location: clean(d.pickup_location || (d.pickup_address_detail && d.pickup_address_detail.pickup_code) || (d.pickup_address_detail && d.pickup_address_detail.name)),
+    order_date: srDate(d.order_date || d.created_at || hit.created_at),
+    pickup_location: await pickupName(d),
     billing_customer_name: clean(d.billing_customer_name || d.customer_name), billing_last_name: clean(d.billing_last_name || ''),
     billing_address: clean(d.billing_address || d.customer_address), billing_address_2: clean(d.billing_address_2 || d.customer_address_2 || ''),
     billing_city: clean(d.billing_city || d.customer_city), billing_pincode: clean(d.billing_pincode || d.customer_pincode), billing_state: clean(d.billing_state || d.customer_state),
-    billing_country: clean(d.billing_country || d.customer_country || 'India'), billing_email: clean(d.billing_email || d.customer_email), billing_phone: clean(d.billing_phone || d.customer_phone),
+    billing_country: clean(d.billing_country || d.customer_country || 'India'), billing_email: clean(d.billing_email || d.customer_email),
+    billing_phone: realPhone(d.billing_phone, d.customer_phone, phone),
     shipping_is_billing: true, order_items: items, payment_method: 'COD',
-    shipping_charges: num(d.shipping_charges), giftwrap_charges: num(d.giftwrap_charges), transaction_charges: num(d.transaction_charges),
-    total_discount: r2(num(d.total_discount, d.discount) + extra),
-    sub_total: num(d.sub_total, items.reduce((a, i) => a + i.selling_price * i.units, 0)),
+    shipping_charges: ship, giftwrap_charges: gift, transaction_charges: trans,
+    total_discount: r2(oldDiscount + extra), sub_total: subTotal,
     length: num(d.length, sd && sd.length, 10), breadth: num(d.breadth, sd && sd.breadth, 10), height: num(d.height, sd && sd.height, 10), weight: num(d.weight, sd && sd.weight, 0.5),
   };
+  const newTotal = r2(payload.sub_total - payload.total_discount + payload.shipping_charges + payload.giftwrap_charges + payload.transaction_charges);
+  if (Math.abs(newTotal - want) >= 1) throw new ShiprocketError(`The update would make the COD amount Rs ${newTotal} instead of Rs ${want}, so it was not sent. Check the order's charges in Shiprocket.`);
   const need = ['order_id', 'order_date', 'pickup_location', 'billing_customer_name', 'billing_address', 'billing_city', 'billing_pincode', 'billing_state', 'billing_phone'].filter((k) => !payload[k]);
   if (need.length || !items.length) throw new ShiprocketError(`Shiprocket did not give these order details, so the COD update was not sent: ${[...need, ...(items.length ? [] : ['order items'])].join(', ')}`);
-  if (mode === 'dry') return { dry: true, currentCod: current, wantCod: want, payload };
+  if (mode === 'dry') return { dry: true, currentCod: current, wantCod: want, newTotal, payload };
   const u = await call('POST', 'orders/update/adhoc', { body: payload, once: true, what: 'update' });
   if (u.status >= 400 || (u.data && u.data.status_code && Number(u.data.status_code) >= 400)) throw new ShiprocketError(`Shiprocket refused the COD update (HTTP ${u.status}): ${detailOf(u.data, u.raw) || 'no reason given'}`, { status: u.status });
   return { ok: true, cod: want, was: current };
