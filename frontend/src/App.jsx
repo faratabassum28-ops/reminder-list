@@ -97,7 +97,7 @@ export default function App() {
     api.getMessagesUnreadCount().then((r) => setMsgUnread(r.total)).catch(() => {});
   };
   useEffect(loadMsgUnread, [user]);
-  usePolling(loadMsgUnread, 12000);
+  usePolling(loadMsgUnread, 30000);
   useEffect(() => {
     localStorage.setItem("sidebar-collapsed", collapsed ? "1" : "0");
   }, [collapsed]);
@@ -119,6 +119,22 @@ export default function App() {
     if (!user || !hasReminder) return;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
     idle(prefetchPages);
+  }, [user]);
+
+  // Same idea for the other apps a person was given: download their code quietly while idle, so opening
+  // Workshop PMS / Lead FMS / Orders... from the hub (or switching between apps) doesn't wait on a download.
+  useEffect(() => {
+    if (!user) return;
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 2500));
+    idle(() => {
+      if (hasWorkshop) import("./workshops/WorkshopApp.jsx");
+      if (hasTickets) import("./tickets/TicketsApp.jsx");
+      if (hasOrders) import("./orders/OrdersApp.jsx");
+      if (hasCertificates) import("./certificates/CertificatesApp.jsx");
+      if (hasEmi) import("./emi/EmiApp.jsx");
+      if (hasLeadFms) import("./leadfms/LeadsApp.jsx");
+      if (hasSalesFms) import("./salesfms/LeadsApp.jsx");
+    });
   }, [user]);
 
   if (loading) return <LoadingScreen slow={slow} />;

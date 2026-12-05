@@ -3,7 +3,8 @@ import mongoose from "mongoose";
 import User from "../../models/User.js";
 import { Team } from "../team.js";
 import { cleanFmsRole } from "../../utils/access.js";
-import { Lead, LeadActivity, LeadSnapshot } from "../models/Lead.js";
+import { Lead, LeadActivity, LeadSnapshot, getLeadsVersion } from "../models/Lead.js";
+import { memo } from "../../utils/cache.js";
 import { clearAuthCache } from "../../middleware/auth.js";
 import * as S from "../utils/leadService.js";
 import * as W from "../utils/waService.js";
@@ -98,7 +99,14 @@ router.post("/sheet-test", adminOnly, wrap(async (req, res) => {
 
 
 // ---------- leads ----------
-router.get("/leads", wrap(async (req, res) => res.json(await Lead.find(S.mineFilter(req.lu)).select("-trail").sort({ ts: -1 }).lean())));
+// The full list is what every Lead FMS page shares, and it is re-requested on every open and every poll. The serialized
+// response is kept for a few seconds per person (admins share one copy) and retired the moment anything in the leads
+// collection changes, so people never wait on the same big query twice but never see stale data either.
+router.get("/leads", wrap(async (req, res) => {
+  const who = req.lu.leadAdmin ? "admin" : "u:" + S.leadCallerName(req.lu).toLowerCase();
+  const body = await memo(`ld:leads:${getLeadsVersion()}:${who}`, 10_000, async () => JSON.stringify(await Lead.find(S.mineFilter(req.lu)).select("-trail").sort({ ts: -1 }).lean()));
+  res.type("application/json").send(body);
+}));
 
 // one lead's whole story: how it came in, who it was assigned to, every call ever made
 router.get("/leads/:id/history", wrap(async (req, res) => {

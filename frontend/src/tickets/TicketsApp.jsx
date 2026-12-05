@@ -35,7 +35,7 @@ export default function TicketsApp() {
 
   const loadCount = () => api.getTicketCount().then(setCount).catch(() => {});
   useEffect(() => { loadCount(); }, []);
-  usePolling(loadCount, 8000);
+  usePolling(loadCount, 20000);
   useEffect(() => { localStorage.setItem("tk-sidebar-collapsed", collapsed ? "1" : "0"); }, [collapsed]);
 
   const links = [

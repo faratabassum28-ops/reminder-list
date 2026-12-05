@@ -71,8 +71,8 @@ export default function Messages() {
     loadUnread();
     api.getMessagePeople().then((r) => setPeople(r.users || [])).catch(() => {});
   }, []);
-  usePolling(loadConversations, 5000);
-  usePolling(loadUnread, 5000);
+  usePolling(loadConversations, 12000);
+  usePolling(loadUnread, 12000);
 
   usePolling(() => {
     if (active?.type === "dm") {
@@ -86,7 +86,7 @@ export default function Messages() {
         setMessages(r.messages);
       }).catch(() => {});
     }
-  }, 4000);
+  }, 6000);
 
   // ALWAYS scroll to bottom — new messages anchor at bottom
   useEffect(() => {

@@ -68,6 +68,21 @@ const LeadSchema = new Schema(
   { timestamps: true }
 );
 LeadSchema.index({ ts: -1 });
+// a caller's own list is "assigned to me (any stage), newest first" — keep it off a full collection scan
+LeadSchema.index({ assignedTo: 1, ts: -1 });
+LeadSchema.index({ d1Assigned: 1 });
+LeadSchema.index({ d2Assigned: 1 });
+LeadSchema.index({ d3Assigned: 1 });
+
+// Change counter for the cached GET /leads response (see routes/leads.js): any write to the leads
+// collection bumps it, so the next request after a change always reads fresh data.
+let leadsVersion = 0;
+export const getLeadsVersion = () => leadsVersion;
+const bumpLeads = () => { leadsVersion++; };
+LeadSchema.post("save", bumpLeads);
+LeadSchema.post("insertMany", bumpLeads);
+LeadSchema.post("bulkWrite", bumpLeads);
+for (const op of ["updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndUpdate", "findOneAndDelete", "findOneAndReplace", "replaceOne"]) LeadSchema.post(op, bumpLeads);
 LeadSchema.pre("save", function () {
   if (this.phone) this.phone10 = this.phone.replace(/\D/g, "").slice(-10);
   this.emailKey = (this.email || "").trim().toLowerCase();
