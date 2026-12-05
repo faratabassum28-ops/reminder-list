@@ -81,7 +81,12 @@ function tenDigits(raw) {
 }
 const dialNumber = (raw) => { const t = tenDigits(raw); return t ? `+91${t}` : null; };
 function renderTemplate(tpl, v) {
-  return String(tpl || '').replace(/\{(name|order|items|amount|balance)\}/g, (_, k) => (v[k] === undefined || v[k] === null ? '' : String(v[k])));
+  const out = String(tpl || '')
+    // Shopify order names already start with "#" (#3539), so a template written "#{order}" printed "##3539": keep exactly one.
+    .replace(/#+\{order\}/g, '{order}')
+    .replace(/\{(name|order|items|amount|balance)\}/g, (_, k) => (v[k] === undefined || v[k] === null ? '' : String(v[k])));
+  // WhatsApp bolds with ONE asterisk each side (*word*). Markdown-style **word** shows the stray asterisks, so fold it down.
+  return out.replace(/\*{2,}([^*\n]+?)\*{2,}/g, '*$1*');
 }
 function waLink(raw, text) {
   const t = tenDigits(raw);
