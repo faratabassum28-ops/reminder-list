@@ -461,5 +461,19 @@ async function cancelAwbs(awbs) {
   if (r.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
   return failedReply(r) ? { cancelled: false, message: detailOf(r.data, r.raw) || ('HTTP ' + r.status) } : { cancelled: true, message: detailOf(r.data, r.raw) || 'Cancelled' };
 }
-module.exports = { cancelAwbs, ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, replaceWithBalanceOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+// Cancel one order in Shiprocket by our order key (the order's channel id, e.g. 1300). Used when the desk auto-cancels an order nobody answered for.
+// -> { cancelled: true } | { already: true } | { notFound: true } | { moving: true } | { cancelled: false, message }. Throws only for login problems (code 'auth') and network errors.
+async function cancelOrder(orderId) {
+  if (isMock()) return { cancelled: true, message: 'Cancelled (demo)' };
+  const found = await getOrderShipment(orderId);
+  if (!found.found) return { notFound: true, message: found.message };
+  const hit = found.response.order;
+  const status = clean(hit.status);
+  if (/cancel/i.test(status)) return { already: true, message: 'Already cancelled in Shiprocket' };
+  if (/(\brto\b|return|deliver|in[\s-]?transit|out for|picked[\s-]?up|\blost\b)/i.test(status)) return { cancelled: false, moving: true, message: `Shiprocket shows it as "${status}", so it cannot be cancelled there` };
+  const r = await call('POST', 'orders/cancel', { body: { ids: [/^\d+$/.test(clean(hit.id)) ? Number(hit.id) : hit.id] }, once: true, what: 'cancellation' });
+  if (r.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
+  return failedReply(r) ? { cancelled: false, message: detailOf(r.data, r.raw) || `HTTP ${r.status}` } : { cancelled: true, message: detailOf(r.data, r.raw) || 'Cancelled' };
+}
+module.exports = { cancelOrder, cancelAwbs, ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, replaceWithBalanceOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
 

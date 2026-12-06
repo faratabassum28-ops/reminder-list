@@ -57,6 +57,8 @@ module.exports = {
     courierId: (env.SHIPROCKET_COURIER_ID || '').trim(),
     // How often to refresh tracking status (0 = only by button). Shipway and Shiprocket orders share one timer.
     syncIntervalMin: env.SHIPROCKET_SYNC_INTERVAL_MIN === undefined || env.SHIPROCKET_SYNC_INTERVAL_MIN === '' ? 10 : Math.max(0, Number(env.SHIPROCKET_SYNC_INTERVAL_MIN) || 0),
+    // When the desk auto-cancels an order (no answer after 6 follow-ups), cancel it in Shiprocket too. Set SHIPROCKET_CANCEL_ON_AUTO_CANCEL=0 to turn it off.
+    cancelOnAutoCancel: env.SHIPROCKET_CANCEL_ON_AUTO_CANCEL !== '0',
   },
   // Confirm Queue / Dispatch Desk. Proof video is built into the data model but off until switched on (FLOW_VIDEO_ENABLED=1).
   flow: { videoEnabled: env.FLOW_VIDEO_ENABLED === '1' },

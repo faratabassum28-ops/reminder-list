@@ -156,6 +156,7 @@ async function act(user, orderId, action, input = {}) {
   const out = brief(await applyTransition(doc, t));
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
   if (action === 'cancel') cancelInShipway(orderId); // likewise not awaited
+  if (action === 'dnp' && out.stage === 'cancelled') cancelInShiprocket(orderId); // last follow-up got no answer, so the system cancelled it: cancel it in Shiprocket too (not awaited)
   return out;
 }
 
@@ -276,6 +277,26 @@ async function cancelInShipway(orderId) {
   } catch (e) {
     console.warn(`[desk] Shipway cancel for #${orderId} failed:`, e.message);
     await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${e.message}`);
+  }
+}
+// The system auto-cancelled an order (no answer after 6 follow-ups): cancel it in Shiprocket too, so nothing is booked or picked up for it.
+// Never blocks the action and never throws: the result is written to the order's history. Off with SHIPROCKET_CANCEL_ON_AUTO_CANCEL=0.
+// -> { state: 'cancelled' | 'already' | 'not_found' | 'blocked' | 'failed' | 'off', message }
+async function cancelInShiprocket(orderId) {
+  const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
+  try {
+    const cfg = require('../config'); const client = require('./shiprocketClient');
+    if (!cfg.shiprocket.cancelOnAutoCancel || !(client.isConfigured() || client.isMock())) return { state: 'off', message: 'Shiprocket cancel is off or Shiprocket is not set up' };
+    const r = await client.cancelOrder(orderId);
+    if (r.cancelled) { await log('shiprocket_cancel', 'Order cancelled in Shiprocket too'); return { state: 'cancelled', message: r.message }; }
+    if (r.already) { await log('shiprocket_cancel_skipped', 'Already cancelled in Shiprocket'); return { state: 'already', message: r.message }; }
+    if (r.notFound) { await log('shiprocket_cancel_skipped', 'Not cancelled in Shiprocket: the order is not in Shiprocket'); return { state: 'not_found', message: r.message }; }
+    await log('shiprocket_cancel_failed', `NOT cancelled in Shiprocket: ${r.message}`);
+    return { state: r.moving ? 'blocked' : 'failed', message: r.message };
+  } catch (e) {
+    console.warn(`[desk] Shiprocket cancel for #${orderId} failed:`, e.message);
+    await log('shiprocket_cancel_failed', `NOT cancelled in Shiprocket: ${e.message}`);
+    return { state: 'failed', message: e.message };
   }
 }
 const brief = (d) => ({ orderId: d.orderId, stage: d.stage, fuNo: d.fuNo, status: D.statusLabel(d), dueAt: d.dueAt || null });
@@ -1455,4 +1476,4 @@ function start() {
   }
 }
 
-module.exports = { autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { cancelInShiprocket, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
