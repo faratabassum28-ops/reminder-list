@@ -1315,3 +1315,10 @@
 .oa-scope .dq-actions .dq-dl {flex: 0 0 auto; min-height: 30px; padding: 4px 14px; border-radius: 99px; font-size: 12px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; color: var(--ink);}
 .oa-scope .dq-actions .dq-done {margin-left: auto;}
 .oa-scope[data-oa-theme="dark"] .dq-count {background: rgba(255,255,255,.08); color: var(--ink);}
+
+/* Order Packed manifest cards: Download manifest looks like a link, DONE looks like a button */
+.oa-scope .dq-card.dq-pack .dq-actions .dq-dl {color: #1d4ed8; font-weight: 700; background: transparent; border: 0; padding: 3px 4px; text-decoration: none;}
+.oa-scope .dq-card.dq-pack .dq-actions .dq-dl:hover:not(:disabled) {background: transparent; color: #1e40af; text-decoration: underline;}
+.oa-scope[data-oa-theme="dark"] .dq-card.dq-pack .dq-actions .dq-dl {color: #7aa7ff;}
+.oa-scope .dq-card.dq-pack .dq-actions .dq-done {flex: 0 0 auto; margin-left: auto; background: var(--good); color: #fff; border-radius: 99px; padding: 6px 16px; min-height: 32px; font-size: 12px; font-weight: 700;}
+.oa-scope .dq-card.dq-pack .dq-actions .dq-done:hover:not(:disabled) {background: #166456; color: #fff;}
