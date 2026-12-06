@@ -1416,17 +1416,17 @@ async function autoSlipSweep({ limit = 80 } = {}) {
         const saved = PR.norm(doc.dq && doc.dq.provider && doc.dq.provider.name);
         const tries = saved ? [saved] : ['shiprocket', 'shipway'].filter((p) => providerClient(p).isConfigured());
         const wasCancelled = (awb) => (doc.log || []).some((l) => l.action === 'moved_back' && String(l.label || '').includes(awb));
-        let got = null; let provider = null; let stale = false;
+        let got = null; let provider = null;
         for (const p of tries) {
           let g = await slipAwb(doc.orderId, p);
-          if (g.awb && wasCancelled(g.awb)) { // the saved shipment is the AWB we cancelled: forget it and ask the service afresh, so a NEW AWB is found
+          if (g.awb && wasCancelled(g.awb)) { // we cancelled this AWB earlier: forget the saved copy and ask the service afresh
             await ShipwayShipment.updateOne({ orderId: doc.orderId }, { $set: { awb: '', found: false } });
             g = await slipAwb(doc.orderId, p);
-            if (g.awb && wasCancelled(g.awb)) { stale = true; continue; }
+            // If the service STILL gives this AWB, the cancel never took (for example the parcel was already out for pickup): the AWB is live, so the order moves on with it.
           }
           if (g.awb) { got = g; provider = p; break; }
         }
-        if (!got) { if (stale) out.skipped++; else out.noAwb++; continue; }
+        if (!got) { out.noAwb++; continue; }
         await assertAwbFree(doc.orderId, got.awb, provider);
         const t = DP.slipDone(doc, dconf, who, new Date(), { provider, awb: got.awb, courier: got.courier, source: 'provider' });
         await applyTransition(doc, t, { assign: false });
