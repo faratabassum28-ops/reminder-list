@@ -1412,16 +1412,21 @@ async function autoSlipSweep({ limit = 80 } = {}) {
     for (const doc of docs.slice(0, limit)) {
       slipCheckedAt.set(doc.orderId, Date.now()); out.checked++;
       try {
-        let provider = PR.norm(doc.dq && doc.dq.provider && doc.dq.provider.name);
-        if (!provider) { // never chosen: use whichever service already has a shipment saved for it
-          const ship = await ShipwayShipment.findOne({ orderId: doc.orderId, found: true, awb: { $nin: [null, ''] } }).select('provider').lean();
-          provider = ship ? (PR.norm(ship.provider) || 'shipway') : null;
+        // Provider: the one saved on the order. Never chosen yet -> ask Shiprocket first, then Shipway (the background sync only asks Shipway for such orders).
+        const saved = PR.norm(doc.dq && doc.dq.provider && doc.dq.provider.name);
+        const tries = saved ? [saved] : ['shiprocket', 'shipway'].filter((p) => providerClient(p).isConfigured());
+        const wasCancelled = (awb) => (doc.log || []).some((l) => l.action === 'moved_back' && String(l.label || '').includes(awb));
+        let got = null; let provider = null; let stale = false;
+        for (const p of tries) {
+          let g = await slipAwb(doc.orderId, p);
+          if (g.awb && wasCancelled(g.awb)) { // the saved shipment is the AWB we cancelled: forget it and ask the service afresh, so a NEW AWB is found
+            await ShipwayShipment.updateOne({ orderId: doc.orderId }, { $set: { awb: '', found: false } });
+            g = await slipAwb(doc.orderId, p);
+            if (g.awb && wasCancelled(g.awb)) { stale = true; continue; }
+          }
+          if (g.awb) { got = g; provider = p; break; }
         }
-        if (!provider) { out.noAwb++; continue; }
-        const got = await slipAwb(doc.orderId, provider);
-        if (!got.awb) { out.noAwb++; continue; }
-        const cancelledBefore = (doc.log || []).some((l) => l.action === 'moved_back' && String(l.label || '').includes(got.awb));
-        if (cancelledBefore) { out.skipped++; continue; }
+        if (!got) { if (stale) out.skipped++; else out.noAwb++; continue; }
         await assertAwbFree(doc.orderId, got.awb, provider);
         const t = DP.slipDone(doc, dconf, who, new Date(), { provider, awb: got.awb, courier: got.courier, source: 'provider' });
         await applyTransition(doc, t, { assign: false });
