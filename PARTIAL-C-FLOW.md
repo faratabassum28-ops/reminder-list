@@ -12,3 +12,21 @@ Notes
 - Reports: the replaced original is not counted as a cancellation or as a second order; no refund is flagged on it.
 - Switch back to the old way (same order goes to Dispatch, paid amount written onto it in Shopify/Shiprocket): PUT /desk/config {"partialReplace": false}.
 - First Shopify sync after deploying does one full reload (mapping version 3).
+
+## Variant: make the "-C" order in Shiprocket (nothing to do in Shopify)
+
+Setting **Partial payment > How is the "-C" balance order made?** (Desk settings, admin) or `PUT /desk/config {"partialVia": "shiprocket"}`. Default is `"shopify"` (steps above).
+
+When the team taps Partial paid, the website itself:
+1. creates **1300-C** in Shiprocket: a copy of #1300 (customer, address, items, pickup, size) as a COD order whose amount is the balance (the paid amount goes into `total_discount`; the result is checked against the balance BEFORE anything is sent);
+2. only after that works, cancels **#1300** in Shiprocket;
+3. adds #1300-C to its own orders (no Shopify id), so the normal "-C" rules apply: auto-confirmed, first Dispatch step (packing slip).
+
+Safety
+- Server switch `SHIPROCKET_PARTIAL_SYNC`: empty = off (the team does it the Shopify way), `dry` = works everything out and writes it to the order's history WITHOUT sending, `live` = sends. Needs the Shiprocket API user already used by the app.
+- Create first, cancel second. If creating fails, #1300 is untouched. If cancelling fails, the team is told to cancel #1300 in Shiprocket by hand.
+- Safe to repeat: an existing "1300-C" is never created twice.
+- Only COD orders with no AWB yet. Anything else (not in Shiprocket yet, AWB already made, already cancelled, prepaid) is skipped with the reason shown, and the team falls back to the Shopify way.
+- Nothing is changed in Shopify: the original stays open there (unfulfilled, full amount). Mark it by hand if your Shopify reports need that.
+- Code: `replaceWithBalanceOrder` in `backend/orders/src/services/shiprocketClient.js`, `replaceInShiprocket` in `deskService.js`. Tests: `test/shiprocketReplace.test.js`, `test/partialC.test.js`.
+- Local demo without a Shiprocket account: `SHIPROCKET_MOCK=1` and `SHIPROCKET_PARTIAL_SYNC=live`.

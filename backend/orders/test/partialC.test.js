@@ -68,7 +68,12 @@ class Coll {
       this._apply(d, u); return d;
     });
   }
-  updateOne(f, u) { const d = this.docs.find((x) => match(x, f)); if (d) this._apply(d, u); return Promise.resolve({ matchedCount: d ? 1 : 0, modifiedCount: d ? 1 : 0 }); }
+  updateOne(f, u, opts = {}) {
+    let d = this.docs.find((x) => match(x, f)); let upserted = 0;
+    if (!d && opts.upsert) { d = { _id: newId(), ...Object.fromEntries(Object.entries(f).filter(([, c]) => !isOps(c))) }; this.docs.push(d); upserted = 1; } // like MongoDB: a missing document is created from the filter
+    if (d) this._apply(d, u);
+    return Promise.resolve({ matchedCount: d && !upserted ? 1 : 0, modifiedCount: d ? 1 : 0, upsertedCount: upserted });
+  }
   updateMany(f, u) { const ds = this.docs.filter((x) => match(x, f)); ds.forEach((d) => this._apply(d, u)); return Promise.resolve({ matchedCount: ds.length }); }
   bulkWrite(ops) { for (const { updateOne: o } of ops) { const d = this.docs.find((x) => match(x, o.filter)); if (d) this._apply(d, o.update); } return Promise.resolve(); }
   aggregate(pipe) { // just what counts() needs: $match, then $group by some fields counting with $sum
@@ -90,7 +95,8 @@ class Coll {
 }
 const models = Object.fromEntries(['DeskOrder', 'DeskShot', 'DispatchProof', 'ShopifyOrder', 'ShipwayShipment', 'Setting', 'StaffUser'].map((k) => [k, new Coll()]));
 const origLoad = Module._load;
-Module._load = function (req, ...rest) { if (req === 'dotenv') return { config() {} }; return origLoad.call(this, req, ...rest); };
+let SR_STUB = null; // a stand-in for the Shiprocket client while a test needs one
+Module._load = function (req, ...rest) { if (req === 'dotenv') return { config() {} }; if (SR_STUB && req === './shiprocketClient') return SR_STUB; return origLoad.call(this, req, ...rest); };
 require.cache[require.resolve('../src/models')] = { id: 'models', filename: require.resolve('../src/models'), loaded: true, exports: models };
 const svc = require('../src/services/deskService');
 
@@ -241,4 +247,73 @@ test('a replaced original cannot be restored while its "-C" order is live (no du
   get1(10001800).stage = 'cancelled'; // the -C order was a mistake and is cancelled
   const out = await svc.act(admin, 1800, 'restore');
   assert.equal(out.stage, 'confirm');
+});
+
+
+// ---- the Shiprocket way: the website creates #1300-C in Shiprocket itself (partialVia = "shiprocket") ----
+const withShiprocket = (replaceWithBalanceOrder) => { const calls = []; SR_STUB = { isConfigured: () => true, replaceWithBalanceOrder: async (...a) => { calls.push(a); return replaceWithBalanceOrder(...a); } }; return calls; };
+const partialOn1300 = async (via = 'shiprocket') => {
+  reset();
+  shopRow(1300, { total: 1000, customer: { name: 'Test Customer', phone: '9999999999' }, address: { name: 'Test Customer', phone: '9999999999', city: 'Hyderabad' }, items: [{ title: 'Test product', quantity: 1, price: 1000 }], paymentGateways: ['Cash on Delivery (COD)'] });
+  desk(1300);
+  await svc.saveConfig({ startFrom: '2026-10-01', partialVia: via });
+  return svc.savePartial(user, 1300, { amount: 400, notes: 'UPI', file: { buffer: JPG } });
+};
+test.afterEach(() => { SR_STUB = null; });
+
+test('Shiprocket way: #1300-C is made in Shiprocket, #1300 is cancelled there, and #1300-C lands at the packing slip step with nothing done in Shopify', async () => {
+  const calls = withShiprocket(async () => ({ ok: true, twinName: '1300-C', newOrderId: '7777', cod: 600, cancelled: true, cancelError: '' }));
+  const out = await partialOn1300();
+  assert.deepEqual(calls[0].slice(0, 2), [1300, 10001300]);
+  assert.deepEqual(calls[0][2], { orderTotal: 1000, paid: 400, phone: '9999999999' });
+  assert.equal(out.autoReplace.state, 'done'); assert.equal(out.autoReplace.name, '#1300-C'); assert.equal(out.autoReplace.total, 600); assert.equal(out.autoReplace.cancelError, '');
+  const twin = get1(10001300);
+  assert.equal(twin.stage, 'dispatch'); assert.equal(twin.confirmedBy, 'System'); assert.equal(twin.confirmedVia, 'partial_c'); assert.equal(twin.replacementOf, 1300); assert.equal(twin.paidEarlier, 400);
+  assert.equal(Object.keys((twin.dq && twin.dq.slip) || {}).length, 0, 'no packing slip yet: it waits at the first Dispatch step');
+  const row = models.ShopifyOrder.docs.find((x) => x.orderId === 10001300);
+  assert.equal(row.total, 600); assert.equal(row.name, '#1300-C'); assert.equal(row.customer.name, 'Test Customer'); assert.equal(row.shopifyId, ''); assert.equal(row.replacementOf, 1300);
+  const o = get1(1300);
+  assert.equal(o.stage, 'cancelled'); assert.equal(o.cancel.replaced, true); assert.equal(o.replacement.awaiting, false); assert.equal(o.replacement.orderId, 10001300);
+  assert.ok(o.log.some((l) => l.action === 'shiprocket_replace' && /#1300-C created in Shiprocket for ₹600.*#1300 cancelled in Shiprocket.*Nothing was done in Shopify/.test(l.label)));
+});
+
+test('Shiprocket way: if the original could not be cancelled there, the team is told to cancel it by hand', async () => {
+  withShiprocket(async () => ({ ok: true, twinName: '1300-C', newOrderId: '7777', cod: 600, cancelled: false, cancelError: 'Cannot cancel this order' }));
+  const out = await partialOn1300();
+  assert.equal(out.autoReplace.state, 'done'); assert.equal(out.autoReplace.cancelError, 'Cannot cancel this order');
+  assert.ok(get1(1300).log.some((l) => /could NOT be cancelled in Shiprocket \(Cannot cancel this order\): cancel it there by hand/.test(l.label)));
+  assert.equal(get1(10001300).stage, 'dispatch');
+});
+
+test('Shiprocket way: when Shiprocket will not do it (AWB already made) nothing is created and the Shopify way is still open', async () => {
+  withShiprocket(async () => ({ skipped: 'AWB already made', manual: true }));
+  const out = await partialOn1300();
+  assert.equal(out.autoReplace.state, 'manual'); assert.match(out.autoReplace.reason, /AWB already made/);
+  assert.equal(get1(10001300), undefined); assert.equal(models.ShopifyOrder.docs.some((x) => x.orderId === 10001300), false);
+  assert.equal(get1(1300).stage, 'cancelled'); assert.equal(get1(1300).replacement.awaiting, true, 'still waiting for the -C order from Shopify');
+  assert.deepEqual(out.createNext, { name: '#1300-C', total: 600, original: '#1300' });
+});
+
+test('Shiprocket way: an error from Shiprocket never undoes the partial payment, creates nothing here, and is written to the history', async () => {
+  withShiprocket(async () => { throw new Error('Shiprocket refused to create 1300-C (HTTP 422): The order id has already been taken. 1300 was not touched.'); });
+  const out = await partialOn1300();
+  assert.equal(out.autoReplace.state, 'failed'); assert.match(out.autoReplace.reason, /already been taken/);
+  assert.equal(get1(1300).partial.amount, 400); assert.equal(get1(1300).stage, 'cancelled'); assert.equal(get1(10001300), undefined);
+  assert.ok(get1(1300).log.some((l) => l.action === 'shiprocket_replace_failed'));
+});
+
+test('Shiprocket way: a dry run creates nothing in the website either', async () => {
+  withShiprocket(async () => ({ dry: true, twinName: '1300-C', wantCod: 600 }));
+  const out = await partialOn1300();
+  assert.equal(out.autoReplace.state, 'dry'); assert.equal(get1(10001300), undefined);
+  assert.ok(get1(1300).log.some((l) => l.action === 'shiprocket_replace_dry'));
+});
+
+test('Shiprocket way is off unless chosen: the default setting never calls Shiprocket', async () => {
+  const calls = withShiprocket(async () => ({ ok: true }));
+  const out = await partialOn1300('shopify');
+  assert.equal(calls.length, 0); assert.equal(out.autoReplace, undefined);
+  assert.equal(D.DEFAULT_CONFIG.partialVia, 'shopify');
+  const c = await svc.saveConfig({ partialVia: 'nonsense' }); assert.equal(c.partialVia, 'shopify');
+  const d = await svc.saveConfig({ partialVia: 'shiprocket' }); assert.equal(d.partialVia, 'shiprocket');
 });

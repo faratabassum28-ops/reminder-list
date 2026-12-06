@@ -331,6 +331,88 @@ async function setCodBalance(channelOrderId, { orderTotal, paid, phone }) {
   throw new ShiprocketError(`Shiprocket refused the COD update (HTTP ${lastStatus}): ${lastMsg}. Tried order id ${tries.join(' then ')}.`, { status: lastStatus });
 }
 
+// ---- PARTIAL PAYMENT, THE SHIPROCKET WAY: the "-C" balance order is made in Shiprocket itself, so nothing is done in Shopify ----
+// #1300 had Rs 400 paid up front. We (1) CREATE "1300-C" in Shiprocket: a copy of #1300 (same customer, address, items, pickup, size) whose COD amount is only
+// the balance, then (2) CANCEL #1300 in Shiprocket. Create first, cancel second: if anything fails before the new order exists, #1300 is untouched and the
+// customer is never left without an order. Safe to repeat: if "1300-C" already exists it is not created twice.
+// The COD amount in Shiprocket is sub_total - total_discount + shipping + giftwrap + transaction charges, and the API does not work it out for us, so the paid
+// amount goes into total_discount (same maths as setCodBalance above) and the result is checked against the balance BEFORE anything is sent.
+// Same switch as setCodBalance: SHIPROCKET_PARTIAL_SYNC unset = off, "dry" = work it all out and return it WITHOUT sending, "live" = send it.
+// Only for an order that is still a COD order with NO AWB yet. After an AWB exists the shipment has to be handled in Shiprocket by hand.
+const nowIst = () => {
+  const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; });
+  return `${p.year}-${p.month}-${p.day} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`; // Shiprocket wants "YYYY-MM-DD HH:mm"; the new order is dated now
+};
+const failedReply = (r) => r.status >= 400 || (r.data && r.data.status_code && Number(r.data.status_code) >= 400);
+
+async function replaceWithBalanceOrder(orderId, twinId, { orderTotal, paid, phone = '' } = {}) {
+  const mode = syncMode();
+  if (mode !== 'dry' && mode !== 'live') return { skipped: 'off', note: 'Set SHIPROCKET_PARTIAL_SYNC to dry or live to let this app create the balance order in Shiprocket' };
+  const want = r2(Number(orderTotal) - Number(paid));
+  if (!(Number(orderTotal) > 0) || !(Number(paid) > 0) || !(want > 0)) return { skipped: 'bad amounts' };
+  const twinName = chan(twinId); const origName = chan(orderId);
+  if (isMock()) return mode === 'dry' ? { dry: true, mock: true, twinName, wantCod: want } : { ok: true, mock: true, twinName, cod: want, newOrderId: `MOCK-${twinName}`, cancelled: true }; // demo mode: no network
+  const orig = await getOrderShipment(orderId);
+  if (!orig.found) return { skipped: 'not in Shiprocket yet' };
+  const hit = orig.response.order;
+  const origCancelled = /cancel/i.test(clean(hit.status));
+  const info = simple(hit);
+  const cancelOriginal = async () => { // -> { cancelled, cancelError }
+    try {
+      const c = await call('POST', 'orders/cancel', { body: { ids: [/^\d+$/.test(clean(hit.id)) ? Number(hit.id) : hit.id] }, once: true, what: 'cancellation' });
+      return failedReply(c) ? { cancelled: false, cancelError: detailOf(c.data, c.raw) || `HTTP ${c.status}` } : { cancelled: true, cancelError: '' };
+    } catch (e) { if (e.code === 'auth') throw e; return { cancelled: false, cancelError: e.message }; }
+  };
+  const twin = await getOrderShipment(twinId);
+  if (twin.found) { // an earlier try already made it: never make it twice, just finish the cancel of the original if that was missed
+    const newOrderId = clean(twin.response.order.id);
+    if (origCancelled || info.awb || mode !== 'live') return { ok: true, unchanged: true, twinName, newOrderId, cod: want, cancelled: origCancelled, dry: mode === 'dry' || undefined };
+    return { ok: true, unchanged: true, twinName, newOrderId, cod: want, ...(await cancelOriginal()) };
+  }
+  if (origCancelled) return { skipped: `${origName} is already cancelled in Shiprocket` };
+  if (info.awb) return { skipped: 'AWB already made', manual: true, wantCod: want };
+  const sh = await call('GET', `orders/show/${encodeURIComponent(clean(hit.id))}`);
+  if (sh.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
+  const d = sh.data && (sh.data.data || sh.data);
+  if (sh.status >= 400 || !d || typeof d !== 'object') throw new ShiprocketError(`Could not read ${origName} from Shiprocket (HTTP ${sh.status}): ${detailOf(sh.data, sh.raw) || 'empty'}. Nothing was changed.`, { status: sh.status });
+  const pm = clean(d.payment_method || hit.payment_method);
+  if (!/cod|cash/i.test(pm)) return { skipped: `payment method is ${pm || 'unknown'}, not COD` };
+  const current = num(d.total, hit.total);
+  const extra = r2(current - want);
+  if (extra < 0) return { skipped: `Shiprocket total ${current} is already below the balance ${want}` };
+  const items = (Array.isArray(d.products) ? d.products : Array.isArray(d.order_items) ? d.order_items : []).map((p) => ({ name: clean(p.name || p.product_name), sku: clean(p.sku || p.channel_sku || p.name), units: num(p.quantity, p.units, 1), selling_price: num(p.selling_price, p.price), discount: num(p.discount, 0), tax: num(p.tax, 0), hsn: p.hsn || '' }));
+  const sd = Array.isArray(d.shipments) ? d.shipments[0] : d.shipments;
+  const subTotal = num(d.sub_total, items.reduce((x, i) => x + i.selling_price * i.units, 0));
+  const oldDiscount = num(d.total_discount, d.discount);
+  const ship = num(d.shipping_charges); const gift = num(d.giftwrap_charges); let trans = num(d.transaction_charges);
+  const hidden = r2(current - (subTotal - oldDiscount + ship + gift + trans)); // charges Shiprocket counts in the total but does not list (for example the COD charge)
+  if (hidden > 0) trans = r2(trans + hidden);
+  const payload = {
+    order_id: twinName, order_date: nowIst(),
+    pickup_location: await pickupName(d),
+    comment: `Balance order of ${origName}: Rs ${r2(paid)} was already paid, collect Rs ${want}`,
+    billing_customer_name: clean(d.billing_customer_name || d.customer_name), billing_last_name: clean(d.billing_last_name || ''),
+    billing_address: clean(d.billing_address || d.customer_address), billing_address_2: clean(d.billing_address_2 || d.customer_address_2 || ''),
+    billing_city: clean(d.billing_city || d.customer_city), billing_pincode: clean(d.billing_pincode || d.customer_pincode), billing_state: clean(d.billing_state || d.customer_state),
+    billing_country: clean(d.billing_country || d.customer_country || 'India'), billing_email: clean(d.billing_email || d.customer_email),
+    billing_phone: realPhone(d.billing_phone, d.customer_phone, phone),
+    shipping_is_billing: true, order_items: items, payment_method: 'COD',
+    shipping_charges: ship, giftwrap_charges: gift, transaction_charges: trans,
+    total_discount: r2(oldDiscount + extra), sub_total: subTotal,
+    length: num(d.length, sd && sd.length, 10), breadth: num(d.breadth, sd && sd.breadth, 10), height: num(d.height, sd && sd.height, 10), weight: num(d.weight, sd && sd.weight, 0.5),
+  };
+  const newTotal = r2(payload.sub_total - payload.total_discount + payload.shipping_charges + payload.giftwrap_charges + payload.transaction_charges);
+  if (Math.abs(newTotal - want) >= 1) throw new ShiprocketError(`${twinName} would collect Rs ${newTotal} instead of Rs ${want}, so nothing was created. Check the order's charges in Shiprocket.`);
+  const need = ['order_id', 'order_date', 'pickup_location', 'billing_customer_name', 'billing_address', 'billing_city', 'billing_pincode', 'billing_state', 'billing_phone'].filter((k) => !payload[k]);
+  if (need.length || !items.length) throw new ShiprocketError(`Shiprocket did not give these order details, so ${twinName} was not created: ${[...need, ...(items.length ? [] : ['order items'])].join(', ')}`);
+  if (mode === 'dry') return { dry: true, twinName, currentCod: current, wantCod: want, newTotal, create: payload, cancel: { ids: [hit.id] } };
+  const cr = await call('POST', 'orders/create/adhoc', { body: payload, once: true, what: 'order' });
+  if (failedReply(cr)) throw new ShiprocketError(`Shiprocket refused to create ${twinName} (HTTP ${cr.status}): ${detailOf(cr.data, cr.raw) || 'no reason given'}. ${origName} was not touched.`, { status: cr.status });
+  const newOrderId = clean(cr.data && (cr.data.order_id || (cr.data.data && cr.data.data.order_id)));
+  if (!newOrderId) throw new ShiprocketError(`Shiprocket answered but did not send an order id, so it is not certain ${twinName} was created. Check Shiprocket before trying again. ${origName} was not cancelled.`);
+  return { ok: true, twinName, newOrderId, cod: want, was: current, ...(await cancelOriginal()) };
+}
+
 async function serviceableCouriers(shiprocketOrderId) {
   const r = await call('GET', 'courier/serviceability/', { query: { order_id: shiprocketOrderId } });
   const data = (r.data && r.data.data) || {};
@@ -370,4 +452,4 @@ async function printManifest({ orderIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, replaceWithBalanceOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };

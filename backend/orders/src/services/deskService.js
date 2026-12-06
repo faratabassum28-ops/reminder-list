@@ -176,11 +176,51 @@ async function savePartial(user, orderId, { amount, notes, file }) {
     const out = brief(await applyTransition(doc, t));
     tagShopify(orderId, 'partial_paid');
     if (conf.partialReplace === false) recordPartialInShopify(orderId); // old way. In the "-C" way the order is cancelled and re-created, so nothing is written onto it (and nothing is changed in Shiprocket)
-    else out.createNext = { name: OK.displayName(OK.replacementIdFor(orderId, OK.replacementNo(orderId) + 1)), total: t.set.partial ? t.set.partial.balance : null, original: OK.displayName(orderId) };
+    else {
+      out.createNext = { name: OK.displayName(OK.replacementIdFor(orderId, OK.replacementNo(orderId) + 1)), total: t.set.partial ? t.set.partial.balance : null, original: OK.displayName(orderId) };
+      if (conf.partialVia === 'shiprocket') out.autoReplace = await replaceInShiprocket(orderId); // the website makes the -C order in Shiprocket itself; never throws
+    }
     return out;
   } catch (e) {
     if (shot) await DeskShot.deleteOne({ _id: shot._id }).catch(() => {});
     throw e;
+  }
+}
+// PARTIAL PAYMENT, THE SHIPROCKET WAY (setting partialVia = "shiprocket"). The order was just cancelled in the website as "replaced by #1300-C". Here the
+// website creates #1300-C in Shiprocket (COD = the balance) and cancels #1300 there, then adds #1300-C to its own orders so the usual "-C" rules take over
+// (auto-confirmed, straight to the packing slip step). Nothing is done in Shopify. NEVER throws and never undoes the team's action: whatever goes wrong, the
+// answer says so and the team does it the Shopify way instead (cancel in Shopify, create the "-C" order there). Result is written to the order's history.
+// -> { state: 'done' | 'dry' | 'manual' | 'failed', name, original, total, reason?, cancelError? }
+async function replaceInShiprocket(orderId) {
+  const original = OK.displayName(orderId);
+  const twinId = OK.replacementIdFor(orderId, OK.replacementNo(orderId) + 1);
+  const name = OK.displayName(twinId);
+  const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
+  const out = { name, original, total: null };
+  try {
+    const SR = require('./shiprocketClient');
+    if (!SR.isConfigured()) return { ...out, state: 'manual', reason: 'Shiprocket login is not set up on the server' };
+    const doc = await DeskOrder.findOne({ orderId }).select('partial').lean();
+    const so = await ShopifyOrder.findOne({ orderId }).lean();
+    const paid = Number(doc && doc.partial && doc.partial.amount); const balance = Number(doc && doc.partial && doc.partial.balance);
+    if (!so || !(paid > 0) || !(balance > 0)) return { ...out, state: 'manual', reason: 'the order amounts are not known' };
+    out.total = balance;
+    const r = await SR.replaceWithBalanceOrder(orderId, twinId, { orderTotal: paid + balance, paid, phone: (so.address && so.address.phone) || (so.customer && so.customer.phone) || '' });
+    if (r.skipped === 'off') return { ...out, state: 'manual', reason: 'automatic Shiprocket creation is switched off on the server (SHIPROCKET_PARTIAL_SYNC)' };
+    if (r.skipped) { await log('shiprocket_replace_skipped', `${name} was NOT created in Shiprocket automatically: ${r.skipped}. Create it the Shopify way.`); return { ...out, state: 'manual', reason: r.skipped }; }
+    if (r.dry) { await log('shiprocket_replace_dry', `Test run (nothing sent): would create ${name} in Shiprocket with COD ₹${r.wantCod} and cancel ${original} there.`); return { ...out, state: 'dry', reason: 'test mode: nothing was sent to Shiprocket' }; }
+    // Shiprocket now holds #1300-C. Add it to our own orders so the website shows it and the "-C" rules (auto-confirm, Dispatch) apply.
+    const { _id, __v, ...base } = so; const now = new Date();
+    await ShopifyOrder.updateOne({ orderId: twinId }, { $set: { ...base, orderId: twinId, shopifyId: '', name, replacementOf: orderId, createdAt: now, updatedAt: now, syncedAt: now, cancelledAt: null, test: false,
+      financialStatus: 'PENDING', fulfillmentStatus: 'UNFULFILLED', subtotal: balance, shipping: 0, discounts: 0, total: balance, tags: [],
+      note: `Balance order of ${original}: ₹${paid} was already received. Created in Shiprocket by the website.` } }, { upsert: true });
+    await ingest(now);
+    await log('shiprocket_replace', `${name} created in Shiprocket for ₹${balance} (Shiprocket order ${r.newOrderId || ''})${r.cancelled ? `; ${original} cancelled in Shiprocket` : `; ${original} could NOT be cancelled in Shiprocket (${r.cancelError || 'no reason'}): cancel it there by hand`}. Nothing was done in Shopify.`);
+    return { ...out, state: 'done', cancelError: r.cancelled ? '' : (r.cancelError || 'unknown reason') };
+  } catch (e) {
+    console.warn(`[desk] Shiprocket balance order for #${orderId} failed:`, e.message);
+    await log('shiprocket_replace_failed', `${name} was NOT created in Shiprocket: ${e.message}`);
+    return { ...out, state: 'failed', reason: e.message };
   }
 }
 // What the team did -> the tag the Shopify order gets (Shipway shows tags Shopify holds, if your Shipway setup syncs them).

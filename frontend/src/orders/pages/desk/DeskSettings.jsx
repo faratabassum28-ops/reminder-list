@@ -76,7 +76,7 @@ export default function DeskSettings() {
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, show] = useToast();
-  useEffect(() => { if (data) setF({ names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, template: data.whatsappTemplate, startFrom: data.startFrom }); }, [data]);
+  useEffect(() => { if (data) setF({ names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, partialVia: data.partialVia || 'shopify', template: data.whatsappTemplate, startFrom: data.startFrom }); }, [data]);
   useEffect(() => {
     const d = dqData.data; if (!d) return;
     setDq({ allowManualAwb: d.allowManualAwb !== false, workingDays: d.workingDays, holidays: d.holidays.join('\n'), stages: Object.fromEntries(Object.entries(d.stages).map(([k, v]) => [k, { ...v, dayOffset: String(v.dayOffset) }])) });
@@ -91,7 +91,7 @@ export default function DeskSettings() {
     setBusy(true);
     try {
       const labels = Object.fromEntries(Object.keys(data.labelDefaults).map((k) => [k, f.names[k] || '']));
-      await api.put('/desk/config', { labels, confirmHours: f.confirmHours.map(Number), pendingHours: f.pendingHours.map(Number), cancelReasons: f.reasons.split('\n'), requireScreenshot: f.requireScreenshot, whatsappTemplate: f.template, startFrom: f.startFrom });
+      await api.put('/desk/config', { labels, confirmHours: f.confirmHours.map(Number), pendingHours: f.pendingHours.map(Number), cancelReasons: f.reasons.split('\n'), requireScreenshot: f.requireScreenshot, partialVia: f.partialVia, whatsappTemplate: f.template, startFrom: f.startFrom });
       await api.put('/desk/dispatch/config', {
         workingDays: dq.workingDays, holidays: dq.holidays.split(/[\s,]+/).filter(Boolean),
         allowManualAwb: dq.allowManualAwb,
@@ -139,6 +139,12 @@ export default function DeskSettings() {
         <textarea className="sd-text" rows={5} value={f.template} onChange={(e) => set('template', e.target.value)} aria-label="WhatsApp message" />
         <p className="sd-preview">{DEFAULT_TEMPLATE_PREVIEW(f.template)}</p>
         <label className="sd-check"><input type="checkbox" checked={f.requireScreenshot} onChange={(e) => set('requireScreenshot', e.target.checked)} /> Require a payment screenshot for Partial paid</label>
+        <label className="sheet-label" htmlFor="partial-via">How is the “-C” balance order made after Partial paid?</label>
+        <select id="partial-via" value={f.partialVia} onChange={(e) => set('partialVia', e.target.value)}>
+          <option value="shopify">In Shopify: the team cancels the order there and creates the “-C” order</option>
+          <option value="shiprocket">In Shiprocket: the website creates the “-C” order and cancels the original there</option>
+        </select>
+        <p className="cap">“In Shiprocket” needs <b>SHIPROCKET_PARTIAL_SYNC=live</b> on the server. It only works for COD orders that have no AWB yet, and nothing is changed in Shopify. If Shiprocket cannot do it, the team is told to do it the Shopify way.</p>
       </div>
       <div className="sd-set-card">
         <h2>Which orders enter the queue</h2>

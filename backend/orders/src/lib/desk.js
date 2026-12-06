@@ -32,6 +32,10 @@ const DEFAULT_CONFIG = {
   // true: a partial payment cancels the order and the team creates "#1300-C" in Shopify for the balance; that order enters the Dispatch queue by itself.
   // false: the old way (the same order goes to dispatch and the paid amount is written onto it in Shopify).
   partialReplace: true,
+  // How the "-C" balance order is made (only when partialReplace is true). "shopify": the team cancels the order in Shopify and creates it there.
+  // "shiprocket": the website creates "#1300-C" in Shiprocket itself and cancels "#1300" there; nothing is done in Shopify. It needs SHIPROCKET_PARTIAL_SYNC=live on the
+  // server ("dry" only works it out). When Shiprocket cannot do it, the team is told to do it the Shopify way.
+  partialVia: 'shopify',
 };
 
 // Settings saved before pending follow-ups moved to hours kept a running total in days (1 / 2 / 3 = Day 1, Day 2, Day 3 after it moved to Pending).
@@ -66,6 +70,7 @@ function normaliseConfig(body = {}, current = DEFAULT_CONFIG) {
   }
   if (body.requireScreenshot !== undefined) next.requireScreenshot = !!body.requireScreenshot;
   if (body.partialReplace !== undefined) next.partialReplace = !!body.partialReplace;
+  if (body.partialVia !== undefined) next.partialVia = body.partialVia === 'shiprocket' ? 'shiprocket' : 'shopify';
   if (body.whatsappTemplate !== undefined) {
     const t = String(body.whatsappTemplate).trim();
     if (!t || t.length > 1000) throw httpErr(400, 'The WhatsApp message must be between 1 and 1000 characters');
