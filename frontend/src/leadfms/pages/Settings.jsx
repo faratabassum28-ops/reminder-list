@@ -461,6 +461,9 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       <Field label="Community link — template variable {{5}}" hint="Must start with https://">
         <input className="ld-input" value={tmr.communityLink ?? "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi"} onChange={(e) => setTmr({ communityLink: e.target.value })} />
       </Field>
+      <Field label="Header image / video / document link" hint="Only if the template has a header file. Must start with https:// and open the file directly. Leave empty for a template with no header (AiSensy answers “Media URL Missing” when one is needed).">
+        <input className="ld-input" value={tmr.mediaUrl || ""} onChange={(e) => setTmr({ mediaUrl: e.target.value })} placeholder="https://…/retreat.jpg" />
+      </Field>
       <Field label="Stop sending after" hint="India date. After the retreat the message would be wrong, so nothing is sent later than this (default: the last retreat day). Leave empty for no limit.">
         <input type="date" className="ld-input ld-narrow" value={tmr.sendUntil ?? "2026-12-13"} onChange={(e) => setTmr({ sendUntil: e.target.value })} />
       </Field>

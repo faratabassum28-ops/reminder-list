@@ -377,17 +377,18 @@ export async function sendTestDay2({ phone, name = "Test", callerName = "Team", 
 //   • "Send until" (India date, default the last retreat day): after it the invitation would be wrong, so nothing is sent and the reason is logged.
 const TMR_DEF = {
   enabled: true, campaignName: "ut_tmr_inv_ft_01", workshopNames: "Tarot Mastery Retreat, TMR", workshopName: "Tarot Mastery Retreat",
-  dateText: "12th & 13th December (Saturday & Sunday)", timeText: "10 AM to 6 PM", communityLink: "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi", sendUntil: "2026-12-13",
+  dateText: "12th & 13th December (Saturday & Sunday)", timeText: "10 AM to 6 PM", communityLink: "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi", sendUntil: "2026-12-13", mediaUrl: "",
 };
 export const tmrCfg = (cfg) => { const t = { ...TMR_DEF, ...(cfg?.aisensy?.tmr || {}) }; if (!String(t.workshopNames || "").trim()) t.workshopNames = TMR_DEF.workshopNames; return t; };
 export function cleanTmr(t = {}) {
   const m = { ...TMR_DEF, ...t };
   const out = {
     enabled: m.enabled !== false && m.enabled !== "false", campaignName: clip(m.campaignName, 80), workshopNames: clip(m.workshopNames, 200) || TMR_DEF.workshopNames, workshopName: clip(m.workshopName, 80),
-    dateText: clip(m.dateText, 120), timeText: clip(m.timeText, 60), communityLink: clip(m.communityLink, 300), sendUntil: clip(m.sendUntil, 10),
+    dateText: clip(m.dateText, 120), timeText: clip(m.timeText, 60), communityLink: clip(m.communityLink, 300), sendUntil: clip(m.sendUntil, 10), mediaUrl: clip(m.mediaUrl, 500),
   };
   if (out.sendUntil && !/^\d{4}-\d{2}-\d{2}$/.test(out.sendUntil)) throw fail("The “send until” date must be a valid date");
   if (out.communityLink && !URL_OK.test(out.communityLink)) throw fail("The Tarot Mastery Retreat community link must start with https://");
+  if (out.mediaUrl && !URL_OK.test(out.mediaUrl)) throw fail("The Tarot Mastery Retreat header image / video / document link must start with https://");
   if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name for the Tarot Mastery Retreat message before turning it on");
   return out;
 }
@@ -405,6 +406,8 @@ export function tmrProblems(cfg) {
 }
 // true when this lead's invitation is the retreat message (so the generic welcome must stay quiet for them)
 export const tmrHandles = (lead, a) => { const t = tmrCfg({ aisensy: a }); return t.enabled && isTmrWorkshop(lead?.workshop, t.workshopNames); };
+// A template with an image, video or document header needs that file's link in the request ("Media URL Missing" otherwise).
+const tmrMedia = (t) => (t.mediaUrl ? { url: t.mediaUrl, filename: "retreat" } : undefined);
 const tmrVars = (t, name) => tmrParams({ name, workshop: t.workshopName, date: t.dateText, time: t.timeText, link: t.communityLink });
 
 export async function sendTmr(leadId, { by = "System", force = false, now = new Date() } = {}) {
@@ -431,7 +434,7 @@ export async function sendTmr(leadId, { by = "System", force = false, now = new 
   const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waTmrAt: null }, { $set: { waTmrAt: new Date() } });
   if (!claimed) return { status: "skipped", reason: "Tarot Mastery Retreat message already sent to this lead" };
 
-  const r = await deliver({ a: { campaignName: t.campaignName }, phone: lead.phone, name: lead.name, params });
+  const r = await deliver({ a: { campaignName: t.campaignName, media: tmrMedia(t) }, phone: lead.phone, name: lead.name, params });
   if (r.ok) {
     await record({ ...base, status: "sent", params, response: r.response });
     await Lead.updateOne({ _id: lead._id }, { $set: { msgSent: sentStamp(), sheetDirty: true }, $push: { trail: S.trailOp("whatsapp", `Tarot Mastery Retreat WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
@@ -464,7 +467,7 @@ export async function sendTestTmr({ phone, name = "Test", by = "Admin" }) {
   const base = { kind: "tmr-test", name, phone: String(phone || ""), campaign: t.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
   if (params.some((p) => !p)) throw fail("Fill the workshop name, date, time and community link and press Save settings first");
-  const r = await deliver({ a: { campaignName: t.campaignName }, phone, name, params });
+  const r = await deliver({ a: { campaignName: t.campaignName, media: tmrMedia(t) }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }
