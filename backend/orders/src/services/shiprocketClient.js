@@ -1,4 +1,4 @@
-// Shiprocket API client (https://apidocs.shiprocket.in). No database in here, so it can be tested with a fake fetch.
+﻿// Shiprocket API client (https://apidocs.shiprocket.in). No database in here, so it can be tested with a fake fetch.
 // Login: POST /v1/external/auth/login {email, password} -> token (valid about 10 days). The email and password are those of a Shiprocket API USER
 // (Shiprocket > Settings > API > Add New API User), which must differ from the main Shiprocket login. Every other call sends "Authorization: Bearer <token>".
 const cfg = require('../config');
@@ -452,4 +452,14 @@ async function printManifest({ orderIds }) {
   return { status: r.status, data: r.data, raw: r.raw };
 }
 
-module.exports = { ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, replaceWithBalanceOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+
+async function cancelAwbs(awbs) {
+  const list = [...new Set((awbs || []).map((a) => String(a).trim()).filter(Boolean))];
+  if (!list.length) return { cancelled: false, message: 'No AWB given' };
+  if (isMock()) return { cancelled: true, message: 'Cancelled (demo)' };
+  const r = await call('POST', 'orders/cancel/shipment/awbs', { body: { awbs: list }, once: true, what: 'AWB cancellation' });
+  if (r.status === 401) throw new ShiprocketError('Shiprocket rejected the login', { status: 401, code: 'auth' });
+  return failedReply(r) ? { cancelled: false, message: detailOf(r.data, r.raw) || ('HTTP ' + r.status) } : { cancelled: true, message: detailOf(r.data, r.raw) || 'Cancelled' };
+}
+module.exports = { cancelAwbs, ShiprocketError, isConfigured, isMock, authenticate, getOrderShipment, assignAwb, trackByAwb, createManifest, generatePickup, printManifest, recentOrders, diagnoseOrder, setCodBalance, replaceWithBalanceOrder, simple, _reset: () => { forgetToken(); recentCache = { at: 0, pages: 0, list: [] }; } };
+

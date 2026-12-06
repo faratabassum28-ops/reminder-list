@@ -735,8 +735,8 @@ async function dispatchBoard(opts = {}) {
 }
 
 // provider: 'shipway' | 'shiprocket'. The packing team must say which one this order ships from before the slip can be marked done.
-// The AWB is fetched from that service right here: the slip only moves on once there is one. A Shiprocket order that is NEW with no AWB gets a courier
-// assigned (SHIPROCKET_AUTO_ASSIGN, on by default). awb / courier: optional, only when the service had none and the person typed it.
+// The AWB is FETCHED from that service right here (nothing is booked or charged): the slip only moves on once the AWB already exists there.
+// awb / courier: optional, only when the service had none and the person typed it.
 async function dispatchSlip(user, orderId, { provider, awb, courier } = {}) {
   const chosen = DP.cleanProvider(provider);
   const { doc } = await loadForAction(orderId, user);
@@ -768,13 +768,8 @@ async function slipAwb(orderId, provider) {
   if (offline) return { awb: '', note: offline };
   if (!client.isConfigured()) return { awb: '', note: `${label} is not connected on the server, so the AWB cannot be fetched. Type it instead.` };
   if (provider !== 'shiprocket') return { awb: '', note: `${label} has no AWB for this order yet. Create the shipment in ${label}, or type the AWB.` };
-  if (!require('../config').shiprocket.autoAssign) return { awb: '', note: 'Shiprocket has the order but no AWB yet. Click Ship Now in Shiprocket and choose a courier, then try again.' };
-  try {
-    const a = await client.assignAwb(orderId);
-    if (!a.assigned) return { awb: '', note: a.message };
-    require('./shipwaySync').refreshOne(orderId, 'shiprocket').catch(() => {}); // save the new shipment so Schedule pickup / Manifest and tracking see it
-    return { awb: a.awb, courier: a.courier, assigned: !a.already };
-  } catch (e) { return { awb: '', note: `Could not reach Shiprocket: ${e.message}` }; }
+  // Fetch only: this step NEVER books a courier or touches the wallet. The AWB is created in Shiprocket (Ship Now); the 5-minute check (autoSlipSweep) then moves the order on by itself.
+  return { awb: '', note: 'Shiprocket has no AWB for this order yet. Create it in Shiprocket (Ship Now). This order moves on by itself within 5 minutes of the AWB appearing.' };
 }
 
 const awbClash = async (orderId, raw) => {
@@ -1398,9 +1393,54 @@ async function refresh() {
   return { pulled: pulled ? pulled.saved : null, ...r };
 }
 
+// ------------------------------------------------------------------------------------------------ 5-minute AWB check at Generate label
+// Every 5 minutes: orders waiting at Generate label whose AWB now exists at the service move on to Schedule pickup / Manifest by themselves (same result as pressing DONE).
+// Fetch only: nothing is booked, nothing is charged. An AWB that was cancelled and the order sent back (see log "moved_back") is never taken again.
+// Turn off with AUTO_SLIP_SWEEP=0. Change the rhythm with AUTO_SLIP_SWEEP_MIN (default 5).
+const slipCheckedAt = new Map(); // orderId -> last time it was checked, so a big queue is covered in turns
+let slipSweepRunning = false;
+async function autoSlipSweep({ limit = 80 } = {}) {
+  if (slipSweepRunning) return { skipped: 'already running' };
+  slipSweepRunning = true;
+  const out = { waiting: 0, checked: 0, moved: 0, noAwb: 0, skipped: 0, errors: 0 };
+  try {
+    const who = { id: 'system', name: 'Auto (5-min AWB check)' };
+    const dconf = await getDispatchConfig();
+    const docs = (await DeskOrder.find({ stage: 'dispatch', 'dq.step': { $in: ['slip', null] } }).lean()).filter((d) => DP.stepOf(d) === 'slip' && !DP.isHeld(d));
+    out.waiting = docs.length;
+    docs.sort((a, b) => (slipCheckedAt.get(a.orderId) || 0) - (slipCheckedAt.get(b.orderId) || 0));
+    for (const doc of docs.slice(0, limit)) {
+      slipCheckedAt.set(doc.orderId, Date.now()); out.checked++;
+      try {
+        let provider = PR.norm(doc.dq && doc.dq.provider && doc.dq.provider.name);
+        if (!provider) { // never chosen: use whichever service already has a shipment saved for it
+          const ship = await ShipwayShipment.findOne({ orderId: doc.orderId, found: true, awb: { $nin: [null, ''] } }).select('provider').lean();
+          provider = ship ? (PR.norm(ship.provider) || 'shipway') : null;
+        }
+        if (!provider) { out.noAwb++; continue; }
+        const got = await slipAwb(doc.orderId, provider);
+        if (!got.awb) { out.noAwb++; continue; }
+        const cancelledBefore = (doc.log || []).some((l) => l.action === 'moved_back' && String(l.label || '').includes(got.awb));
+        if (cancelledBefore) { out.skipped++; continue; }
+        await assertAwbFree(doc.orderId, got.awb, provider);
+        const t = DP.slipDone(doc, dconf, who, new Date(), { provider, awb: got.awb, courier: got.courier, source: 'provider' });
+        await applyTransition(doc, t, { assign: false });
+        out.moved++;
+      } catch (e) { if (e.status !== 409) { out.errors++; console.warn(`[desk] AWB check #${doc.orderId}:`, e.message); } else out.skipped++; }
+    }
+    if (out.moved || out.errors) console.log(`[desk] AWB check: ${out.moved} moved to Schedule pickup / Manifest, ${out.noAwb} still waiting for an AWB, ${out.errors} errors`);
+    return out;
+  } finally { slipSweepRunning = false; }
+}
+
 function start() {
   setTimeout(() => { ingestIfStale(0); counts().catch(() => {}); }, 2000); // warm up right after start, so the first person to open the desk does not pay for it
   setInterval(() => ingestIfStale(0), 60 * 1000);
+  if (process.env.AUTO_SLIP_SWEEP !== '0') { // the 5-minute AWB check at Generate label
+    const min = Math.max(1, Number(process.env.AUTO_SLIP_SWEEP_MIN) || 5);
+    setTimeout(() => autoSlipSweep().catch((e) => console.warn('[desk] AWB check failed:', e.message)), 90 * 1000);
+    setInterval(() => autoSlipSweep().catch((e) => console.warn('[desk] AWB check failed:', e.message)), min * 60 * 1000);
+  }
   const cfg = require('../config');
   const every = Math.min(...[cfg.shipway.syncIntervalMin, cfg.shiprocket.syncIntervalMin].filter((n) => n > 0), Infinity); // Shipway and Shiprocket share one rhythm (0 = only by button)
   if (Number.isFinite(every) && (require('./shipwayClient').isConfigured() || require('./shiprocketClient').isConfigured())) { // either service is enough: a Shiprocket-only setup must refresh too
@@ -1410,4 +1450,4 @@ function start() {
   }
 }
 
-module.exports = { keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
