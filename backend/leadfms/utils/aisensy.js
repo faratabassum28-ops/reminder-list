@@ -26,6 +26,19 @@ export const firstName = (name) => {
 //   {{1}} first name · {{2}} caller · {{3}} workshop start date & time · {{4}} private community (Zoom) link
 export const welcomeParams = ({ name, caller, start, link }) => [firstName(name), String(caller || "").trim(), String(start || "").trim(), String(link || "").trim()];
 
+// Tarot Mastery Retreat invitation (approved template ut_tmr_inv_ft_01) — five variables, in order:
+//   {{1}} first name · {{2}} workshop name · {{3}} date · {{4}} time · {{5}} community link
+export const tmrParams = ({ name, workshop, date, time, link }) => [firstName(name), String(workshop || "").trim(), String(date || "").trim(), String(time || "").trim(), String(link || "").trim()];
+
+// Does this lead's "Workshop Name" mean the Tarot Mastery Retreat? `names` = comma / line separated list from Settings ("Tarot Mastery Retreat, TMR").
+// Compared ignoring case, spaces and punctuation, so "tarot mastery retreat", "T.M.R" and "Tarot-Mastery-Retreat Dec" all match.
+const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export function isTmrWorkshop(workshop, names = "Tarot Mastery Retreat, TMR") {
+  const w = squash(workshop);
+  if (!w) return false;
+  return String(names).split(/[,\n;|]/).map(squash).filter(Boolean).some((n) => w === n || (n.length >= 8 && w.includes(n)));
+}
+
 export const buildBody = ({ apiKey, campaignName, phone, name, params, tags, media }) => ({
   apiKey, campaignName, destination: destinationFor(phone), userName: String(name || "").trim() || "Lead",
   source: "lead-fms", templateParams: params, ...(tags?.length ? { tags } : {}),

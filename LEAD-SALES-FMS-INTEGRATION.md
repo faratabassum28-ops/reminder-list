@@ -30,3 +30,11 @@ Background jobs start with the server; `LEADFMS_SYNC=0` / `SALESFMS_SYNC=0` turn
 
 ## Tests
 `npm run test:leadfms`, `npm run test:salesfms` (no database needed). The end-to-end flow tests need a MongoDB: `FLOW_TEST_MONGO_URI=mongodb://127.0.0.1:27017/lead_flow_test npm run test:leadfms:flow` (and `test:salesfms:flow`).
+
+## Tarot Mastery Retreat WhatsApp (Lead FMS)
+When a lead's **own call (FU1, FU2…)** is saved as **Connected** and the lead's **Workshop Name** is `Tarot Mastery Retreat` or `TMR`, the lead gets the approved AiSensy template `ut_tmr_inv_ft_01` (once per lead, flag `waTmrAt`). Such a lead does **not** also get the generic "we just connected" welcome.
+- Variables: `{{1}}` first name · `{{2}}` workshop name · `{{3}}` date · `{{4}}` time · `{{5}}` community link. All editable in Lead FMS → Settings → WhatsApp → *Tarot Mastery Retreat*; defaults are 12th & 13th December (Saturday & Sunday), 10 AM to 6 PM and the community link from the message.
+- The AiSensy **API campaign name must match a Live campaign** (default `ut_tmr_inv_ft_01`) and `AISENSY_API_KEY` must be set.
+- "Stop sending after" (default 2026-12-13, India date) keeps the invitation from going out once the retreat is over.
+- Settings also has **Send a retreat test** and **Send to everyone already connected (Retreat)** (catch-up, also the way to retry failed sends). Admins can resend per lead from the lead drawer. Every attempt is in the message log (kind "Retreat invite").
+- Code: `backend/leadfms/utils/waService.js` (`sendTmr`, `catchUpTmr`, `tmrCfg`), `utils/aisensy.js` (`tmrParams`, `isTmrWorkshop`), trigger in `routes/leads.js` (PATCH `/leads/:id/fu/:n`). Tests: `npm run test:leadfms` (pure) and `test:leadfms:flow` (needs MongoDB).

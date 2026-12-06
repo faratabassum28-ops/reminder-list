@@ -120,6 +120,48 @@ await t("incomplete settings -> skipped + logged once, sent later when fixed", a
 });
 await t("readiness checklist", async () => { const c = await S.getCfg(); assert.deepEqual(W.problems(c), []); assert.ok(W.problems({ ...c, aisensy: { ...c.aisensy, campaignName: "" } }).length >= 1); });
 
+console.log("Tarot Mastery Retreat (workshop = Tarot Mastery Retreat / TMR, call Connected)");
+{
+  const tmrLead = async (phone, name, workshop) => Lead.create({ key: phone, phone, name, ts: new Date(), workshop, assignedTo: "Dolly", fus: S.planNew(new Date(), await S.getCfg()) });
+  const c0 = await S.getCfg(); await S.setCfg({ ...c0, aisensy: { ...c0.aisensy, tmr: { enabled: true, campaignName: "ut_tmr_inv_ft_01", sendUntil: "" } } }); // no date limit for the main checks
+  const T = await tmrLead("9700000001", "meera nair", "Tarot Mastery Retreat"), T2 = await tmrLead("9700000002", "tina", "tmr"), O = await tmrLead("9700000003", "other person", "Delhi Workshop");
+  await t("TMR lead Connected -> one request: template campaign, 5 params, +91 number", async () => {
+    const b = sent.length; const x = await W.triggerTmr(T._id, { by: "Dolly" }); assert.equal(x.status, "sent"); assert.equal(sent.length, b + 1);
+    const r = sent[sent.length - 1]; assert.equal(r.campaignName, "ut_tmr_inv_ft_01"); assert.equal(r.destination, "+919700000001");
+    assert.deepEqual(r.templateParams, ["Meera", "Tarot Mastery Retreat", "12th & 13th December (Saturday & Sunday)", "10 AM to 6 PM", "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi"]);
+    assert.ok((await Lead.findById(T._id)).waTmrAt);
+  });
+  await t("a second Connected save never sends twice", async () => { const b = sent.length; const x = await W.triggerTmr(T._id, {}); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("workshop written as TMR also works", async () => { const b = sent.length; assert.equal((await W.triggerTmr(T2._id, {})).status, "sent"); assert.equal(sent.length, b + 1); });
+  await t("a lead of another workshop gets nothing from the retreat automation", async () => { const b = sent.length; const x = await W.triggerTmr(O._id, {}); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); assert.ok(!(await Lead.findById(O._id)).waTmrAt); });
+  await t("TMR lead does NOT also get the generic welcome (no double message)", async () => {
+    const T3 = await tmrLead("9700000004", "no double", "TMR"); const b = sent.length;
+    const x = await W.triggerWelcome(T3._id, { callerName: "Dolly" }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); assert.ok(!(await Lead.findById(T3._id)).waPendingAt);
+  });
+  await t("AiSensy down -> failed, claim released, next try delivers", async () => {
+    const T4 = await tmrLead("9700000005", "retry me", "TMR"); mode = "500"; const x = await W.triggerTmr(T4._id, {}); assert.equal(x.status, "failed");
+    assert.ok(!(await Lead.findById(T4._id)).waTmrAt); mode = "ok"; assert.equal((await W.triggerTmr(T4._id, {})).status, "sent");
+  });
+  await t("catch-up queues only TMR leads already Connected and not yet messaged", async () => {
+    const C = await tmrLead("9700000006", "late connect", "Tarot Mastery Retreat"); await Lead.updateOne({ _id: C._id }, { $set: { "fus.0.status": "Connected", "fus.0.actual": new Date() } });
+    const b = sent.length; const r = await W.catchUpTmr({}); assert.equal(r.queued, 1); await wait(1500); assert.equal(sent.length, b + 1); assert.equal(sent[sent.length - 1].destination, "+919700000006");
+    assert.equal((await W.catchUpTmr({})).queued, 0);
+  });
+  await t("after the 'send until' date nothing is sent and the reason is logged", async () => {
+    const c = await S.getCfg(); await S.setCfg({ ...c, aisensy: { ...c.aisensy, tmr: { ...c.aisensy.tmr, sendUntil: "2026-12-13" } } });
+    const L = await tmrLead("9700000007", "too late", "TMR"); const b = sent.length; const x = await W.sendTmr(L._id, { now: new Date("2026-12-14T05:00:00Z") });
+    assert.equal(x.status, "skipped"); assert.match(x.reason, /2026-12-13/); assert.equal(sent.length, b);
+    assert.equal((await W.sendTmr(L._id, { now: new Date("2026-12-13T12:00:00Z") })).status, "sent"); // still fine on the last day
+    await S.setCfg({ ...(await S.getCfg()), aisensy: { ...c.aisensy, tmr: { ...c.aisensy.tmr, sendUntil: "" } } });
+  });
+  await t("switched off -> nothing sent, and the generic welcome works for TMR leads again", async () => {
+    const c = await S.getCfg(); await S.setCfg({ ...c, aisensy: { ...c.aisensy, tmr: { ...c.aisensy.tmr, enabled: false } } });
+    const L = await tmrLead("9700000008", "switched off", "TMR"); const b = sent.length; assert.equal((await W.sendTmr(L._id, {})).status, "skipped"); assert.equal(sent.length, b);
+    assert.equal((await W.triggerWelcome(L._id, { callerName: "Dolly" })).status, "sent");
+    await S.setCfg({ ...(await S.getCfg()), aisensy: { ...c.aisensy, tmr: { ...c.aisensy.tmr, enabled: true } } });
+  });
+}
+
 console.log("AiSensy (trigger = a new lead arrives)");
 await S.setCfg({ ...(await S.getCfg()), aisensy: { ...(await S.getCfg()).aisensy, trigger: "arrival" } });
 await t("new sheet lead is messaged automatically within the run; old history row is NOT", async () => {

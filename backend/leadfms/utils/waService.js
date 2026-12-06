@@ -1,6 +1,6 @@
 import { Lead, WaMessage } from "../models/Lead.js";
 import * as S from "./leadService.js";
-import { buildBody, cleanKey, destinationFor, firstName, postCampaign, welcomeParams } from "./aisensy.js";
+import { buildBody, cleanKey, destinationFor, firstName, isTmrWorkshop, postCampaign, tmrParams, welcomeParams } from "./aisensy.js";
 import { env } from "../env.js";
 
 // "We just connected" WhatsApp, sent through AiSensy the first time a lead's call is saved as Connected.
@@ -25,6 +25,7 @@ export function cleanAisensy(a = {}) {
   };
   out.d1 = cleanD1(a.d1);
   out.d2 = cleanD2(a.d2);
+  out.tmr = cleanTmr(a.tmr);
   if (out.communityLink && !/^https?:\/\/\S+$/i.test(out.communityLink)) throw fail("The community / Zoom link must start with https://");
   if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name before turning the WhatsApp message on");
   return out;
@@ -74,6 +75,10 @@ export async function sendWelcome(leadId, { callerName = "", by = "System", forc
   const base = { kind: "welcome", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: a.campaignName, by };
   const skip = async (reason) => { if (!quiet) await record({ ...base, status: "skipped", error: reason }); return { status: "skipped", reason }; };
 
+  if (!force && tmrHandles(lead, a)) { // a Tarot Mastery Retreat lead gets the retreat message (sendTmr) instead of the generic welcome
+    await Lead.updateOne({ _id: lead._id }, { $unset: { waPendingAt: 1 } });
+    return { status: "skipped", reason: "Tarot Mastery Retreat lead — gets the retreat message instead" };
+  }
   if (!force && lead.waWelcomeAt) return { status: "skipped", reason: "Already sent to this lead" };
   // an unassigned lead still gets the message — signed by the team instead of silently never being sent
   const params = welcomeParams({ name: lead.name, caller: callerName || lead.assignedTo || "My Soul School team", start: a.startText || lead.utwDate, link: /^https?:\/\/\S+$/i.test(lead.waLink || "") ? lead.waLink.trim() : a.communityLink });
@@ -111,7 +116,9 @@ export async function triggerWelcome(leadId, opts = {}) {
   // connected lead gets the Day 2 invitation + replay instead, and on the Day 3 date the Day 3 live message (each has its own
   // once-per-lead flag, date window and cutoff — see sendDay1 / sendDay2). An admin's Resend (force) still sends the plain welcome.
   if (!opts.force) {
-    const phase = phaseFor(await S.getCfg());
+    const cfg = await S.getCfg(), w = await Lead.findById(leadId).select("workshop").lean();
+    if (w && tmrHandles(w, aiCfg(cfg))) return { status: "skipped", reason: "Tarot Mastery Retreat lead — gets the retreat message instead" };
+    const phase = phaseFor(cfg);
     if (phase === "day2") return enqueue(() => sendDay1(leadId, { callerName: opts.callerName, by: opts.by }));
     if (phase === "day3") return enqueue(() => sendDay2(leadId, { callerName: opts.callerName, by: opts.by }));
   }
@@ -358,6 +365,106 @@ export async function sendTestDay2({ phone, name = "Test", callerName = "Team", 
   const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: pre ? d.preCampaignName : d.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
   const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
+  await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
+  return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
+}
+
+// ---- Tarot Mastery Retreat: lead call connected -> invitation WhatsApp (approved template ut_tmr_inv_ft_01) ---------------
+//   • Fires when one of the lead's OWN calls (Lead follow-ups FU1, FU2…) is saved as Connected AND the lead's Workshop Name is
+//     "Tarot Mastery Retreat" or "TMR" (the names are editable in Settings). Once per lead (waTmrAt, separate from every other flag).
+//   • Such a lead does NOT also get the generic welcome (see tmrHandles) — one Connected call, one message.
+//   • 5 variables, in order: {{1}} first name · {{2}} workshop name · {{3}} date · {{4}} time · {{5}} community link.
+//   • "Send until" (India date, default the last retreat day): after it the invitation would be wrong, so nothing is sent and the reason is logged.
+const TMR_DEF = {
+  enabled: true, campaignName: "ut_tmr_inv_ft_01", workshopNames: "Tarot Mastery Retreat, TMR", workshopName: "Tarot Mastery Retreat",
+  dateText: "12th & 13th December (Saturday & Sunday)", timeText: "10 AM to 6 PM", communityLink: "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi", sendUntil: "2026-12-13",
+};
+export const tmrCfg = (cfg) => { const t = { ...TMR_DEF, ...(cfg?.aisensy?.tmr || {}) }; if (!String(t.workshopNames || "").trim()) t.workshopNames = TMR_DEF.workshopNames; return t; };
+export function cleanTmr(t = {}) {
+  const m = { ...TMR_DEF, ...t };
+  const out = {
+    enabled: m.enabled !== false && m.enabled !== "false", campaignName: clip(m.campaignName, 80), workshopNames: clip(m.workshopNames, 200) || TMR_DEF.workshopNames, workshopName: clip(m.workshopName, 80),
+    dateText: clip(m.dateText, 120), timeText: clip(m.timeText, 60), communityLink: clip(m.communityLink, 300), sendUntil: clip(m.sendUntil, 10),
+  };
+  if (out.sendUntil && !/^\d{4}-\d{2}-\d{2}$/.test(out.sendUntil)) throw fail("The “send until” date must be a valid date");
+  if (out.communityLink && !URL_OK.test(out.communityLink)) throw fail("The Tarot Mastery Retreat community link must start with https://");
+  if (out.enabled && !out.campaignName) throw fail("Enter the AiSensy campaign name for the Tarot Mastery Retreat message before turning it on");
+  return out;
+}
+export function tmrProblems(cfg) {
+  const t = tmrCfg(cfg), out = [];
+  if (!keyIsSet()) out.push("AISENSY_API_KEY is not set on the server (Render → Environment), then redeploy");
+  if (!t.enabled) out.push("Tarot Mastery Retreat message is switched off");
+  if (!t.campaignName) out.push("Tarot Mastery Retreat AiSensy campaign name is empty");
+  if (!t.workshopName) out.push("Workshop name ({{2}}) is empty");
+  if (!t.dateText) out.push("Date ({{3}}) is empty");
+  if (!t.timeText) out.push("Time ({{4}}) is empty");
+  if (!t.communityLink) out.push("Community link ({{5}}) is empty");
+  if (t.sendUntil && t.sendUntil < istNow().date) out.push(`The “send until” date (${t.sendUntil}) has passed — nothing is sent until it is moved`);
+  return out;
+}
+// true when this lead's invitation is the retreat message (so the generic welcome must stay quiet for them)
+export const tmrHandles = (lead, a) => { const t = tmrCfg({ aisensy: a }); return t.enabled && isTmrWorkshop(lead?.workshop, t.workshopNames); };
+const tmrVars = (t, name) => tmrParams({ name, workshop: t.workshopName, date: t.dateText, time: t.timeText, link: t.communityLink });
+
+export async function sendTmr(leadId, { by = "System", force = false, now = new Date() } = {}) {
+  const a = aiCfg(await S.getCfg()), t = tmrCfg({ aisensy: a });
+  if (!force && !t.enabled) return { status: "skipped", reason: "Tarot Mastery Retreat WhatsApp message is switched off in Settings" };
+  const lead = await Lead.findById(leadId);
+  if (!lead) throw fail("Lead not found", 404);
+  const base = { kind: "tmr", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: t.campaignName, by };
+  const skip = async (reason) => {
+    await record({ ...base, status: "skipped", error: reason });
+    await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `Tarot Mastery Retreat WhatsApp not sent — ${String(reason).replace(/^Skipped — /, "")}`, "AiSensy") } }).catch(() => {});
+    return { status: "skipped", reason };
+  };
+
+  if (!force && lead.waTmrAt) return { status: "skipped", reason: "Tarot Mastery Retreat message already sent to this lead" };
+  if (!force && !isTmrWorkshop(lead.workshop, t.workshopNames)) return skip(`Skipped — this lead's workshop is “${lead.workshop || "not set"}”, not the Tarot Mastery Retreat`);
+  if (!force && t.sendUntil && istNow(now).date > t.sendUntil) return skip(`Skipped — the retreat invitation is only sent until ${t.sendUntil}`);
+  const params = tmrVars(t, lead.name);
+  if (params.some((p) => !p)) return skip("Skipped — the workshop name, date, time and community link must all be filled in Settings → WhatsApp → Tarot Mastery Retreat");
+  if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
+
+  // claim: only one request may send for this lead
+  const before = lead.waTmrAt || null;
+  const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waTmrAt: null }, { $set: { waTmrAt: new Date() } });
+  if (!claimed) return { status: "skipped", reason: "Tarot Mastery Retreat message already sent to this lead" };
+
+  const r = await deliver({ a: { campaignName: t.campaignName }, phone: lead.phone, name: lead.name, params });
+  if (r.ok) {
+    await record({ ...base, status: "sent", params, response: r.response });
+    await Lead.updateOne({ _id: lead._id }, { $set: { msgSent: sentStamp(), sheetDirty: true }, $push: { trail: S.trailOp("whatsapp", `Tarot Mastery Retreat WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
+    return { status: "sent" };
+  }
+  // release the claim so the next Connected save, the Settings catch-up button or an admin's Resend can try again
+  await Lead.updateOne({ _id: lead._id }, { ...(before ? { $set: { waTmrAt: before } } : { $unset: { waTmrAt: 1 } }), $push: { trail: S.trailOp("whatsapp", `Tarot Mastery Retreat WhatsApp could not be sent: ${r.error}`, "AiSensy") } });
+  await record({ ...base, status: "failed", params, error: r.error });
+  return { status: "failed", reason: r.error };
+}
+// Catch-up: calls saved as Connected BEFORE the automation was ready get the invitation too (once each; the "send until" rule still applies).
+export async function catchUpTmr({ by = "Admin", now = new Date() } = {}) {
+  const t = tmrCfg({ aisensy: aiCfg(await S.getCfg()) });
+  if (!t.enabled) throw fail("Switch the Tarot Mastery Retreat message on and press Save settings first");
+  if (!t.campaignName || !t.workshopName || !t.dateText || !t.timeText || !t.communityLink) throw fail("Fill the campaign name, workshop name, date, time and community link, then press Save settings first");
+  if (t.sendUntil && istNow(now).date > t.sendUntil) throw fail(`The retreat invitation is only sent until ${t.sendUntil}, so nothing is queued`);
+  const all = await Lead.find({ fus: { $elemMatch: { status: "Connected" } }, waTmrAt: null, workshop: { $nin: [null, ""] } }).select("_id workshop").limit(3000).lean();
+  const leads = all.filter((l) => isTmrWorkshop(l.workshop, t.workshopNames));
+  for (const l of leads) tmrSoon(l._id, { by });
+  return { queued: leads.length };
+}
+export const triggerTmr = (leadId, opts = {}) => enqueue(() => sendTmr(leadId, opts));
+// fire-and-forget: never slows the caller down and never throws
+export const tmrSoon = (leadId, opts) => triggerTmr(leadId, opts).catch((e) => console.error("[whatsapp] tmr failed:", e.message));
+
+// Settings -> "Send a Tarot Mastery Retreat test": same campaign and variables, to any number, no lead involved
+export async function sendTestTmr({ phone, name = "Test", by = "Admin" }) {
+  const t = tmrCfg({ aisensy: aiCfg(await S.getCfg()) });
+  const params = tmrVars(t, name);
+  const base = { kind: "tmr-test", name, phone: String(phone || ""), campaign: t.campaignName, by };
+  if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
+  if (params.some((p) => !p)) throw fail("Fill the workshop name, date, time and community link and press Save settings first");
+  const r = await deliver({ a: { campaignName: t.campaignName }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }

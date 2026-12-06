@@ -51,6 +51,16 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
     catch (e) { setWaMsg("⚠ " + e.message); }
     setSending(false);
   };
+  // admin: send / re-send the Tarot Mastery Retreat invitation (ut_tmr_inv_ft_01) for this lead
+  const [tmrSending, setTmrSending] = useState(false);
+  const resendTmr = async () => {
+    if (l.waTmrAt && !window.confirm("The Tarot Mastery Retreat WhatsApp was already sent to this lead. Send it again?")) return;
+    setTmrSending(true); setWaMsg("");
+    try { const r = await api.ldWaTmrResend(l._id); setWaMsg(r.status === "sent" ? "✅ Sent" : "⚠ " + (r.reason || "Not sent")); onRefresh?.(); }
+    catch (e) { setWaMsg("⚠ " + e.message); }
+    setTmrSending(false);
+  };
+  const isTmr = /tarot\s*mastery\s*retreat|^\s*tmr\s*$/i.test(l.workshop || "");
   const row = (k, v) => v ? <div className="ld-dl-row"><span>{k}</span><b>{v}</b></div> : null;
   const owner = l.assignedTo || "Unassigned";
   return (
@@ -97,11 +107,13 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
           {row("City", l.city)}{row("Profession", l.profession)}{row("Level", l.level)}{row("UTW date", l.utwDate)}
           {l.paid && row("Paid", `₹${Number(l.paidAmount || 0).toLocaleString("en-IN")}${l.payMethod ? " · " + l.payMethod : ""}${l.paidAt ? " · " + when(l.paidAt) : ""}`)}
           {l.waWelcomeAt && row("Welcome WhatsApp", "Sent " + when(l.waWelcomeAt))}
+          {l.waTmrAt && row("Retreat WhatsApp", "Sent " + when(l.waTmrAt))}
         </div>
 
         {admin && (
           <div className="ld-actions" style={{ marginBottom: 8 }}>
             <button type="button" className="ld-btn" disabled={sending} onClick={resend}>{sending ? "Sending…" : l.waWelcomeAt ? "Resend welcome WhatsApp" : "Send welcome WhatsApp"}</button>
+            {isTmr && <button type="button" className="ld-btn" disabled={tmrSending} onClick={resendTmr}>{tmrSending ? "Sending…" : l.waTmrAt ? "Resend retreat WhatsApp" : "Send retreat WhatsApp"}</button>}
             {waMsg && <span className="ld-small">{waMsg}</span>}
           </div>
         )}

@@ -52,6 +52,7 @@ const LeadSchema = new Schema(
     // AiSensy: the "we just connected" WhatsApp is sent once per lead
     waWelcomeAt: Date,
     waD2At: Date, // Day 2 call connected -> "Day 3 is live" WhatsApp: sent once per lead
+    waTmrAt: Date, // Tarot Mastery Retreat lead call connected -> invitation WhatsApp (ut_tmr_inv_ft_01): sent once per lead
     waD1At: Date, // Day 1 call connected -> "Day 2 invitation + replay" WhatsApp: sent once per lead, tracked separately from the welcome
     waLink: String, // the sheet's "WhatsApp Link" for THIS lead (group / community link) — used as template variable {{4}}
     callStatus: String, msgSent: String, // written back to the sheet's "Call Status" / "Msg Sent" columns

@@ -345,6 +345,26 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
     } catch (e) { toast(e.message, "bad"); }
     setD2Testing(false); loadLog();
   };
+  const tmr = a.tmr || {}, tmrProblems = cfg.integrations?.tmrProblems || [];
+  const setTmr = (patch) => set({ tmr: { ...tmr, ...patch } });
+  const [tmrPhone, setTmrPhone] = useState(""), [tmrTesting, setTmrTesting] = useState(false);
+  const testTmr = async () => {
+    setTmrTesting(true);
+    try {
+      const r = await api.ldWaTmrTest(tmrPhone);
+      toast(r.status === "sent" ? "Retreat test sent — check that WhatsApp" : r.reason || "Could not send", r.status === "sent" ? "good" : "bad");
+    } catch (e) { toast(e.message, "bad"); }
+    setTmrTesting(false); loadLog();
+  };
+  const catchUpTmr = async () => {
+    if (!window.confirm("Send the Tarot Mastery Retreat invitation to every retreat lead already marked Connected who has not received it yet?\n\nThis uses the saved settings, so press Save settings first.")) return;
+    setCatching("tmr");
+    try {
+      const r = await api.ldWaTmrCatchUp();
+      toast(r.queued ? `${r.queued} message${r.queued === 1 ? "" : "s"} queued — watch the list below` : "Nobody is waiting — everyone who is Connected already got it", "good");
+    } catch (e) { toast(e.message, "bad"); }
+    setCatching(""); setTimeout(loadLog, 4000);
+  };
   const [d1Phone, setD1Phone] = useState(""), [d1Testing, setD1Testing] = useState(false);
   const testD1 = async () => {
     setD1Testing(true);
@@ -416,6 +436,44 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           If a variable would be empty, nothing is sent and the reason is logged — a blank variable would make WhatsApp reject the message.
         </div>
       </details>
+      <div className="ld-subhead">Tarot Mastery Retreat — lead call connected → invitation <span className="ld-small">(template ut_tmr_inv_ft_01)</span></div>
+      <p className="ld-small" style={{ marginTop: 0 }}>
+        When a caller saves one of a lead's <b>own calls (FU1, FU2…)</b> as <b>Connected</b> and the lead's <b>Workshop Name</b> is one of the names below, the lead gets the Tarot Mastery Retreat reminder instead of the generic welcome. Once per lead.
+      </p>
+      {!!tmrProblems.length && <div className="ld-callout bad">⚠ Retreat message not ready (as last saved):<ul style={{ margin: "6px 0 0 18px" }}>{tmrProblems.map((p) => <li key={p}>{p}</li>)}</ul></div>}
+      {!tmrProblems.length && <div className="ld-callout good">✅ Retreat message is ready.</div>}
+      <Check checked={tmr.enabled !== false} onChange={(v) => setTmr({ enabled: v })}>Send the Tarot Mastery Retreat message automatically</Check>
+      <Field label="AiSensy campaign name" hint="The Live API campaign built on ut_tmr_inv_ft_01. Copy its name exactly.">
+        <input className="ld-input" value={tmr.campaignName ?? "ut_tmr_inv_ft_01"} onChange={(e) => setTmr({ campaignName: e.target.value })} placeholder="ut_tmr_inv_ft_01" />
+      </Field>
+      <Field label="Workshop names that trigger it" hint="Separate with commas. Matched ignoring capitals, spaces and punctuation against the lead's Workshop Name.">
+        <input className="ld-input" value={tmr.workshopNames ?? "Tarot Mastery Retreat, TMR"} onChange={(e) => setTmr({ workshopNames: e.target.value })} placeholder="Tarot Mastery Retreat, TMR" />
+      </Field>
+      <Field label="Workshop name — template variable {{2}}">
+        <input className="ld-input" value={tmr.workshopName ?? "Tarot Mastery Retreat"} onChange={(e) => setTmr({ workshopName: e.target.value })} />
+      </Field>
+      <Field label="Date — template variable {{3}}" hint="Typed exactly as it should read in the message.">
+        <input className="ld-input" value={tmr.dateText ?? "12th & 13th December (Saturday & Sunday)"} onChange={(e) => setTmr({ dateText: e.target.value })} />
+      </Field>
+      <Field label="Time — template variable {{4}}">
+        <input className="ld-input" value={tmr.timeText ?? "10 AM to 6 PM"} onChange={(e) => setTmr({ timeText: e.target.value })} />
+      </Field>
+      <Field label="Community link — template variable {{5}}" hint="Must start with https://">
+        <input className="ld-input" value={tmr.communityLink ?? "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi"} onChange={(e) => setTmr({ communityLink: e.target.value })} />
+      </Field>
+      <Field label="Stop sending after" hint="India date. After the retreat the message would be wrong, so nothing is sent later than this (default: the last retreat day). Leave empty for no limit.">
+        <input type="date" className="ld-input ld-narrow" value={tmr.sendUntil ?? "2026-12-13"} onChange={(e) => setTmr({ sendUntil: e.target.value })} />
+      </Field>
+      <div className="ld-small" style={{ marginBottom: 8 }}><b>{"{{1}}"}</b> first name · <b>{"{{2}}"}</b> workshop name · <b>{"{{3}}"}</b> date · <b>{"{{4}}"}</b> time · <b>{"{{5}}"}</b> community link</div>
+      <div className="ld-row">
+        <input className="ld-input" style={{ maxWidth: 220 }} value={tmrPhone} onChange={(e) => setTmrPhone(e.target.value)} placeholder="Your number, e.g. 98xxxxxxxx" aria-label="Number for the retreat test message" />
+        <button type="button" className="ld-btn" disabled={tmrTesting || saving || String(tmrPhone).replace(/\D/g, "").length < 10} onClick={testTmr}>{tmrTesting ? "Sending…" : "Send a retreat test"}</button>
+        <span className="ld-small">Uses the <b>saved</b> settings — press Save settings first.</span>
+      </div>
+      <div className="ld-row" style={{ marginTop: 6 }}>
+        <button type="button" className="ld-btn" disabled={!!catching || saving} onClick={catchUpTmr}>{catching === "tmr" ? "Queuing…" : "Send to everyone already connected (Retreat)"}</button>
+        <span className="ld-small">For retreat leads whose call was saved as Connected before this was ready, or whose send failed.</span>
+      </div>
       <div className="ld-subhead">Day 1 call connected → Day 2 invitation + replay <span className="ld-small">(template ut_utw_day2_invt_oncall_replay)</span></div>
       <p className="ld-small" style={{ marginTop: 0 }}>
         When a caller saves a <b>Day 1 attendee call</b> as <b>Connected</b>, the lead gets the Day 2 invitation with the Day 1 recording. Once per lead.
@@ -502,9 +560,9 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
           <tbody>
             {(log || []).map((m) => (
               <tr key={m._id}>
-                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day2" && <span className="ld-small"> · Day 3 live</span>}{m.kind === "day2-test" && <span className="ld-small"> · Day 3 live test</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}</td><td>{m.phone || "—"}</td>
+                <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day2" && <span className="ld-small"> · Day 3 live</span>}{m.kind === "day2-test" && <span className="ld-small"> · Day 3 live test</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}{m.kind === "tmr" && <span className="ld-small"> · Retreat invite</span>}{m.kind === "tmr-test" && <span className="ld-small"> · Retreat test</span>}</td><td>{m.phone || "—"}</td>
                 <td><span className={"ld-pill " + (WA_PILL[m.status] || "")}>{m.status}</span></td>
-                <td className="ld-small">{m.error || (m.params?.length ? `Hi ${m.params[0]} · caller ${m.params[1]}` : "")}</td><td>{m.by || "—"}</td>
+                <td className="ld-small">{m.error || (m.params?.length ? (String(m.kind).startsWith("tmr") ? `Hi ${m.params[0]} · ${m.params[1]}` : `Hi ${m.params[0]} · caller ${m.params[1]}`) : "")}</td><td>{m.by || "—"}</td>
               </tr>
             ))}
             {log && !log.length && <tr><td colSpan={6} className="empty-state">No messages yet.</td></tr>}

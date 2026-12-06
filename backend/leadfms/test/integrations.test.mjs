@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { parseEvent, verifySignature, verifyUrlSecret, normPhone } from "../utils/razorpay.js";
-import { destinationFor, firstName, welcomeParams, buildBody, postCampaign, ENDPOINT } from "../utils/aisensy.js";
+import { destinationFor, firstName, welcomeParams, tmrParams, isTmrWorkshop, buildBody, postCampaign, ENDPOINT } from "../utils/aisensy.js";
 
 let n = 0; const t = (name, fn) => Promise.resolve(fn()).then(() => { n++; console.log("  ✓", name); }, (e) => { console.log("  ✗", name, "\n   ", e.message); process.exitCode = 1; });
 
@@ -55,4 +55,14 @@ await t("200 -> ok, one call", async () => { const m = mk([200, '{"success":"tru
 await t("400 (bad campaign / param count) -> NOT retried, reason kept", async () => { const m = mk([400, "Template params mismatch"]); const r = await postCampaign({}, { fetchImpl: m.f, delayMs: 1 }); assert.equal(r.ok, false); assert.equal(m.calls(), 1); assert.match(r.body, /mismatch/); });
 await t("500 then 200 -> retried and succeeds", async () => { const m = mk([500, "oops"], [200, "{}"]); const r = await postCampaign({}, { fetchImpl: m.f, delayMs: 1 }); assert.equal(r.ok, true); assert.equal(m.calls(), 2); });
 await t("network error x3 -> gives up with a readable reason, never throws", async () => { const e = Object.assign(new Error("fetch failed"), { cause: { code: "ENOTFOUND" } }); const m = mk(e); const r = await postCampaign({}, { fetchImpl: m.f, delayMs: 1 }); assert.equal(r.ok, false); assert.equal(m.calls(), 3); assert.match(r.body, /ENOTFOUND/); });
+
+console.log("Tarot Mastery Retreat (ut_tmr_inv_ft_01)");
+await t("exactly 5 template params in the right order", () => assert.deepEqual(tmrParams({ name: "priya SHARMA", workshop: "Tarot Mastery Retreat", date: "12th & 13th December (Saturday & Sunday)", time: "10 AM to 6 PM", link: "https://chat.whatsapp.com/x" }), ["Priya", "Tarot Mastery Retreat", "12th & 13th December (Saturday & Sunday)", "10 AM to 6 PM", "https://chat.whatsapp.com/x"]));
+await t("workshop name matches Tarot Mastery Retreat / TMR in any spelling", () => {
+  for (const w of ["Tarot Mastery Retreat", "tarot mastery retreat", "TMR", "tmr", " T.M.R ", "Tarot-Mastery-Retreat Dec 2026", "Tarot  Mastery   Retreat"]) assert.equal(isTmrWorkshop(w), true, w);
+});
+await t("other workshops and blanks do NOT match", () => {
+  for (const w of ["", undefined, null, "3 Day Ultimate Tarot Workshop", "Tarot Workshop Nov", "Tarot Mastery", "TMRX", "Delhi Workshop", "Retreat"]) assert.equal(isTmrWorkshop(w), false, String(w));
+});
+await t("custom names list from Settings", () => { assert.equal(isTmrWorkshop("Tarot Intensive", "Tarot Intensive; TMR"), true); assert.equal(isTmrWorkshop("TMR", "Tarot Intensive"), false); });
 console.log(`\n${n} checks run`);

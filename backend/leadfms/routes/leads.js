@@ -32,7 +32,7 @@ const loadLead = async (id) => {
 router.get("/config", wrap(async (req, res) => {
   const c = await S.getCfg();
   res.json(req.lu.leadAdmin
-    ? { ...c, aisensy: W.aiCfg(c), lastSync: await S.lastSync(), integrations: { aisensyKey: W.keyIsSet(), aisensyProblems: W.problems(c), day1Problems: W.d1Problems({ aisensy: W.aiCfg(c) }), day2Problems: W.d2Problems({ aisensy: W.aiCfg(c) }) } }
+    ? { ...c, aisensy: W.aiCfg(c), lastSync: await S.lastSync(), integrations: { aisensyKey: W.keyIsSet(), aisensyProblems: W.problems(c), day1Problems: W.d1Problems({ aisensy: W.aiCfg(c) }), day2Problems: W.d2Problems({ aisensy: W.aiCfg(c) }), tmrProblems: W.tmrProblems({ aisensy: W.aiCfg(c) }) } }
     : { statuses: c.statuses, plan: c.plan, attPlan: c.attPlan, workshops: c.workshops, wsDefault: c.wsDefault, waTemplate: c.waTemplate });
 }));
 router.put("/config", adminOnly, wrap(async (req, res) => {
@@ -204,7 +204,10 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   if (b.status) await S.logAct(l, n, f, req.user.email, set);
   S.bustProgress();
   // AiSensy: the first time one of the lead's own calls is saved as "Connected", WhatsApp the welcome message
-  const ai = W.aiCfg(cfg), sendWelcome = set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;
+  const ai = W.aiCfg(cfg), tmr = W.tmrHandles(l, ai);
+  // Tarot Mastery Retreat lead (Workshop Name = Tarot Mastery Retreat / TMR) whose own call is saved as Connected -> the retreat invitation INSTEAD of the generic welcome
+  const sendTmr = set === "fus" && b.status === "Connected" && tmr && !l.waTmrAt;
+  const sendWelcome = !tmr && set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;
   // Day 1 attendee call saved as Connected -> WhatsApp the "Day 2 invitation + replay" message (once per lead, Day 2 only — see waService)
   const sendDay1 = set === "d1Fus" && b.status === "Connected" && W.d1Cfg({ aisensy: ai }).enabled && !l.waD1At;
   // Day 2 attendee call saved as Connected -> WhatsApp the "Day 3 is live" message (once per lead, Day 3 live window only — see waService)
@@ -212,6 +215,7 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   res.json(S.plain(l));
   if (detailsChanged) S.pushSoon(); // write to the Google Sheet in the background — never slows the caller down
   if (sendWelcome) W.welcomeSoon(l._id, { callerName: req.lu.leadAdmin ? l.assignedTo || S.leadCallerName(req.lu) : S.leadCallerName(req.lu), by: req.user.name });
+  if (sendTmr) W.tmrSoon(l._id, { by: req.user.name });
   if (sendDay1) W.day1Soon(l._id, { callerName: S.leadCallerName(req.lu), by: req.user.name });
   if (sendDay2) W.day2Soon(l._id, { callerName: S.leadCallerName(req.lu), by: req.user.name });
 }));
@@ -377,6 +381,11 @@ router.post("/leads/:id/welcome-wa", adminOnly, wrap(async (req, res) => {
   const l = await loadLead(req.params.id);
   res.json(await W.sendWelcome(l._id, { callerName: l.assignedTo || S.leadCallerName(req.lu), by: req.user.name, force: true }));
 }));
+// an admin re-sends the Tarot Mastery Retreat invitation for one lead (ignores "already sent", the workshop check and the send-until date)
+router.post("/leads/:id/tmr-wa", adminOnly, wrap(async (req, res) => {
+  const l = await loadLead(req.params.id);
+  res.json(await W.sendTmr(l._id, { by: req.user.name, force: true }));
+}));
 // an admin re-sends the Day 2 invitation + replay message for one lead (ignores the date window and "already sent")
 router.post("/leads/:id/day1-wa", adminOnly, wrap(async (req, res) => {
   const l = await loadLead(req.params.id);
@@ -387,6 +396,8 @@ router.post("/leads/:id/day2-wa", adminOnly, wrap(async (req, res) => {
   res.json(await W.sendDay2(l._id, { by: req.user.name, force: true }));
 }));
 // "Send to everyone already connected" (Settings): catch up leads whose call was saved Connected before the message was ready
+router.post("/aisensy/catchup-tmr", adminOnly, wrap(async (req, res) => res.json(await W.catchUpTmr({ by: req.user.name }))));
+router.post("/aisensy/test-tmr", adminOnly, wrap(async (req, res) => res.json(await W.sendTestTmr({ phone: req.body?.phone, name: req.body?.name || "Test", by: req.user.name }))));
 router.post("/aisensy/catchup-day1", adminOnly, wrap(async (req, res) => res.json(await W.catchUpDay1({ by: req.user.name }))));
 router.post("/aisensy/catchup-day2", adminOnly, wrap(async (req, res) => res.json(await W.catchUpDay2({ by: req.user.name }))));
 router.post("/aisensy/test-day2", adminOnly, wrap(async (req, res) => res.json(await W.sendTestDay2({ phone: req.body?.phone, name: req.body?.name || "Test", callerName: S.leadCallerName(req.lu), by: req.user.name, pre: !!req.body?.pre }))));
