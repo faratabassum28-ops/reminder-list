@@ -121,6 +121,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
       </header>
       <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
       <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
+      {col.key === 'slip' && o.dq.stepAt && <div className="sd-foot"><span title="When this order reached Generate label">🕒 Came <b>{fmtWhen(o.dq.stepAt)}</b></span></div>}
       {manifestCol && (awb
         ? <div className={`ship-line ${courier ? 'ok' : 'wait'}`}><span>{courier ? '✓' : '⚠'} <b>AWB {awb}</b>{courier ? ` · ${courier}` : ' · courier name missing'}{o.dq.awb && o.dq.awb.source === 'manual' ? ' · typed' : ''}</span>
           {canAct && onType && <button className="btn ghost ship-act" disabled={busy} onClick={() => onType(o)}>{courier ? '✎ Change' : '✎ Add courier'}</button>}</div>
@@ -665,6 +666,24 @@ function ProviderTabs({ view, setView, counts }) {
 }
 
 // Remember where the person was (which step, which service) so a refresh or coming back from another page lands in the same place.
+// Date filter for Generate label: judged on the day the order CAME to this step (dq.stepAt), in Indian time.
+const istDay = (d) => (d ? new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
+const shiftDay = (iso, n) => { const t = new Date(`${iso}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+function SlipDateFilter({ from, to, setFrom, setTo, shown, total, today }) {
+  const quick = [['Today', today, today], ['Yesterday', shiftDay(today, -1), shiftDay(today, -1)], ['Last 7 days', shiftDay(today, -6), today]];
+  const active = from || to;
+  return (
+    <div className="filters dq-datefilter" role="group" aria-label="Filter by the day the order came">
+      <span className="muted"><b>Came on:</b></span>
+      {quick.map(([label, f, t]) => <button key={label} type="button" className={`btn ghost ${from === f && to === t ? 'on' : ''}`} aria-pressed={from === f && to === t} onClick={() => { setFrom(f); setTo(t); }}>{label}</button>)}
+      <label className="muted">From <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label className="muted">To <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
+      {active && <button type="button" className="btn ghost" onClick={() => { setFrom(''); setTo(''); }}>✕ Clear dates</button>}
+      {active && <span className="muted">Showing {shown} of {total}</span>}
+    </div>
+  );
+}
+
 function usePersisted(key, initial, allowed) {
   const [v, setV] = useState(() => { try { const x = localStorage.getItem(scoped(key)); return x !== null && (!allowed || allowed.includes(x)) ? x : initial; } catch (e) { return initial; } });
   const set = (x) => { setV(x); try { localStorage.setItem(scoped(key), x); } catch (e) { /* private mode: not remembered */ } };
@@ -686,6 +705,7 @@ export default function DispatchBoard() {
   const [toast, show] = useToast();
   const [open, setOpen] = useState(null);
   const assign = useAssign({ reload, show });
+  const [slipFrom, setSlipFrom] = useState(''); const [slipTo, setSlipTo] = useState('');
   const [stage, setStage] = useState('slip'); // 'slip' | 'manifest' | 'packed' | 'handover'. Always opens on Step 1 (Generate label).
   const [view, setView] = usePersisted('dq.view', '', ['', ...PROVIDERS]); // '' = every service, or one
   const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState(null); const [making, setMaking] = useState(null); // making = a service key | null
@@ -794,6 +814,9 @@ export default function DispatchBoard() {
   const held = data ? data.hold || [] : [];
   useEffect(() => { if (data) window.dispatchEvent(new CustomEvent('desk-hold-count', { detail: held.length })); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const slipAll = data ? data.columns.slip : [];
+  const slipList = slipAll.filter((o) => { const d = istDay(o.dq.stepAt); return !(slipFrom || slipTo) || (d && (!slipFrom || d >= slipFrom) && (!slipTo || d <= slipTo)); });
+  useEffect(() => { setSelSlip((v) => v.filter((id) => slipList.some((o) => o.orderId === id))); }, [slipFrom, slipTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const lateN = (arr) => arr.filter((o) => o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset).length;
   const assignFor = (key) => (data.assign.modes[key] !== 'off' ? { mode: data.assign.modes[key], isAdmin, me: user.id, people, onAssign: assign } : null);
   const cardFor = (o, col, extra) => <Card key={o.orderId} o={o} col={col} title={L(col.label)} assign={assignFor(col.key)} now={now} offset={offset} canAct={actor} busy={busyId === o.orderId} fetching={fetching.has(o.orderId)} onDone={done} onHold={setHolding} onCancel={setCancelling} onSwitch={switchService} onFetch={fetchAwb} onType={setTyping} onOpen={setOpen} {...extra} />;
@@ -930,11 +953,12 @@ export default function DispatchBoard() {
         {data && stage === 'slip' && (
           <div className="dq-stage slip">
             {stageHead(COLS[0], { count: data.columns.slip.length, overdue: c.overdueBy.slip, hint: COLS[0].hint(L), workItems: data.columns.slip })}
-            {data.columns.slip.length === 0
-              ? <Empty title="Nothing here">{q ? 'No orders match this search.' : 'Confirmed orders appear here the moment someone taps Confirmed.'}</Empty>
+            <SlipDateFilter from={slipFrom} to={slipTo} setFrom={setSlipFrom} setTo={setSlipTo} shown={slipList.length} total={slipAll.length} today={istDay(new Date(now + offset))} />
+            {slipList.length === 0
+              ? <Empty title={slipFrom || slipTo ? 'No orders came in this date range' : 'Nothing here'}>{slipFrom || slipTo ? 'Change the dates above, or press “Clear dates”.' : q ? 'No orders match this search.' : 'Confirmed orders appear here the moment someone taps Confirmed.'}</Empty>
               : <>
-                {actor && <SelectBar total={data.columns.slip.length} count={selSlip.length} onAll={() => setSelSlip(data.columns.slip.map((o) => o.orderId))} onClear={() => setSelSlip([])} actionLabel="Mark slip done" onAction={() => setBulkSlip(true)} hint="Tick several orders to choose the service once for all of them." />}
-                <div className="dq-grid">{data.columns.slip.map((o) => cardFor(o, COLS[0], actor ? { sel: { checked: selSlip.includes(o.orderId), onToggle: () => toggleIn(setSelSlip)(o.orderId) } } : {}))}</div>
+                {actor && <SelectBar total={slipList.length} count={selSlip.length} onAll={() => setSelSlip(slipList.map((o) => o.orderId))} onClear={() => setSelSlip([])} actionLabel="Mark slip done" onAction={() => setBulkSlip(true)} hint="Tick several orders to choose the service once for all of them." />}
+                <div className="dq-grid">{slipList.map((o) => cardFor(o, COLS[0], actor ? { sel: { checked: selSlip.includes(o.orderId), onToggle: () => toggleIn(setSelSlip)(o.orderId) } } : {}))}</div>
               </>}
           </div>
         )}

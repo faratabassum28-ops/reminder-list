@@ -1329,3 +1329,7 @@
 .oa-scope[data-oa-theme="dark"] .dq-pack .dq-actions { --dl-color: #7aa7ff; }
 .oa-scope .dq-pack .dq-actions .dq-done {background: var(--good) !important; color: #fff !important; border-radius: 99px !important; padding: 6px 18px !important; min-height: 32px !important; font-weight: 700 !important; flex: 0 0 auto !important; margin-left: auto;}
 .oa-scope .dq-pack .dq-actions .dq-done:hover:not(:disabled) {background: #166456 !important;}
+/* Generate label: filter by the day the order came */
+.oa-scope .dq-datefilter {margin: 4px 0 12px;}
+.oa-scope .dq-datefilter label {display: inline-flex; align-items: center; gap: 6px;}
+.oa-scope .dq-datefilter .btn.on {background: var(--ink); color: #fff; border-color: var(--ink);}
