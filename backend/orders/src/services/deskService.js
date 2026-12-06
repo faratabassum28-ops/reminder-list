@@ -686,7 +686,7 @@ async function dispatchBoard(opts = {}) {
   const filter = { stage: 'dispatch', ...assigneeFilter(opts, acfg) };
   const ids = await searchIds(opts.q);
   if (ids) filter.orderId = { $in: ids };
-  const desks = await DeskOrder.find(filter).sort({ confirmedAt: 1 }).limit(500).select({ log: { $slice: -10 } }).lean();
+  const desks = await DeskOrder.find(filter).sort({ confirmedAt: 1 }).limit(3000).select({ log: { $slice: -10 } }).lean();
   const [cards, all] = await Promise.all([
     withShop(desks, { ship: true }),
     DeskOrder.find({ stage: 'dispatch' }).select('orderId stage dq confirmedAt orderAt').lean(),
