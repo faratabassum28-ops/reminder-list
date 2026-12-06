@@ -336,3 +336,87 @@ test('confirmation team comparison: confirmation %, cancelled %, COD to partial 
   assert.equal(m.codPartialPct.n, 1); assert.equal(m.codPartialPct.d, 3);          // 1 partial of the 3 COD orders she decided
   assert.equal(r.departments.find((d) => d.key === 'confirmation').team.conf.codPartialPct.d, 3);
 });
+
+// ------------------------------------------------------------------------------------------------ working hours
+test('working hours: first action, last action and the span between them, per person per day (IST)', () => {
+  const r = run([
+    doc(1, at(18, 8), [entry('Asha', 'u1', 'dnp', at(18, 9, 5)), entry('Asha', 'u1', 'confirm', at(18, 11)), entry('System', 'system', 'assign', at(18, 7))]),
+    doc(2, at(18, 8), [entry('Asha', 'u1', 'cancel', at(18, 18, 30), { reason: 'x' })]),
+  ]);
+  const a = person(r, 'Asha').activity;
+  assert.equal(a.days, 1);
+  assert.equal(a.daily.length, 1);
+  assert.equal(a.daily[0].date, '2026-10-18');
+  assert.equal(a.daily[0].first, at(18, 9, 5).toISOString());
+  assert.equal(a.daily[0].last, at(18, 18, 30).toISOString());
+  assert.equal(a.daily[0].spanMs, (9 * 60 + 25) * 60000);
+  assert.equal(a.daily[0].actions, 3);
+  assert.equal(a.avgFirstMin, 9 * 60 + 5);
+  assert.equal(a.avgLastMin, 18 * 60 + 30);
+  assert.equal(a.avgSpanMs, (9 * 60 + 25) * 60000);
+});
+
+test('working hours: system actions never count as someone being active', () => {
+  const r = run([doc(1, at(18, 8), [entry('System', 'system', 'auto_cancel', at(18, 3)), entry('Asha', 'u1', 'confirm', at(18, 10))])]);
+  const a = person(r, 'Asha').activity;
+  assert.equal(a.daily[0].first, at(18, 10).toISOString());
+  assert.equal(a.daily[0].spanMs, 0); // one action: first and last are the same moment
+});
+
+test('working hours: a person who did nothing has no hours, not zeros', () => {
+  const r = run([doc(1, at(18, 8), [entry('Asha', 'u1', 'confirm', at(18, 10))])]);
+  const idle = person(r, 'Idle Person').activity;
+  assert.equal(idle.days, 0);
+  assert.equal(idle.avgFirstMin, null); assert.equal(idle.avgLastMin, null); assert.equal(idle.avgSpanMs, null);
+  assert.deepEqual(idle.daily, []);
+});
+
+test('working hours: over several days the averages use every active day and the list is newest first', () => {
+  const wide = { start: at(16, 0), end: at(19, 0) };
+  const r = run([
+    doc(1, at(16, 8), [entry('Asha', 'u1', 'confirm', at(16, 9)), entry('Asha', 'u1', 'confirm', at(16, 17))]), // 9:00 -> 17:00
+    doc(2, at(17, 8), [entry('Asha', 'u1', 'confirm', at(17, 10)), entry('Asha', 'u1', 'confirm', at(17, 19))]), // 10:00 -> 19:00
+  ], { range: wide, prev: null });
+  const a = person(r, 'Asha').activity;
+  assert.equal(a.days, 2);
+  assert.equal(a.avgFirstMin, 9 * 60 + 30);   // (9:00 + 10:00) / 2
+  assert.equal(a.avgLastMin, 18 * 60);        // (17:00 + 19:00) / 2
+  assert.equal(a.avgSpanMs, 8.5 * 3600000);   // (8h + 9h) / 2
+  assert.equal(a.longestSpanMs, 9 * 3600000);
+  assert.deepEqual(a.daily.map((d) => d.date), ['2026-10-17', '2026-10-16']);
+});
+
+test('working hours: a day is an IST day, so 11:30 PM and 12:30 AM IST fall on different days', () => {
+  const wide = { start: at(17, 0), end: at(19, 0) };
+  const r = run([doc(1, at(17, 8), [entry('Asha', 'u1', 'confirm', at(17, 23, 30)), entry('Asha', 'u1', 'confirm', at(18, 0, 30))])], { range: wide, prev: null });
+  const a = person(r, 'Asha').activity;
+  assert.equal(a.days, 2);
+});
+
+test('working hours: only the newest 31 days are listed, but the averages still use all of them', () => {
+  const start = at(1, 0); const end = new Date(start.getTime() + 40 * 86400000);
+  const docs = Array.from({ length: 40 }, (_, i) => doc(100 + i, at(1, 8), [entry('Asha', 'u1', 'confirm', new Date(at(1, 9).getTime() + i * 86400000))]));
+  const r = run(docs, { range: { start, end }, prev: null });
+  const a = person(r, 'Asha').activity;
+  assert.equal(a.days, 40);
+  assert.equal(a.daily.length, 31);
+  assert.equal(a.avgFirstMin, 9 * 60);
+});
+
+test('last login is passed through from the staff record; a person who never logged in has none', () => {
+  const login = at(18, 8, 45);
+  const r = run([], { users: [{ ...users[0], lastLoginAt: login }, ...users.slice(1)] });
+  assert.equal(person(r, 'Asha').lastLoginAt, login.toISOString());
+  assert.equal(person(r, 'Ravi').lastLoginAt, null);
+});
+
+test('working hours: a restricted login sees only their own hours', () => {
+  const docs = [
+    doc(1, at(18, 8), [entry('Asha', 'u1', 'confirm', at(18, 9))]),
+    doc(2, at(18, 8), [entry('Ravi', 'u2', 'confirm', at(18, 10))]),
+  ];
+  const r = run(docs, { viewer: { id: 'u1', name: 'Asha', role: 'confirmation' } });
+  assert.equal(r.people.length, 1);
+  assert.equal(r.people[0].name, 'Asha');
+  assert.equal(r.people[0].activity.daily[0].first, at(18, 9).toISOString());
+});

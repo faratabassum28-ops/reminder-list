@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../api.js';
 import { Loading } from '../components.jsx';
-import { fmtTime, isAdmin, rolesOf, useAutoRefresh } from '../flowUi.js';
+import { fmtTime, fmtWhen, isAdmin, rolesOf, useAutoRefresh } from '../flowUi.js';
 import { int, pct } from '../format.js';
 import { useStaff } from '../staff.jsx';
 import { scoped } from '../brand.js';
@@ -106,6 +106,76 @@ function Areas({ name, areas }) {
       </table>
       <p className="cap tp-legend"><span className="sw on" /> On time <span className="sw late" /> Done late <span className="sw miss" /> Not done <span className="sw todo" /> Still to do</p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- working hours: first action, last action, span (from logged actions only)
+const clockOf = (min) => (min == null ? '—' : `${((Math.floor(min / 60) + 11) % 12) + 1}:${String(min % 60).padStart(2, '0')} ${min < 720 ? 'am' : 'pm'}`);
+const spanOf = (ms) => { if (ms == null) return '—'; const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+const dayLabel = (ymd) => new Date(`${ymd}T00:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+function Daily({ name, days }) {
+  if (!days.length) return <div className="muted" style={{ padding: '10px 16px' }}>No activity in this period.</div>;
+  return (
+    <div className="tp-areas">
+      <p className="cap" style={{ margin: '0 0 8px' }}>{name}&apos;s first and last action on each day (newest first).</p>
+      <table className="sd-table">
+        <thead><tr><th>Day</th><th className="num">First action</th><th className="num">Last action</th><th className="num">First to last</th><th className="num">Actions</th></tr></thead>
+        <tbody>
+          {days.map((d) => (
+            <tr key={d.date}>
+              <td><b>{dayLabel(d.date)}</b></td>
+              <td className="num">{fmtTime(d.first)}</td>
+              <td className="num">{fmtTime(d.last)}</td>
+              <td className="num">{spanOf(d.spanMs)}</td>
+              <td className="num">{int(d.actions)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function WorkingHours({ people, mine, range, open, setOpen }) {
+  const multi = !!range && range.start !== range.end; // one day: the real times; several days: averages, click a person for each day
+  const rows = people.filter((p) => p.activity.days > 0 || (p.active && !isAdmin(p)))
+    .sort((a, b) => b.activity.days - a.activity.days || a.name.localeCompare(b.name));
+  const cols = multi ? 8 : 6;
+  return (
+    <>
+      <h2 className="sd-h2">{mine ? 'Your working hours' : 'Working hours'}</h2>
+      <p className="cap">{multi ? 'Averages over the days each person was active. Click a person to see every day.' : 'When each person did their first and last piece of work on this day.'} Worked out only from actions logged in the app (calls, confirmations, labels, packing, handover). The span is first to last action, so breaks are not taken out.</p>
+      <div className="tablewrap"><table className="sd-table tp-hours-table">
+        <thead><tr>
+          <th>Person</th><th>Last login</th>{multi && <th className="num">Active days</th>}
+          <th className="num">{multi ? 'Avg first action' : 'First action'}</th><th className="num">{multi ? 'Avg last action' : 'Last action'}</th>
+          <th className="num" title="Time from the first to the last action. Breaks are not taken out.">{multi ? 'Avg first to last' : 'First to last'}</th><th className="num">Actions</th>{multi && <th />}
+        </tr></thead>
+        <tbody>
+          {rows.length === 0 ? <tr><td colSpan={cols} className="muted">No activity in this period.</td></tr> : rows.map((p) => {
+            const a = p.activity; const day = a.daily[0]; const none = a.days === 0;
+            const isOpen = multi && open === `h:${p.id}`;
+            const toggle = () => { if (multi && !none) setOpen(isOpen ? null : `h:${p.id}`); };
+            return (
+              <React.Fragment key={p.id}>
+                <tr className={multi && !none ? `tp-clickrow ${isOpen ? 'open' : ''}` : ''} onClick={toggle} aria-expanded={multi && !none ? isOpen : undefined} tabIndex={multi && !none ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}>
+                  <td><span className="who"><Avatar p={p} /><span><b>{p.name}</b><Role p={p} /></span></span></td>
+                  <td className="muted">{p.lastLoginAt ? fmtWhen(p.lastLoginAt) : 'Never'}</td>
+                  {multi && <td className="num">{int(a.days)}</td>}
+                  <td className="num">{none ? <span className="muted">No activity</span> : multi ? clockOf(a.avgFirstMin) : fmtTime(day.first)}</td>
+                  <td className="num">{none ? '—' : multi ? clockOf(a.avgLastMin) : fmtTime(day.last)}</td>
+                  <td className="num">{none ? '—' : spanOf(multi ? a.avgSpanMs : day.spanMs)}</td>
+                  <td className="num">{int(p.total)}</td>
+                  {multi && <td className="chev" aria-hidden="true">{none ? '' : isOpen ? '▴' : '▾'}</td>}
+                </tr>
+                {isOpen && <tr className="tp-detailrow"><td colSpan={cols}><Daily name={p.name} days={a.daily} /></td></tr>}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table></div>
+    </>
   );
 }
 
@@ -268,6 +338,8 @@ export default function TeamDashboard() {
                 </tbody>
               </table></div>
 
+              <WorkingHours people={data.people} mine={mine} range={data.range} open={open} setOpen={setOpen} />
+
               <details className="tp-how">
                 <summary>How is the score worked out?</summary>
                 <ul>
@@ -278,6 +350,7 @@ export default function TeamDashboard() {
                   <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; Generate label, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
                   <li><b>Confirmation head to head</b>: <b>Confirmation %</b> = orders won (confirmed or partial paid) ÷ orders the person decided. <b>COD → Partial %</b> = COD orders that paid part up front ÷ COD orders the person decided. <b>Cancelled %</b> = cancelled ÷ orders decided (lower is better). <b>On-time %</b> = calls done on time ÷ calls due. &ldquo;Did not pick up&rdquo; is not a decision. These match the definitions on the Order funnel page.</li>
                   <li>A call due after 7 PM is due at 9 AM the next day, the same as in the queue.</li>
+                  <li><b>Working hours</b> come only from actions logged in the app, never from screen or device tracking. <b>First action</b> and <b>Last action</b> are the earliest and latest piece of work that person did on a day (IST). <b>First to last</b> is the time between them: it is not hours worked, because breaks are not taken out. <b>Last login</b> is the last time the person signed in. Automatic system actions never count.</li>
                 </ul>
               </details>
             </>

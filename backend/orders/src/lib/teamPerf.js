@@ -141,7 +141,7 @@ const emptyStats = () => ({
   dnp: 0, confirm: 0, partial: 0, cancel: 0, slip: 0, packed: 0, handover: 0,
   late: { slip: 0, packed: 0, handover: 0 }, timed: { slip: 0, packed: 0, handover: 0 },
   codDecided: 0, codPartial: 0, // COD orders this person decided, and how many of those paid part up front
-  decisionMs: 0, decisionN: 0, valueWon: 0, collected: 0, days: new Set(), firstAt: null, lastAt: null, series: new Map(),
+  decisionMs: 0, decisionN: 0, valueWon: 0, collected: 0, days: new Set(), firstAt: null, lastAt: null, daily: new Map(), series: new Map(),
 });
 
 // bucketOf(ms) -> key used for the trend series
@@ -156,7 +156,10 @@ function tally(events, decisions, range, resolve, totals, bucketOf, cod) {
     if (e.late !== null && e.late !== undefined && DISPATCH_KINDS.includes(e.kind)) { s.timed[e.kind]++; if (e.late) s.late[e.kind]++; }
     if ((e.kind === 'confirm' || e.kind === 'partial') && totals) s.valueWon += totals.get(e.orderId) || 0;
     if (e.kind === 'partial' && e.amount) s.collected += Number(e.amount) || 0;
-    s.days.add(fmtDate(new Date(e.at)));
+    const day = fmtDate(new Date(e.at));
+    s.days.add(day);
+    const dd = s.daily.get(day);
+    if (dd) { dd.first = Math.min(dd.first, e.at); dd.last = Math.max(dd.last, e.at); dd.n++; } else s.daily.set(day, { first: e.at, last: e.at, n: 1 });
     s.firstAt = s.firstAt == null ? e.at : Math.min(s.firstAt, e.at);
     s.lastAt = s.lastAt == null ? e.at : Math.max(s.lastAt, e.at);
     const b = bucketOf(e.at);
@@ -173,6 +176,27 @@ function tally(events, decisions, range, resolve, totals, bucketOf, cod) {
 const callsOf = (s) => s.dnp + s.confirm + s.partial + s.cancel;
 const dispatchOf = (s) => s.slip + s.packed + s.handover;
 const totalOf = (s) => callsOf(s) + dispatchOf(s);
+
+// ------------------------------------------------------------------------------------------------ working hours
+// Built only from the actions people logged (no screen or device tracking). Per person and day: first action, last action, and the span between them.
+// The span is NOT hours worked: breaks are not taken out. It shows when someone started and when they were last active.
+const DAILY_SHOWN = 31; // newest days sent per person (the averages always use every day in the range)
+const minutesOfDay = (ms) => { const p = istParts(new Date(ms)); return p.h * 60 + p.mi; };
+const avg = (list) => (list.length ? Math.round(list.reduce((n, x) => n + x, 0) / list.length) : null);
+function activityOf(s) {
+  const days = [...s.daily.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, d]) => ({
+    date, first: new Date(d.first).toISOString(), last: new Date(d.last).toISOString(), actions: d.n, spanMs: d.last - d.first,
+  }));
+  const spans = days.map((d) => d.spanMs);
+  return {
+    days: days.length,
+    avgFirstMin: avg([...s.daily.values()].map((d) => minutesOfDay(d.first))), // average start time, minutes after midnight IST
+    avgLastMin: avg([...s.daily.values()].map((d) => minutesOfDay(d.last))),
+    avgSpanMs: avg(spans),
+    longestSpanMs: spans.length ? Math.max(...spans) : null,
+    daily: days.slice(-DAILY_SHOWN).reverse(), // newest first
+  };
+}
 
 // ------------------------------------------------------------------------------------------------ window handling
 function bucketPlan(range) {
@@ -342,6 +366,7 @@ function build(rawInput) {
       valueWon: Math.round(c.valueWon), collected: Math.round(c.collected),
       onTime: ratio(timedTotal - lateTotal, timedTotal), late: lateTotal,
       activeDays: c.days.size, firstAt: c.firstAt ? new Date(c.firstAt).toISOString() : null, lastAt: c.lastAt ? new Date(c.lastAt).toISOString() : null,
+      activity: activityOf(c), lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt).toISOString() : null,
       series: plan.keys.map((k) => c.series.get(k) || 0),
       prev: { total: totalOf(p), wins: p.confirm + p.partial, calls: callsOf(p), dispatchWork: dispatchOf(p), handover: p.handover },
       open: { ...w, assigned: w.confirm + w.pending + w.dispatch },
@@ -437,4 +462,4 @@ function build(rawInput) {
   };
 }
 
-module.exports = { GRACE_MS, LATE_CREDIT, gradeOf, scoreOf, assignedTo, judge, scopeInput, KINDS, CALL_KINDS, DISPATCH_KINDS, MAX_DAYS, fromDesk, fromFlow, build, bucketPlan, makeResolver, callsOf, dispatchOf, totalOf, ratio };
+module.exports = { GRACE_MS, LATE_CREDIT, gradeOf, scoreOf, assignedTo, judge, scopeInput, KINDS, CALL_KINDS, DISPATCH_KINDS, MAX_DAYS, fromDesk, fromFlow, build, bucketPlan, makeResolver, callsOf, dispatchOf, totalOf, ratio, activityOf, minutesOfDay };
