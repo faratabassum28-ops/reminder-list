@@ -95,6 +95,16 @@ function startKeepAlive() {
   console.log("[keep-alive] Self-ping enabled");
 }
 
+// Memory log: one line every 5 minutes ("[mem] rss 310MB heap 180MB/240MB ..."). If the instance ever restarts again
+// (Render "Exited with status 134" = out of memory), the lines before it show how fast memory was growing.
+function startMemLog() {
+  const mb = (n) => Math.round(n / 1048576);
+  setInterval(() => {
+    const m = process.memoryUsage();
+    console.log(`[mem] rss ${mb(m.rss)}MB heap ${mb(m.heapUsed)}MB/${mb(m.heapTotal)}MB external ${mb(m.external)}MB up ${Math.round(process.uptime() / 60)}min`);
+  }, 5 * 60 * 1000).unref();
+}
+
 const app = express();
 
 // In production, Render (backend) and Vercel (frontend) live on different
@@ -308,6 +318,7 @@ mongoose
       .catch((err) => console.error("[times] migration failed:", err.message));
     app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
     startKeepAlive();
+    startMemLog();
     setTimeout(ticketReminderTick, 30_000).unref();
     // Order Analytics: mirror who is on its desks, then start its background jobs
     // (sheet / Shopify / Shipway sync, follow-up timers). ORDERS_SYNC=0 switches the jobs off (e.g. a second instance).

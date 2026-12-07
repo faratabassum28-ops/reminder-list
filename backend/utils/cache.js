@@ -47,6 +47,15 @@ function l1Prune() {
   }
 }
 
+// Expired entries used to be removed only when the cache hit 1500 entries or the SAME key was read again. Keys that carry a
+// data version (e.g. the Lead FMS list, rebuilt after every lead save) are never read again once the version moves on, so
+// each one kept a multi-MB JSON string alive until the cache filled up — memory crept up until the instance ran out and
+// restarted. Sweep expired entries every 15 seconds so nothing outlives its TTL.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, e] of l1) if (e.exp <= now) l1.delete(k);
+}, 15_000).unref();
+
 function l1DeleteMatching(pattern) {
   if (!pattern.includes("*")) {
     l1.delete(pattern);
