@@ -274,7 +274,7 @@ const shipCaseSchema = new Schema({
   wants: { at: Date, by: String, note: String, count: Number }, // ndr: the customer said they still want it (card sits in FU2)
   requestRef: String, requestAt: Date,
   resolution: { outcome: String, at: Date, by: String, note: String, amount: Number },
-  received: { at: Date, by: String, byId: String, note: String }, // rto
+  received: { at: Date, by: String, byId: String, note: String, result: { type: String, enum: ['fine', 'damaged', 'wrong', ''], default: '' } }, // rto: result = what was inside when it was checked in (fine / damaged / wrong product)
   log: [{ _id: false, at: Date, by: String, byId: String, step: Number, action: String, label: String, note: String }],
   rev: { type: Number, default: 0 },
 }, { timestamps: true, minimize: false });

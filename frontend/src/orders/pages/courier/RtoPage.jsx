@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { api, useApi } from '../../api.js';
+import { useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
-import { Sheet, useToast } from '../../deskUi.jsx';
+import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager } from '../desk/shared.jsx';
-import { CourierPage, NoteField, Stat } from './courierUi.jsx';
+import { Empty, OrderDrawer, fmtPhone, useDebounced, usePager } from '../desk/shared.jsx';
+import { CourierPage, RtoCheckSheet, RTO_RESULT_TONE, Stat, rtoResultLabel } from './courierUi.jsx';
 import { scoped } from '../../brand.js';
 
 const PRESETS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['last_week', 'Last week'], ['this_month', 'This month'], ['all_time', 'All time']];
@@ -15,24 +15,6 @@ const KEY = 'rtoFilters';
 const saved = () => { try { return JSON.parse(localStorage.getItem(scoped(KEY))) || {}; } catch { return {}; } };
 const PAGE = 100;
 const STATE = { on_way: ['On the way back', 'warn'], at_origin: ['Reached origin, not checked in', 'violet'], received: ['Received', 'good'] };
-
-function ReceiveSheet({ o, onClose, onDone, show }) {
-  const [note, setNote] = useState(''); const [busy, setBusy] = useState(false);
-  const undo = o.state === 'received';
-  const save = async () => {
-    setBusy(true);
-    try { await api.post(`/desk/rto/${o.orderId}/received`, { received: !undo, note }); notifyDesk(); show(undo ? `${o.orderName}: received tick removed.` : `${o.orderName} marked as received back.`); onDone(); }
-    catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
-  };
-  return (
-    <Sheet title={`${undo ? 'Undo received' : 'Mark received'} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · AWB {o.awb || '—'} · Shipway: {o.shipStatus}</p>
-      <p>{undo ? 'Remove the “received” tick? The order goes back to Pending.' : 'Tick this once the returned parcel is physically in your hands.'}</p>
-      <NoteField value={note} onChange={setNote} id="rto-note" />
-      <button className={`btn big ${undo ? '' : 'good'}`} disabled={busy} onClick={save}>{undo ? 'Remove the tick' : 'Yes, received'}</button>
-    </Sheet>
-  );
-}
 
 export default function RtoPage() {
   const { user } = useStaff();
@@ -84,7 +66,7 @@ export default function RtoPage() {
           : (
             <>
               <div className="tablewrap"><table className="sd-table">
-                <thead><tr><th>Order</th><th>Customer</th><th>AWB / courier</th><th>Shipway status</th><th>RTO since</th><th className="num">Order value</th><th>Received back?</th></tr></thead>
+                <thead><tr><th>Order</th><th>Customer</th><th>AWB / courier</th><th>Shipway status</th><th>RTO since</th><th className="num">Order value</th><th>Received back? What came back</th></tr></thead>
                 <tbody>{data.items.map((o) => {
                   const [label, tone] = STATE[o.state];
                   return (
@@ -97,8 +79,8 @@ export default function RtoPage() {
                       <td className="num">{o.total == null ? '—' : inr(o.total)}</td>
                       <td onClick={(e) => e.stopPropagation()}>
                         {o.state === 'received'
-                          ? <div>✓ {o.received.by}<div className="muted">{fmtWhen(o.received.at)}{o.received.note ? ` · ${o.received.note}` : ''}</div>{actor && <button className="link" onClick={() => setSheet(o)}>Undo</button>}</div>
-                          : actor ? <button className="btn good" onClick={() => setSheet(o)}>Mark received</button> : <span className="muted">Not yet</span>}
+                          ? <div><span className={`cs-tag ${RTO_RESULT_TONE[o.received.result] || ''}`}>{rtoResultLabel(o.received.result)}</span><div className="muted">{o.received.by} · {fmtWhen(o.received.at)}{o.received.note ? ` · ${o.received.note}` : ''}</div>{actor && <button className="link" onClick={() => setSheet({ ...o, check: o.received })}>Change</button>}</div>
+                          : actor ? <button className="btn good" onClick={() => setSheet(o)}>Check in</button> : <span className="muted">Not yet</span>}
                       </td>
                     </tr>);
                 })}</tbody>
@@ -107,7 +89,7 @@ export default function RtoPage() {
             </>
           ))}
       </Loading>
-      {sheet && <ReceiveSheet o={sheet} show={show} onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />}
+      {sheet && <RtoCheckSheet o={sheet} show={show} onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />}
       {open && <OrderDrawer orderId={open} onClose={() => setOpen(null)} />}
       {toast}
     </CourierPage>

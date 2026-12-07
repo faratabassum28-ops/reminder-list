@@ -1,5 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { api } from '../../api.js';
+import { Sheet } from '../../deskUi.jsx';
 import { fmtWhen } from '../../flowUi.js';
+import { notifyDesk } from '../desk/shared.jsx';
 
 // Page frame shared by the three courier-problem screens (same look as the Shopify desk).
 export function CourierPage({ title, sub, actions, children }) {
@@ -60,5 +63,45 @@ export function ClosedList({ items, onOpen, extra }) {
           </tr>))}</tbody>
       </table></div>
     </details>
+  );
+}
+
+// What was inside the returned parcel? The three answers the Inventory page counts.
+export const RTO_RESULTS = [
+  ['fine', 'Received - fine', 'Product is fine. It goes back on the shelf.', 'good'],
+  ['damaged', 'Product damaged', 'Came back broken or unusable. It is kept out of stock.', 'bad'],
+  ['wrong', 'Wrong product', 'A different product came back. It is kept out of stock until sorted.', 'violet'],
+];
+export const RTO_RESULT_TONE = { fine: 'good', damaged: 'bad', wrong: 'violet' };
+export const rtoResultLabel = (r) => (RTO_RESULTS.find((x) => x[0] === r) || [])[1] || 'Received, not verified';
+
+// Check a returned parcel in. o: { orderId, orderName, name, awb, check: { result, by, at, note } | null }. Used by RTO & Returns and Inventory.
+export function RtoCheckSheet({ o, onClose, onDone, show }) {
+  const cur = o.check && o.check.result ? o.check.result : '';
+  const had = !!(o.check || o.received);
+  const [pick, setPick] = useState(cur); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false);
+  const save = async (result) => {
+    setBusy(true);
+    try {
+      await api.post(`/desk/inventory/${o.orderId}/check`, { result, note });
+      notifyDesk();
+      show(result ? `${o.orderName}: ${rtoResultLabel(result).toLowerCase()}.` : `${o.orderName}: check-in removed.`);
+      onDone();
+    } catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Sheet title={`${had ? 'Change check-in' : 'Check in returned parcel'} · ${o.orderName}`} onClose={onClose}>
+      <p className="muted">{o.name || 'No name'} · AWB {o.awb || '—'}</p>
+      <p>Open the parcel. What came back?</p>
+      <div className="inv-picks" role="radiogroup" aria-label="What came back">
+        {RTO_RESULTS.map(([k, label, hint, tone]) => (
+          <button key={k} type="button" role="radio" aria-checked={pick === k} className={`inv-pick ${tone} ${pick === k ? 'on' : ''}`} onClick={() => setPick(k)}>
+            <b>{label}</b><span>{hint}</span>
+          </button>))}
+      </div>
+      <NoteField value={note} onChange={setNote} id="rto-check-note" />
+      <button className="btn big good" disabled={busy || !pick} onClick={() => save(pick)}>{pick ? `Save: ${rtoResultLabel(pick)}` : 'Pick what came back'}</button>
+      {had && <button className="link" style={{ marginTop: 10 }} disabled={busy} onClick={() => save(null)}>Remove this check-in (back to “not received”)</button>}
+    </Sheet>
   );
 }

@@ -104,3 +104,24 @@ It is safe to repeat (only the missing amount is ever recorded), never slows the
 **Send all existing partial orders to Shopify:** as an admin call `POST /api/orders/api/desk/partials/sync-shopify` (`/api/orders-atwaa/...` for Atwaa). It returns `{ tried, done, failed, errors }`; run it again until `failed` is 0. One order: `POST /api/orders/api/desk/orders/:orderId/partial/sync-shopify`.
 
 Tests: `node --test orders/test/shopifyPartial.test.js`. Check once on your live store that `orderCreateManualPayment` is accepted for your COD orders.
+
+## Inventory (new page, sidebar: Inventory)
+
+Product-wise stock, read from data the app already has (Shipway/Shiprocket tracking, Shopify items, the dispatch desk). **Only orders that have an AWB count as having left**; orders without one show as "No AWB yet".
+
+Per product, from an **opening stock** (default 100; admins change the default, or one product's number, right on the page):
+
+| Column | Meaning |
+|---|---|
+| On the way | AWB made, picked up / in transit / NDR |
+| Delivered | reached the customer |
+| RTO coming back | travelling back, or at our door and not yet checked in |
+| Back fine / Damaged / Wrong | the three results when an RTO parcel is checked in |
+| Lost | courier lost it |
+| Available | opening - everything that left. Parcels back **fine** are not subtracted |
+
+- **Check in an RTO parcel** (Inventory > Orders behind the numbers, or RTO & Returns): pick *Received - fine*, *Product damaged* or *Wrong product*. It also ticks the parcel as received on the RTO page. Damaged / wrong stay out of "Available".
+- **AWB check** box at the top: type an AWB or order number to see whether it exists, what is inside and where it stands.
+- Period filter is by order date. "By variant" splits a product by size / language etc.
+- Open to Admin, Confirmation and Dispatch teams; only admins change opening stock. Works in both MySoulOrders and Atwaa Orders.
+- Code: `backend/orders/src/lib/inventory.js` (rules), `services/inventoryService.js`, routes `/desk/inventory*`, tests `test/inventory.test.js`, page `frontend/src/orders/pages/Inventory.jsx`.

@@ -201,7 +201,7 @@ async function rtoList(q = {}) {
     const rec = tBy.get(s.orderId) || null;
     const since = C.rtoSince(s);
     const p = person(s.orderId, maps, dconf);
-    return { ...p, awb: s.awb || '', courier: s.carrier || '', shipStatus: s.status, statusCode: s.statusCode, since, days: since ? Math.max(0, Math.floor((now - new Date(since)) / day)) : null, state: C.rtoState(s, !!rec), received: rec ? { at: rec.at, by: rec.by, note: rec.note } : null };
+    return { ...p, awb: s.awb || '', courier: s.carrier || '', shipStatus: s.status, statusCode: s.statusCode, since, days: since ? Math.max(0, Math.floor((now - new Date(since)) / day)) : null, state: C.rtoState(s, !!rec), received: rec ? { at: rec.at, by: rec.by, note: rec.note, result: rec.result || '' } : null };
   });
   const stats = C.rtoStats(all, w.start ? { start: w.start, end: w.end } : null);
   const show = ['new', 'pending', 'received', 'all'].includes(q.show) ? q.show : 'new';
@@ -220,17 +220,22 @@ async function rtoList(q = {}) {
   };
 }
 
-async function rtoMark(user, orderId, { received, note }) {
+// result (optional): what was inside when the parcel was checked in: 'fine' | 'damaged' | 'wrong'. Feeds the Inventory page.
+const RTO_RESULT_TEXT = { fine: 'received, product fine', damaged: 'received, product DAMAGED', wrong: 'received, WRONG product' };
+async function rtoMark(user, orderId, { received, note, result }) {
   const ship = await ShipwayShipment.findOne({ orderId, found: true, group: 'rto' }).select('awb carrier').lean();
   if (!ship) throw httpErr(404, `Order #${orderId} is not an RTO in Shipway.`);
+  const res = received && result ? String(result) : '';
+  if (res && !RTO_RESULT_TEXT[res]) throw httpErr(400, 'Pick one: received fine, product damaged or wrong product.');
   const now = new Date(); const n = C.cleanNote(note);
-  const entry = { at: now, by: user.name, byId: user.id, step: 1, action: received ? 'received' : 'unreceived', label: received ? `Marked received back${n ? ` · ${n}` : ''}` : `Received tick removed${n ? ` · ${n}` : ''}`, note: n };
+  const entry = { at: now, by: user.name, byId: user.id, step: 1, action: received ? 'received' : 'unreceived', label: received ? `Marked ${res ? RTO_RESULT_TEXT[res] : 'received back'}${n ? ` · ${n}` : ''}` : `Received tick removed${n ? ` · ${n}` : ''}`, note: n };
   await ShipCase.findOneAndUpdate({ type: 'rto', orderId }, {
-    $set: { received: received ? { at: now, by: user.name, byId: user.id, note: n } : { at: null, by: '', byId: '', note: n }, awb: ship.awb || '', courier: ship.carrier || '' },
+    $set: { received: received ? { at: now, by: user.name, byId: user.id, note: n, result: res } : { at: null, by: '', byId: '', note: n, result: '' }, awb: ship.awb || '', courier: ship.carrier || '' },
     $setOnInsert: { type: 'rto', orderId, status: 'open', source: 'shipway', openedAt: now },
     $push: { log: entry }, $inc: { rev: 1 },
   }, { upsert: true });
-  return { orderId, received: !!received };
+  try { require('./inventoryService').bust(); } catch (e) { /* the Inventory page just refreshes a few seconds later */ }
+  return { orderId, received: !!received, result: res || null };
 }
 
 // ---------------------------------------------------------------- weight discrepancy

@@ -54,8 +54,15 @@ router.get('/cases/config', wrap(async (req, res) => res.json(await cases().getC
 router.put('/cases/config', adminOnly, wrap(async (req, res) => res.json(await cases().saveConfig(req.body || {}))));
 router.get('/ndr', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().ndrBoard(req.query))));
 router.post('/ndr/:orderId/submit', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().ndrSubmit(who(req), orderIdOf(req), { outcome: String((req.body && req.body.outcome) || ''), note: req.body && req.body.note }))));
+// ---------------------------------------------------------------- Inventory: product-wise stock, on the way, delivered, RTO check-in
+const inventory = () => require('../services/inventoryService');
+router.get('/inventory', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().report(req.query))));
+router.get('/inventory/orders', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().orders(req.query))));
+router.get('/inventory/awb', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().lookup(req.query.q, req.query))));
+router.put('/inventory/config', adminOnly, wrap(async (req, res) => res.json(await inventory().saveConfig(req.body || {}))));
+router.post('/inventory/:orderId/check', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().check(who(req), orderIdOf(req), { result: req.body && req.body.result, note: req.body && req.body.note }))));
 router.get('/rto', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().rtoList(req.query))));
-router.post('/rto/:orderId/received', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().rtoMark(who(req), orderIdOf(req), { received: !(req.body && req.body.received === false), note: req.body && req.body.note }))));
+router.post('/rto/:orderId/received', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().rtoMark(who(req), orderIdOf(req), { received: !(req.body && req.body.received === false), note: req.body && req.body.note, result: req.body && req.body.result }))));
 router.get('/weight', need('packing'), wrap(async (req, res) => res.json(await cases().weightBoard(req.query))));
 router.post('/weight', need('packing'), wrap(async (req, res) => res.status(201).json(await cases().weightAdd(who(req), req.body || {}))));
 router.post('/weight/import', need('packing'), takeFile('file'), wrap(async (req, res) => {

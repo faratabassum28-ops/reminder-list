@@ -25,6 +25,7 @@ const OrderAnalysis = lazyRetry(() => import("./pages/desk/OrderAnalysis.jsx"));
 const TeamDashboard = lazyRetry(() => import("./pages/TeamDashboard.jsx"));
 const NdrPage = lazyRetry(() => import("./pages/courier/NdrPage.jsx"));
 const RtoPage = lazyRetry(() => import("./pages/courier/RtoPage.jsx"));
+const Inventory = lazyRetry(() => import("./pages/Inventory.jsx"));
 const WeightPage = lazyRetry(() => import("./pages/courier/WeightPage.jsx"));
 const Trends = lazyRetry(() => import("./pages/Trends.jsx"));
 const PaymentMode = lazyRetry(() => import("./pages/PaymentMode.jsx"));
@@ -38,7 +39,7 @@ const Compare = lazyRetry(() => import("./pages/Compare.jsx"));
 const warmPages = () => [
   import("./pages/Overview.jsx"), import("./pages/desk/DeskOverview.jsx"), import("./pages/desk/OrderFunnel.jsx"), import("./pages/desk/DeskOrders.jsx"),
   import("./pages/desk/OrderAnalysis.jsx"), import("./pages/TeamDashboard.jsx"), import("./pages/courier/NdrPage.jsx"), import("./pages/courier/RtoPage.jsx"),
-  import("./pages/courier/WeightPage.jsx"), import("./pages/Trends.jsx"), import("./pages/PaymentMode.jsx"), import("./pages/Campaigns.jsx"),
+  import("./pages/Inventory.jsx"), import("./pages/courier/WeightPage.jsx"), import("./pages/Trends.jsx"), import("./pages/PaymentMode.jsx"), import("./pages/Campaigns.jsx"),
   import("./pages/Reasons.jsx"), import("./pages/Issues.jsx"), import("./pages/Settings.jsx"),
 ].forEach((p) => p.catch(() => {}));
 
@@ -54,6 +55,7 @@ const NAV = [
   ["/ndr", "Non-Delivery Report (NDR)", "ndr", "sub"],
   ["/rto", "RTO & Returns", "rto", "sub"],
   ["/weight-discrepancy", "Weight Discrepancy", "weight", "sub"],
+  ["/inventory", "Inventory", "inventory"],
   ["/team-performance", "Team Performance", "team"],
   ["/trends", "Trends", "trends"],
   ["/payment-mode", "Payment mode", "payment"],
@@ -65,8 +67,8 @@ const NAV = [
 
 // Which pages each team may open. Admin sees all of NAV; the others get exactly these (the server enforces the same rules).
 const ROLE_PAGES = {
-  confirmation: ["overview", "desk", "deskConfirm", "deskPending", "deskTransit", "deskPartial", "deskCancelled", "deskOrders", "deskAnalysis", "ndr", "rto"],
-  packing: ["overview", "desk", "deskDispatch", "deskTransit", "deskOrders", "deskAnalysis", "ndr", "rto", "weight"],
+  confirmation: ["overview", "desk", "deskConfirm", "deskPending", "deskTransit", "deskPartial", "deskCancelled", "deskOrders", "deskAnalysis", "ndr", "rto", "inventory"],
+  packing: ["overview", "desk", "deskDispatch", "deskTransit", "deskOrders", "deskAnalysis", "ndr", "rto", "weight", "inventory"],
 };
 // These pages read the desk's own labels, so each one is wrapped in the same provider the desk uses.
 const Desk = ({ title, children }) => <LabelsProvider><div className="sd"><div className="sd-top"><h1>{title}</h1></div><div className="sd-body">{children}</div></div></LabelsProvider>;
@@ -252,6 +254,7 @@ function Shell({ user }) {
                 <Route path="/order-analysis" element={guard("deskAnalysis", <Desk title="Order analysis"><OrderAnalysis /></Desk>)} />
                 <Route path="/ndr" element={guard("ndr", <NdrPage />)} />
                 <Route path="/rto" element={guard("rto", <RtoPage />)} />
+                <Route path="/inventory" element={guard("inventory", <Inventory />)} />
                 <Route path="/weight-discrepancy" element={guard("weight", <WeightPage />)} />
                 <Route path="/issues" element={guard("issues", <Issues />)} />
                 <Route path="/settings" element={guard("settings", <Settings />)} />
