@@ -8,7 +8,7 @@ const { Schema } = mongoose;
 
 // One follow-up call: planned time, when it was actually done, the outcome, a note.
 const Fu = new Schema(
-  { skipped: Boolean, planned: Date, actual: Date, status: String, note: String, callbackAt: Date },
+  { skipped: Boolean, planned: Date, actual: Date, status: String, note: String, callbackAt: Date, dueBy: Date }, // dueBy = a later deadline than `planned` (Tarot Mastery Retreat window)
   { _id: false }
 );
 

@@ -8,7 +8,7 @@ import { Stats, Pill } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import TeamRace from "../TeamRace.jsx";
 import {
-  DELAY_BUCKETS, SETS, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText,
+  DELAY_BUCKETS, SETS, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText, dueOf, hasWindow,
 } from "../leadUtils.js";
 
 // ---- tiny inline icons (no emoji, so they look the same on every phone) ----
@@ -46,7 +46,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
   const nameBtn = <button type="button" className="ld-namebtn" onClick={() => openLead(l)} title="Click to open this lead's details and history"><b>{l.name}</b><OpenIco /></button>;
 
   if (calm) {
-    const tag = cb ? "Callback · " + clock(f.callbackAt) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
+    const tag = cb ? "Callback · " + clock(f.callbackAt) : delayed ? "From " + shortDate(dueOf(f)) : s === "over" ? "Ready to call" : hasWindow(f) ? "Retreat · by " + fmt(f.dueBy) : "Today · " + clock(f.planned);
     return (
       <div className="ld-task ld-task-calm">
         <div className="ld-task-head">
@@ -68,7 +68,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
     <div className={"ld-task ld-task-sm ld-task-" + tone}>
       <div className="ld-nameline">{nameBtn}<a className="ld-phone" href={"tel:" + l.phone}>{l.phone}</a></div>
       <div className="ld-tags">
-        <Pill s={tone}>{cb ? "Callback " + fmt(f.callbackAt) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
+        <Pill s={tone}>{cb ? "Callback " + fmt(f.callbackAt) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(dueOf(f))}`}</Pill>
         {l.workshop && <span className="ld-ws" title="Workshop">{l.workshop}</span>}
         <span className={"ld-who-tag" + (owner === "Unassigned" ? " none" : "")} title="Assigned to"><UserIco />{owner}</span>
       </div>

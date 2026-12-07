@@ -4,7 +4,7 @@ import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
 import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
-import { LBL, dayCount, delay, fmt, state, stageWho, wsInfo } from "../leadUtils.js";
+import { LBL, dayCount, delay, dueOf, fmt, state, stageWho, wsInfo } from "../leadUtils.js";
 import { Stats } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import PasteAttendance from "../PasteAttendance.jsx";
@@ -83,7 +83,7 @@ export default function Attendance() {
                       const s = state(f, now), dl = delay(f, now);
                       return (
                         <React.Fragment key={i}>
-                          <td>{fmt(f.planned)}</td><td>{fmt(f.actual)}</td>
+                          <td>{fmt(dueOf(f))}</td><td>{fmt(f.actual)}</td>
                           <td><span className={"ld-pill ld-pill-" + s}>{f.status || (f.skipped && !f.planned ? "—" : LBL[s])}</span></td>
                           <td><button type="button" className="link-btn" onClick={() => setModal({ l, n: i + 1, set })}>📝 Update Status</button></td>
                           <td className={dl ? "ld-bad" : ""}>{dl || "—"}</td>

@@ -11,7 +11,7 @@ import RouteBoundary from "../components/RouteBoundary.jsx";
 import { LeadsProvider, useLeads } from "./LeadsContext.jsx";
 import ShortcutsHelp from "./ShortcutsHelp.jsx";
 import { useSlashToFocusSearch } from "../hooks/useSlashToFocusSearch.js";
-import { dayCount, isDueToday, tasksOf } from "./leadUtils.js";
+import { dayCount, dueOf, isDueToday, tasksOf } from "./leadUtils.js";
 import "./leads.css";
 
 const Board = lazyRetry(() => import("./pages/Board.jsx"));
@@ -76,7 +76,7 @@ function Shell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggleCollapsed = () => setCollapsed((v) => { localStorage.setItem("ld-sidebar-collapsed", v ? "0" : "1"); return !v; });
 
-  const overdue = tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) < now).length;
+  const overdue = tasksOf(leads, who, cfg).filter((t) => dueOf(t.f) < now).length;
   const eod = new Date(now); eod.setHours(23, 59, 59, 999);
   const pending = tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) <= eod);
   const fuOnly = pending.filter((t) => t.set === "fus"); // FU1 / FU2 / FU3; Day 1 / Day 2 attendee calls have their own page

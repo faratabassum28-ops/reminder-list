@@ -9,15 +9,20 @@ export const hm = (ms) => {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${Math.floor((ms % 36e5) / 6e4)}m`;
 };
 
+// The time a call must be done by: its planned time, or the later deadline the server put on it (Tarot Mastery Retreat
+// calls are not overdue until Wednesday 6 PM). Everything "overdue / late / delayed" is measured from this, not from `planned`.
+export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : p; };
+export const hasWindow = (f) => !!f.dueBy && new Date(f.dueBy) > new Date(f.planned);
+
 // how late a follow-up is (still running if not done yet)
 export const delay = (f, now) => {
   if (f.skipped) return "";
-  const ms = (f.actual ? new Date(f.actual) : now) - new Date(f.planned);
+  const ms = (f.actual ? new Date(f.actual) : now) - dueOf(f);
   return ms > 0 ? hm(ms) : "";
 };
 
 // skip = auto-closed, done, over = overdue, wait = upcoming
-export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : new Date(f.planned) < now ? "over" : "wait");
+export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : dueOf(f) < now ? "over" : "wait");
 export const LBL = { skip: "Auto-closed", done: "Done", over: "Overdue", wait: "Upcoming" };
 
 // the three follow-up tracks every lead can have
@@ -58,7 +63,7 @@ export const daysAgo = (planned, today = new Date()) => {
 // Delayed Follow-ups are triaged by how long they have waited; Today Follow-ups by "due now" vs "later today"
 export const DELAY_BUCKETS = [["1", "Yesterday", (d) => d <= 1], ["2-3", "2–3 days", (d) => d >= 2 && d <= 3], ["4-7", "4–7 days", (d) => d >= 4 && d <= 7], ["8+", "Over a week", (d) => d >= 8]];
 export const TODAY_BUCKETS = [["now", "Due now"], ["later", "Later today"]];
-export const bucketOf = (t, now, delayed) => (delayed ? (DELAY_BUCKETS.find(([, , fn]) => fn(daysAgo(t.f.planned, now))) || DELAY_BUCKETS[3])[0] : new Date(t.f.planned) <= now ? "now" : "later");
+export const bucketOf = (t, now, delayed) => (delayed ? (DELAY_BUCKETS.find(([, , fn]) => fn(daysAgo(dueOf(t.f), now))) || DELAY_BUCKETS[3])[0] : new Date(t.f.planned) <= now ? "now" : "later");
 export const shortDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 // a lead can have only an email (no phone): never crash on it
@@ -70,7 +75,7 @@ export const endOfToday = () => { const d = new Date(); d.setHours(23, 59, 59, 9
 // "Today Follow-ups": planned for today (any follow-up step). Planned before today -> "Delayed Follow-ups".
 export const isDueToday = (t) => {
   const a = new Date(); a.setHours(0, 0, 0, 0);
-  return new Date(t.f.planned) >= a;
+  return dueOf(t.f) >= a; // a call inside its deadline window stays on Today until the deadline passes
 };
 
 // Follow-up steps are configured in Settings (up to 10). These helpers keep every page in step with that plan.

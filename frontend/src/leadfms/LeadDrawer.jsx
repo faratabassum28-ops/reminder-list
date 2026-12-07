@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
 import { useLeads } from "./LeadsContext.jsx";
-import { DAYS, dayTag, delay, fmt, hm, planLen, stepName, wa, waText, wsInfo } from "./leadUtils.js";
+import { DAYS, dayTag, delay, dueOf, fmt, hm, planLen, stepName, wa, waText, wsInfo } from "./leadUtils.js";
 
 const when = (d) => new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\bam\b/, "am").replace(/\bpm\b/, "pm");
 const HOW = { auto: "automatic", sheet: "from the sheet", manual: "by an admin" };
@@ -20,7 +20,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
   const fus = (l.fus || []).slice(0, planLen(cfg, "fus"));
   const cur = fus.findIndex((f) => !f.actual && !f.skipped);
   const stepState = (f, i) => (f.skipped ? "skip" : f.actual ? "done" : i === cur ? "cur" : "wait");
-  const steps = [...fus.map((f, i) => ({ label: "FU" + (i + 1), s: stepState(f, i), tip: f.status || (f.skipped ? "Auto-closed" : f.planned ? "Planned " + fmt(f.planned) : "") })),
+  const steps = [...fus.map((f, i) => ({ label: "FU" + (i + 1), s: stepState(f, i), tip: f.status || (f.skipped ? "Auto-closed" : f.planned ? "Due " + fmt(dueOf(f)) : "") })),
     // one step per day this workshop runs (Settings → Workshops): 1, 2 or 3
     ...DAYS.filter((n) => n <= wsInfo(cfg, l.workshop).days || l["day" + n]).map((n) => ({ label: "Day " + n, s: l["day" + n] ? "done" : "wait", tip: l["day" + n] ? "Attended" : "Not marked" }))];
   // the next call to make: the first open step of the lead's own calls, else of the Day 1 / Day 2 calls
@@ -30,7 +30,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
     return null;
   })();
   const stage = next ? `${dayTag(next.set)}${stepName(next.i)}` : "All calls done";
-  const state = next ? (new Date(next.f.planned) < now ? "over" : "wait") : "done";
+  const state = next ? (dueOf(next.f) < now ? "over" : "wait") : "done";
 
   // one timeline: the lead's own trail + every call ever logged
   const items = [
@@ -60,7 +60,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
     catch (e) { setWaMsg("⚠ " + e.message); }
     setTmrSending(false);
   };
-  const isTmr = /tarot\s*mastery\s*retreat|^\s*tmr\s*$/i.test(l.workshop || "");
+  const isTmr = /(^|[^a-z0-9])tmr([^a-z0-9]|$)/i.test(l.workshop || "") || (/tarot/i.test(l.workshop || "") && /retreat/i.test(l.workshop || ""));
   const row = (k, v) => v ? <div className="ld-dl-row"><span>{k}</span><b>{v}</b></div> : null;
   const owner = l.assignedTo || "Unassigned";
   return (

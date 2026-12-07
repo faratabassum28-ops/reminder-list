@@ -1,5 +1,6 @@
 import cron from "node-cron";
 import { Team } from "../team.js";
+import { isTmrWorkshop } from "./aisensy.js";
 import { Lead, LeadActivity, LeadConfig, LeadImportLog, LeadSnapshot } from "../models/Lead.js";
 
 // A caller is matched to leads by their caller name ("Assigned To" in the sheet); falls back to the account name.
@@ -598,13 +599,40 @@ export async function syncIntake(by = null) {
 }
 
 // ---------------------------------------------------------------------------
+// Tarot Mastery Retreat (TMR) window: calls on TMR leads can be made any time up to TMR_DEADLINE (default Wednesday
+// 9 Dec 2026, 6 PM IST). Until then they are NOT overdue / delayed / escalated and do not count against anyone's
+// score. The deadline is stored on each pending call as `dueBy`; every overdue and score calculation uses dueOf().
+// Change the date with the TMR_DEADLINE env var (an ISO time, e.g. 2026-12-09T18:00:00+05:30).
+// ---------------------------------------------------------------------------
+export const TMR_DEADLINE = new Date(process.env.TMR_DEADLINE || "2026-12-09T18:00:00+05:30");
+export const isTmr = (l) => isTmrWorkshop(l?.workshop);
+// the time a call must be done by: its planned time, or the later TMR deadline
+export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : p; };
+// put the TMR deadline on every pending TMR call planned before it (runs at start-up and every few minutes)
+export async function markTmrDeadline() {
+  if (Number.isNaN(+TMR_DEADLINE) || Date.now() >= +TMR_DEADLINE) return 0;
+  let n = 0;
+  const names = (await Lead.distinct("workshop")).filter((w) => isTmrWorkshop(w)); // every spelling of the retreat actually in use
+  if (!names.length) return 0;
+  for (const set of ALLSETS) {
+    const r = await Lead.updateMany(
+      { workshop: { $in: names }, [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: TMR_DEADLINE }, dueBy: null } } },
+      { $set: { [`${set}.$[e].dueBy`]: TMR_DEADLINE } },
+      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true }, "e.planned": { $lt: TMR_DEADLINE }, "e.dueBy": null }] }
+    );
+    n += r.modifiedCount || 0;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
 // Activity log
 // ---------------------------------------------------------------------------
 export const logAct = (l, step, f, by, set) =>
   LeadActivity.create({
     stage: set === "fus" ? "Lead" : `Day ${set[1]}`, key: l.key, name: l.name,
     caller: setOwner(l, set) || l.assignedTo,
-    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - f.planned),
+    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - dueOf(f)),
   });
 
 // ---------------------------------------------------------------------------
@@ -619,11 +647,11 @@ export async function board() {
     const x = r(l.assignedTo); x.leads++; if (l.ts >= sod) newToday++;
     ALLSETS.forEach((set) => (l[set] || []).forEach((f, i, arr) => {
       if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped)) return;
-      const y = r(setOwner(l, set) || l.assignedTo), p = new Date(f.planned);
+      const y = r(setOwner(l, set) || l.assignedTo), p = new Date(f.planned), dl = dueOf(f);
       if (p <= eod) y.due++;
-      if (p < now) {
+      if (dl < now) {
         y.overdue++;
-        const h = (now - p) / 36e5;
+        const h = (now - dl) / 36e5;
         if (h >= cfg.escalateHours) { y.escalated++; esc.push({ name: l.name, phone: l.phone, caller: y.caller, step: i + 1, hours: Math.round(h) }); }
       }
     }));
@@ -676,7 +704,7 @@ export async function progress() {
   for (const l of leads)
     for (const set of ALLSETS)
       (l[set] || []).forEach((f, i, arr) => {
-        if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped) || new Date(f.planned) > eod) return;
+        if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped) || new Date(f.planned) > eod || dueOf(f) > now) return; // TMR window: not counted as left yet
         const x = r(setOwner(l, set) || l.assignedTo);
         if (x) x.left++;
       });
@@ -709,7 +737,7 @@ export async function stats(user) {
       if (!user.leadAdmin && who !== me) return;
       const p = new Date(f.planned);
       if (p <= eod) due++;
-      if (p < now) overdue++;
+      if (dueOf(f) < now) overdue++;
     }));
   }
   return { due, overdue, unassigned };
@@ -725,6 +753,8 @@ export function startJobs() {
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
+  const tmr = () => markTmrDeadline().then((n) => n && console.log(`[leads] TMR deadline set on ${n} calls`)).catch((e) => console.error("[leads] TMR deadline failed:", e.message));
+  tmr(); setInterval(tmr, 5 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
   cron.schedule("55 23 * * *", () => snapshot().catch((e) => console.error("[leads] snapshot failed:", e.message)), { timezone }); // nightly snapshot, kept forever
   // the sheet import, write-back, daily share and WhatsApp retries run every minute — see startSheetJobs() in sheetSync.js
@@ -747,8 +777,8 @@ const sumRow = (x) => {
   return { ...x, due, score, rating: rating(score), completed: due ? Math.round(((x.onTime + x.late) / due) * 100) : null };
 };
 async function perfRange(from, to, cfg, users, now) {
-  const inR = { $elemMatch: { planned: { $gte: from, $lte: to } } };
-  const leads = await Lead.find({ $or: ALLSETS.map((k) => ({ [k]: inR })) }, "assignedTo d1Assigned d2Assigned d3Assigned fus d1Fus d2Fus d3Fus").lean();
+  const inR = { $elemMatch: { planned: { $gte: from, $lte: to } } }, inDue = { $elemMatch: { dueBy: { $gte: from, $lte: to } } };
+  const leads = await Lead.find({ $or: ALLSETS.flatMap((k) => [{ [k]: inR }, { [k]: inDue }]) }, "assignedTo d1Assigned d2Assigned d3Assigned fus d1Fus d2Fus d3Fus").lean();
   const show = new Map(users.map((u) => [leadCallerName(u).toLowerCase(), u])), R = {};
   const r = (n) => {
     const k = String(n || "").trim().toLowerCase();
@@ -761,7 +791,7 @@ async function perfRange(from, to, cfg, users, now) {
     for (const set of ALLSETS)
       (l[set] || []).forEach((f, i, arr) => {
         if (f.skipped || !f.planned || i >= planLen(cfg, set)) return;
-        const p = new Date(f.planned);
+        const p = dueOf(f); // TMR calls are judged against the TMR deadline, not their first planned time
         if (p < from || p > to) return;
         if (!f.actual && i && !arr[i - 1].actual && !arr[i - 1].skipped) return; // not actionable yet (the call before it is still pending)
         const x = r(setOwner(l, set) || l.assignedTo);
@@ -798,9 +828,9 @@ export async function clearDelayed() {
   let calls = 0;
   for (const set of ALLSETS) {
     const r = await Lead.updateMany(
-      { [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod } } } },
+      { [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod }, dueBy: { $not: { $gt: new Date() } } } } },
       { $set: { [`${set}.$[e].skipped`]: true } },
-      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true }, "e.planned": { $lt: sod } }] }
+      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true }, "e.planned": { $lt: sod }, "e.dueBy": { $not: { $gt: new Date() } } }] }
     );
     calls += r.modifiedCount || 0;
   }

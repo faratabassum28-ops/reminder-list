@@ -36,7 +36,10 @@ const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 export function isTmrWorkshop(workshop, names = "Tarot Mastery Retreat, TMR") {
   const w = squash(workshop);
   if (!w) return false;
-  return String(names).split(/[,\n;|]/).map(squash).filter(Boolean).some((n) => w === n || (n.length >= 8 && w.includes(n)));
+  if (String(names).split(/[,\n;|]/).map(squash).filter(Boolean).some((n) => w === n || (n.length >= 8 && w.includes(n)))) return true;
+  // Typed-by-hand variants that the exact names above miss: "TMR Dec 2026", "TMR Retreat", "Tarot Retreat", "Tarot Mastry Retreat"
+  const raw = String(workshop).toLowerCase();
+  return /(^|[^a-z0-9])tmr([^a-z0-9]|$)/.test(raw) || (/tarot/.test(w) && /retreat/.test(w));
 }
 
 export const buildBody = ({ apiKey, campaignName, phone, name, params, tags, media }) => ({

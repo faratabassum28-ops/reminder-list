@@ -4,7 +4,7 @@ import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
 import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
-import { LBL, delay, downloadCsv, fmt, fuCount, state } from "../leadUtils.js";
+import { LBL, delay, downloadCsv, dueOf, fmt, fuCount, state } from "../leadUtils.js";
 import WorkshopBar from "../WorkshopBar.jsx";
 
 // The sheet view: Lead Qualification + Follow-Up 1/2/3, exactly like the old Google Sheet.
@@ -80,7 +80,7 @@ export default function LeadList() {
                     const s = state(f, now), d = delay(f, now);
                     return (
                       <React.Fragment key={i}>
-                        <td>{fmt(f.planned)}</td><td>{fmt(f.actual)}</td>
+                        <td>{fmt(dueOf(f))}</td><td>{fmt(f.actual)}</td>
                         <td><span className={"ld-pill ld-pill-" + s}>{f.status || (f.skipped && !f.planned ? "—" : LBL[s])}</span></td>
                         <td><button type="button" className="link-btn" onClick={() => setModal({ l, n: i + 1 })}>📝 Update</button></td>
                         <td className={d ? "ld-bad" : ""}>{d || "—"}</td>

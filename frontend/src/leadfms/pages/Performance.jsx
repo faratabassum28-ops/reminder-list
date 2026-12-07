@@ -112,7 +112,7 @@ export default function Performance() {
 
           <details className="pf-how">
             <summary>How is the score worked out?</summary>
-            <p>Each call has a deadline: its planned time{d.graceMin ? `, with ${d.graceMin} minutes of grace` : ""}.</p>
+            <p>Each call has a deadline: its planned time (Tarot Mastery Retreat calls: Wednesday 6 PM){d.graceMin ? `, with ${d.graceMin} minutes of grace` : ""}.</p>
             <ul>
               <li><b>Done on time</b> — finished by the deadline. <b>Done late</b> — finished after it.</li>
               <li><b>Missed</b> — the deadline has passed and the call is still not done. <b>Still to do</b> — the deadline has not come yet.</li>
