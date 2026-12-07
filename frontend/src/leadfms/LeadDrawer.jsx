@@ -106,7 +106,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
           {row("Name", l.name)}{admin && row("Phone", l.phone)}{admin && row("Email", l.email)}
           {row("City", l.city)}{row("Profession", l.profession)}{row("Level", l.level)}{row("UTW date", l.utwDate)}
           {l.paid && row("Paid", `₹${Number(l.paidAmount || 0).toLocaleString("en-IN")}${l.payMethod ? " · " + l.payMethod : ""}${l.paidAt ? " · " + when(l.paidAt) : ""}`)}
-          {l.waWelcomeAt && row("Welcome WhatsApp", "Sent " + when(l.waWelcomeAt))}
+          {l.waWelcomeAt && !isTmr && row("Welcome WhatsApp", "Sent " + when(l.waWelcomeAt))}
           {l.waTmrAt && row("Retreat WhatsApp", "Sent " + when(l.waTmrAt))}
         </div>
 

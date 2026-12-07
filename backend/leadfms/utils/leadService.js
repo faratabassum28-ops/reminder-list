@@ -573,7 +573,7 @@ export async function syncIntake(by = null) {
         if (owner) story.push({ at: new Date(), type: "assign", text: `Assigned to ${owner} (${sheetAsg ? "from the sheet" : "automatic"})`, by: "System" });
         // the first registration keeps the plain phone number as its key; later ones get "<phone>#<time>"
         const key = cands.length ? `${phone}#${+ts}` : phone;
-        const lead = await Lead.create({ ...f, key, phone, ts, sheetSeenTs: rowTs || undefined, source: "sheet", assignedTo: owner, assignedBy: owner ? (sheetAsg ? "sheet" : "auto") : undefined, assignedAt: owner ? new Date() : undefined, fus: planNew(ts, cfg), trail: story, ...(sentCell ? { waWelcomeAt: new Date(), msgSent: sentCell } : {}) });
+        const lead = await Lead.create({ ...f, key, phone, ts, sheetSeenTs: rowTs || undefined, source: "sheet", assignedTo: owner, assignedBy: owner ? (sheetAsg ? "sheet" : "auto") : undefined, assignedAt: owner ? new Date() : undefined, fus: planNew(ts, cfg), trail: story, ...(!sentCell && retreatLead(f.workshop, cfg) ? { waWelcomeAt: new Date() } : {}), ...(sentCell ? { waWelcomeAt: new Date(), msgSent: sentCell } : {}) });
         remember(keep(lead)); touched.add(lead);
         added++; if (n > 1) again++; newLeads.push({ id: String(lead._id), owner, ts });
       }
@@ -608,6 +608,21 @@ export const TMR_DEADLINE = new Date(process.env.TMR_DEADLINE || "2026-12-09T18:
 export const isTmr = (l) => isTmrWorkshop(l?.workshop);
 // the time a call must be done by: its planned time, or the later TMR deadline
 export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : p; };
+// Retreat leads get the retreat invite, never the generic "caller …" welcome. This app already skips the generic welcome for them,
+// but an older copy of Lead FMS running on the same data does not know about the retreat — it only looks at "welcome already sent".
+// So retreat leads are marked as "welcome done" (waWelcomeAt) when they arrive, and any that are still unmarked are marked every
+// few minutes. The retreat invite itself is tracked separately (waTmrAt), so it is not affected. Skipped while the retreat message
+// is switched off in Settings (then retreat leads fall back to the normal welcome).
+const tmrOn = (cfg) => { const e = cfg?.aisensy?.tmr?.enabled; return e !== false && e !== "false"; };
+export const retreatLead = (workshop, cfg) => tmrOn(cfg) && isTmrWorkshop(workshop);
+export async function guardTmrWelcome() {
+  const cfg = await getCfg();
+  if (!tmrOn(cfg)) return 0;
+  const names = (await Lead.distinct("workshop")).filter((w) => isTmrWorkshop(w));
+  if (!names.length) return 0;
+  const r = await Lead.updateMany({ workshop: { $in: names }, waWelcomeAt: null }, { $set: { waWelcomeAt: new Date() } });
+  return r.modifiedCount || 0;
+}
 // put the TMR deadline on every pending TMR call planned before it (runs at start-up and every few minutes)
 export async function markTmrDeadline() {
   if (Number.isNaN(+TMR_DEADLINE) || Date.now() >= +TMR_DEADLINE) return 0;
@@ -754,7 +769,8 @@ export function startJobs() {
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
   const tmr = () => markTmrDeadline().then((n) => n && console.log(`[leads] TMR deadline set on ${n} calls`)).catch((e) => console.error("[leads] TMR deadline failed:", e.message));
-  tmr(); setInterval(tmr, 5 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
+  const guard = () => guardTmrWelcome().then((n) => n && console.log(`[leads] retreat leads: generic welcome switched off for ${n} lead(s)`)).catch((e) => console.error("[leads] retreat guard failed:", e.message));
+  tmr(); guard(); setInterval(tmr, 5 * 60000); setInterval(guard, 2 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
   cron.schedule("55 23 * * *", () => snapshot().catch((e) => console.error("[leads] snapshot failed:", e.message)), { timezone }); // nightly snapshot, kept forever
   // the sheet import, write-back, daily share and WhatsApp retries run every minute — see startSheetJobs() in sheetSync.js
