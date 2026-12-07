@@ -7,6 +7,7 @@ import express from "express";
 import leadRoutes from "./routes/leads.js";
 import intakeRoutes from "./routes/intake.js";
 import { Team } from "./team.js";
+import { Lead } from "./models/Lead.js";
 import { startJobs } from "./utils/leadService.js";
 import { startSheetJobs } from "./utils/sheetSync.js";
 
@@ -19,6 +20,8 @@ let started = false;
 export function start() {
   if (started) return;
   started = true;
+  // which database this app really uses (names only, no passwords) — shows if two apps share one database
+  setTimeout(() => console.log(`[leadfms] database "${Lead.db.name}" on ${Lead.db.host || "the hub cluster"} · leads: ${Lead.collection.name}`), 10_000).unref();
   startJobs();
   startSheetJobs();
 }
