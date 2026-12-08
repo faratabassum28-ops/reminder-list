@@ -498,3 +498,5 @@
 .emi-scope .emi-perf-score.bad { background: var(--bad-bg); } .emi-scope .emi-perf-score.bad b { color: var(--bad); }
 .emi-scope .emi-perf-grade { font-size: 20px; font-weight: 700; }
 .emi-scope .emi-perf-grade.good { color: var(--good); } .emi-scope .emi-perf-grade.warn { color: var(--warn); } .emi-scope .emi-perf-grade.bad { color: var(--bad); }
+
+.emi-scope .emi-table-wrap tfoot td { position: sticky; bottom: 0; background: var(--panel); border-top: 2px solid var(--line); font-size: 14px; }

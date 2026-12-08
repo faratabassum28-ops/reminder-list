@@ -188,26 +188,35 @@ function Payments({ batchId }) {
   const [to, setTo] = useState('');
   const [mode, setMode] = useState('');
   const settings = useFetch(() => api.get('/settings'));
-  const url = `/payments?batch=${batchId}${from ? `&from=${from}` : ''}${to ? `&to=${to}` : ''}${mode ? `&mode=${encodeURIComponent(mode)}` : ''}`;
+  const url = `/payments?batch=${batchId}&limit=1000${from ? `&from=${from}` : ''}${to ? `&to=${to}` : ''}${mode ? `&mode=${encodeURIComponent(mode)}` : ''}`;
   const { data, loading, error, reload } = useFetch(() => api.get(url), [url]);
+  // Net received = sum of all rows (reversals are stored as negative amounts, so they cancel out automatically)
+  const totalRcvd = (data || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const totalCount = (data || []).length;
   return (
     <>
       <div className="row" style={{ marginBottom: 10 }}>
         <label className="row">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 150 }} /></label>
         <label className="row">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 150 }} /></label>
         <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ width: 200 }}><option value="">All modes</option>{(settings.data ? settings.data.payment_modes : []).map((m) => <option key={m}>{m}</option>)}</select>
+        {data && <span style={{ marginLeft: 'auto', fontWeight: 600 }}>Total RCVD: {inr(totalRcvd)} <span className="emi-muted">({totalCount} payments)</span></span>}
       </div>
       <ErrorBox error={error} onRetry={reload} />
       {loading && !data ? <Loading /> : (
         <div className="emi-table-wrap"><table>
-          <thead><tr><th>Date</th><th>Student</th><th className="num">Amount</th><th>Applied to</th><th>Mode</th><th>Note</th><th>Screenshot</th><th>Recorded by</th><th>Verified</th></tr></thead>
-          <tbody>{(data || []).map((p) => (
+          <thead><tr><th>S.No</th><th>Date</th><th>Student</th><th className="num">Amount</th><th>Applied to</th><th>Mode</th><th>Note</th><th>Screenshot</th><th>Recorded by</th><th>Verified</th></tr></thead>
+          <tbody>{(data || []).map((p, i) => (
             <tr key={p.id}>
-              <td>{fmtDate(p.payment_date)}</td><td><Link to={`/enrollments/${p.enrollment_id}`}>{p.student}</Link></td>
+              <td>{i + 1}</td><td>{fmtDate(p.payment_date)}</td><td><Link to={`/enrollments/${p.enrollment_id}`}>{p.student}</Link></td>
               <td className={`num ${p.amount < 0 ? 'red-text' : ''}`}>{inr(p.amount)}</td><td>{p.applied_to}</td><td>{p.mode}</td>
               <td>{p.reversal_of ? 'Reversal' : p.note}{p.reversed && <span className="emi-badge b-red"> reversed</span>}</td>
               <td><AuthFile file={p.screenshot} paymentId={p.id} /></td><td>{p.recorded_by}</td><td>{p.verified ? <span className="ok">✓ {p.verified_by}</span> : <span className="emi-muted">pending</span>}</td>
             </tr>))}</tbody>
+          {data && data.length > 0 && (
+            <tfoot><tr className="emi-total-row">
+              <td></td><td><b>TOTAL</b></td><td>{totalCount} payments</td><td className="num"><b>{inr(totalRcvd)}</b></td><td colSpan={6}></td>
+            </tr></tfoot>
+          )}
         </table>{data && !data.length && <Empty>No payments recorded.</Empty>}</div>
       )}
     </>
