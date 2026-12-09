@@ -413,3 +413,56 @@ test('pressing Schedule pickup / Manifest first sends any order without an AWB b
   assert.equal(get1(1).dq.step, 'slip'); assert.equal(get1(2).dq.step, 'manifest');
   assert.match(get1(1).log.at(-1).label, /Brought back to “Generate label” from “Schedule pickup \/ Manifest”/);
 });
+
+test('Handover Orders: several manifests and several images are handed over in one go; an order on another manifest stops the whole thing', async () => {
+  reset();
+  for (const [id, m] of [[1, 'MF-A'], [2, 'MF-A'], [3, 'MF-B']]) desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: `AWB${id}2345`, courier: 'D' }, manifest: { id: m, courier: 'D', provider: 'shipway' } } });
+  desk(4, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: 'AWB42345', courier: 'D' }, manifest: { id: 'MF-C', courier: 'D', provider: 'shipway' } } });
+  await rejects(svc.dispatchHandover(packer, [1, 2, 3, 4], { files: [photo], manifestRefs: ['MF-A', 'MF-B'] }), 409, /one of the selected manifests/);
+  assert.equal(get1(1).stage, 'dispatch'); assert.equal(models.DispatchProof.docs.length, 0, 'nothing is stored when one order is wrong');
+  const r = await svc.dispatchHandover(packer, [1, 2, 3], { files: [photo, photo, photo], manifestRefs: ['MF-A', 'MF-B'] });
+  assert.equal(r.done.length, 3); assert.ok([1, 2, 3].every((id) => get1(id).stage === 'dispatched'));
+  assert.equal(get1(1).dq.handover.manifestIds.length, 3, 'all three images are kept on the order');
+  assert.equal(get1(4).stage, 'dispatch');
+});
+
+test('Order packed: a manifest with more than 50 orders is packed in one go', async () => {
+  reset();
+  const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+  for (const id of ids) desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, awb: { awb: `AWB${id}2345`, courier: 'D' }, manifest: { id: 'MF-BIG', courier: 'D', provider: 'shipway' } } });
+  const r = await svc.dispatchPackedGroup(packer, ids, { manifestRef: 'MF-BIG' });
+  assert.equal(r.done.length, 60); assert.equal(r.failed.length, 0);
+  assert.ok(ids.every((id) => get1(id).dq.step === 'handover'));
+});
+
+test('cancel here also cancels in Shopify: unpaid orders are cancelled, paid and Shopify-less orders are left and the reason is logged', async () => {
+  reset();
+  const cfg = require('../src/config'); const SCpath = require.resolve('../src/services/shopifyClient'); const SC = require(SCpath);
+  const saved = { shopify: { ...cfg.shopify }, ic: SC.isConfigured, co: SC.cancelOrder };
+  cfg.shopify.cancelOnCancel = true; cfg.shopify.scopes = 'read_orders,write_orders';
+  const sent = []; SC.isConfigured = () => true; SC.cancelOrder = async (gid) => { sent.push(gid); return { ok: true }; };
+  try {
+    desk(1, { stage: 'cancelled' }); desk(2, { stage: 'cancelled' }); desk(3, { stage: 'cancelled' }); desk(4, { stage: 'cancelled' });
+    models.ShopifyOrder.docs.push({ _id: newId(), orderId: 1, shopifyId: 'gid://shopify/Order/1', financialStatus: 'PENDING' });
+    models.ShopifyOrder.docs.push({ _id: newId(), orderId: 2, shopifyId: 'gid://shopify/Order/2', financialStatus: 'PAID' });
+    models.ShopifyOrder.docs.push({ _id: newId(), orderId: 4, shopifyId: 'gid://shopify/Order/4', financialStatus: 'PENDING', cancelledAt: new Date() });
+    assert.equal((await svc.cancelInShopify(1)).state, 'cancelled');
+    assert.equal((await svc.cancelInShopify(2)).state, 'skipped');
+    assert.equal((await svc.cancelInShopify(3)).state, 'skipped');
+    assert.equal((await svc.cancelInShopify(4)).state, 'already');
+    assert.deepEqual(sent, ['gid://shopify/Order/1']);
+    assert.match(get1(1).log.at(-1).label, /cancelled in Shopify/i);
+    assert.match(get1(2).log.at(-1).label, /refund by hand/i);
+    cfg.shopify.cancelOnCancel = false;
+    assert.equal((await svc.cancelInShopify(1)).state, 'off');
+  } finally { Object.assign(cfg.shopify, saved.shopify); SC.isConfigured = saved.ic; SC.cancelOrder = saved.co; }
+});
+
+test('a cancelled order can be brought back straight to Generate label', async () => {
+  reset();
+  desk(1, { stage: 'cancelled', cancel: { reason: 'x', at: T0, byName: 'Asha' } });
+  const r = await svc.restoreToDispatch(1);
+  assert.equal(r.stage, 'dispatch'); assert.equal(get1(1).cancel, null); assert.equal(get1(1).dq, null);
+  assert.match(get1(1).log.at(-1).label, /Brought back/);
+  await rejects(svc.restoreToDispatch(1), 409, /not cancelled/);
+});
