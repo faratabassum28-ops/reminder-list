@@ -224,7 +224,7 @@ test('Order packed needs only a tap: the AWB and manifest are already known, pho
 test('packing refuses non-photos and more than ten, and stores nothing when it refuses', async () => {
   reset(); manifested(1);
   await rejects(svc.dispatchPacked(packer, 1, { files: [photo, { buffer: Buffer.from('not a photo at all') }] }), 400, /must be a photo/);
-  await rejects(svc.dispatchPacked(packer, 1, { files: Array.from({ length: 11 }, () => photo) }), 400, /at most 10/);
+  await rejects(svc.dispatchPacked(packer, 1, { files: Array.from({ length: 21 }, () => photo) }), 400, /at most 20/);
   assert.equal(models.DispatchProof.docs.length, 0); assert.equal(get1(1).dq.step, 'packed');
 });
 
@@ -394,11 +394,10 @@ test('DONE on a manifest packs every order on it and moves them all to Handover 
   assert.equal(r2.done.length, 2); assert.equal(get1(5).dq.step, 'handover'); assert.deepEqual(get1(5).dq.packed.photoIds, get1(6).dq.packed.photoIds);
 });
 
-test('Handover Orders: a grouped manifest needs exactly ONE image, and it hands over every order on it', async () => {
+test('Handover Orders: a grouped manifest needs at least one image (several are allowed), and it hands over every order on it', async () => {
   reset();
   for (const id of [1, 2]) desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'handover', stepAt: T0, packed: { awb: `AWB${id}2345`, courier: 'D' }, manifest: { id: 'MF-5', courier: 'D', provider: 'shipway' } } });
-  await rejects(svc.dispatchHandover(packer, [1, 2], { files: [], manifestRef: 'MF-5' }), 400, /exactly one image/);
-  await rejects(svc.dispatchHandover(packer, [1, 2], { files: [photo, photo], manifestRef: 'MF-5' }), 400, /exactly one image/);
+  await rejects(svc.dispatchHandover(packer, [1, 2], { files: [], manifestRef: 'MF-5' }), 400, /at least one image/);
   assert.equal(get1(1).stage, 'dispatch'); assert.equal(models.DispatchProof.docs.length, 0);
   const r = await svc.dispatchHandover(packer, [1, 2], { files: [photo], manifestRef: 'MF-5' });
   assert.equal(r.done.length, 2); assert.equal(get1(1).stage, 'dispatched'); assert.equal(get1(2).stage, 'dispatched');

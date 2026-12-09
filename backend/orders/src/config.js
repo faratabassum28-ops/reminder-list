@@ -23,6 +23,8 @@ module.exports = {
     clientSecret: (env.SHOPIFY_CLIENT_SECRET || '').trim(),
     apiVersion: (env.SHOPIFY_API_VERSION || '2026-04').trim(),
     // Permissions asked for when linking the store (install link flow). Add read_all_orders once Shopify has approved it.
+    // When the team (or the system) cancels an order here, cancel it in Shopify too. Needs write_orders. SHOPIFY_CANCEL_ON_CANCEL=0 turns it off.
+    cancelOnCancel: env.SHOPIFY_CANCEL_ON_CANCEL !== '0',
     scopes: (env.SHOPIFY_SCOPES || 'read_orders,read_customers').replace(/\s+/g, ''),
     // Shopify hands out expiring tokens (renewed automatically). Set to 0 only if Shopify rejects them for your app.
     expiringTokens: env.SHOPIFY_EXPIRING_TOKENS !== '0',

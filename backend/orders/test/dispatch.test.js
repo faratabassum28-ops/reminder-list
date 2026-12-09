@@ -167,7 +167,7 @@ test('several package photos are kept, the first is also kept as photoId, and on
   const t = P.packedDone(d, { courier: 'Delhivery', photoIds: ['p1', 'p2', 'p2', 'p3'] }, conf, who);
   assert.deepEqual(t.set.dq.packed.photoIds, ['p1', 'p2', 'p3']); assert.equal(t.set.dq.packed.photoId, 'p1');
   assert.deepEqual(P.packedDone(d, { photoIds: [] }, conf, who).set.dq.packed.photoIds, []);
-  assert.throws(() => P.packedDone(d, { photoIds: Array.from({ length: 11 }, (_, i) => `p${i}`) }, conf, who), /at most 10/);
+  assert.throws(() => P.packedDone(d, { photoIds: Array.from({ length: 21 }, (_, i) => `p${i}`) }, conf, who), /at most 20/);
 });
 
 test('several manifest photos are kept for every order handed over', () => {
@@ -294,4 +294,16 @@ test('an order at Pack Orders that is on no manifest goes back to Schedule picku
   const d = doc({ dq: { step: 'packed', stepAt: confirmed, provider: { name: 'shiprocket' }, awb: { awb: 'SR1234567', courier: 'Delhivery' } } });
   const n = apply(d, P.movedBack(d, 'manifest', 'not on any manifest', who));
   assert.equal(P.stepOf(n), 'manifest'); assert.equal(P.awbOf(n).awb, 'SR1234567'); // its AWB is kept
+});
+
+test('a step that starts after 6 PM is due the next working day, so it is never overdue next morning', () => {
+  const conf = { ...P.DEFAULT_DISPATCH_CONFIG, stages: { ...P.DEFAULT_DISPATCH_CONFIG.stages, handover: { dueTime: '21:00', dayOffset: 0, requirePhoto: true } } };
+  const due = P.dueFor(ist('2026-10-19T18:30:00'), conf.stages.handover, conf); // Monday 6:30 PM, step cut-off 9 PM
+  assert.equal(due.getTime(), ist('2026-10-20T21:00:00').getTime());
+});
+
+test('packing and handing over are no longer capped at 50 orders, and handover takes several images', () => {
+  assert.ok(P.MAX_HANDOVER_BATCH > 50);
+  assert.equal(P.MAX_MANIFEST_BATCH, 50);
+  assert.ok(P.MAX_PHOTOS >= 20);
 });

@@ -155,8 +155,8 @@ async function act(user, orderId, action, input = {}) {
   const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId });
   const out = brief(await applyTransition(doc, t));
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
-  if (action === 'cancel') cancelInShipway(orderId); // likewise not awaited
-  if (action === 'dnp' && out.stage === 'cancelled') cancelInShiprocket(orderId); // last follow-up got no answer, so the system cancelled it: cancel it in Shiprocket too (not awaited)
+  if (action === 'cancel') propagateCancel(orderId); // Shipway + Shiprocket + Shopify, likewise not awaited
+  if (action === 'dnp' && out.stage === 'cancelled') propagateCancel(orderId); // last follow-up got no answer, so the system cancelled it: cancel it everywhere (not awaited)
   return out;
 }
 
@@ -279,14 +279,42 @@ async function cancelInShipway(orderId) {
     await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${e.message}`);
   }
 }
+// Cancel the order in Shopify itself, so the three systems agree. Never blocks the action, never throws; the result goes to the order's history.
+// Skipped (and said so in the history) when Shopify already shows it cancelled, when the order is paid (a refund is a money decision for a person),
+// when it is a "-C" order the website created in Shiprocket (it has no Shopify order), or when write_orders is not granted.
+// -> { state: 'cancelled' | 'already' | 'skipped' | 'failed' | 'off', message }
+async function cancelInShopify(orderId) {
+  const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
+  try {
+    const SC = require('./shopifyClient'); const cfg = require('../config');
+    if (!cfg.shopify.cancelOnCancel || !SC.isConfigured() || !/(^|,)write_orders(,|$)/.test(cfg.shopify.scopes)) return { state: 'off', message: 'Shopify cancel is off or write_orders is not granted' };
+    const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId cancelledAt financialStatus').lean();
+    if (!so || !so.shopifyId) { await log('shopify_cancel_skipped', 'Not cancelled in Shopify: this order has no Shopify order'); return { state: 'skipped', message: 'no Shopify id' }; }
+    if (so.cancelledAt) return { state: 'already', message: 'Already cancelled in Shopify' };
+    if (/^(PAID|PARTIALLY_PAID|PARTIALLY_REFUNDED)$/i.test(String(so.financialStatus || ''))) { await log('shopify_cancel_skipped', `NOT cancelled in Shopify: it is ${so.financialStatus}. Cancel it in Shopify with the refund by hand.`); return { state: 'skipped', message: 'paid order' }; }
+    const r = await SC.cancelOrder(so.shopifyId, { note: 'Cancelled from the Reminder Hub' });
+    await ShopifyOrder.updateOne({ orderId }, { $set: { cancelledAt: new Date() } }).catch(() => {});
+    await log('shopify_cancel', r.already ? 'Already cancelled in Shopify' : 'Order cancelled in Shopify too');
+    return { state: r.already ? 'already' : 'cancelled', message: '' };
+  } catch (e) {
+    console.warn(`[desk] Shopify cancel for #${orderId} failed:`, e.message);
+    await log('shopify_cancel_failed', `NOT cancelled in Shopify: ${e.message}`);
+    return { state: 'failed', message: e.message };
+  }
+}
+// One place for "this order was cancelled here": cancel it everywhere else. Each part logs its own result and none can fail the team's action.
+async function propagateCancel(orderId) {
+  const [shipway, shiprocket, shopify] = await Promise.all([cancelInShipway(orderId), cancelInShiprocket(orderId, { force: true }), cancelInShopify(orderId)]);
+  return { shipway, shiprocket, shopify };
+}
 // The system auto-cancelled an order (no answer after 6 follow-ups): cancel it in Shiprocket too, so nothing is booked or picked up for it.
 // Never blocks the action and never throws: the result is written to the order's history. Off with SHIPROCKET_CANCEL_ON_AUTO_CANCEL=0.
 // -> { state: 'cancelled' | 'already' | 'not_found' | 'blocked' | 'failed' | 'off', message }
-async function cancelInShiprocket(orderId) {
+async function cancelInShiprocket(orderId, { force = false } = {}) {
   const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
   try {
     const cfg = require('../config'); const client = require('./shiprocketClient');
-    if (!cfg.shiprocket.cancelOnAutoCancel || !(client.isConfigured() || client.isMock())) return { state: 'off', message: 'Shiprocket cancel is off or Shiprocket is not set up' };
+    if ((!force && !cfg.shiprocket.cancelOnAutoCancel) || !(client.isConfigured() || client.isMock())) return { state: 'off', message: 'Shiprocket cancel is off or Shiprocket is not set up' };
     const r = await client.cancelOrder(orderId);
     if (r.cancelled) { await log('shiprocket_cancel', 'Order cancelled in Shiprocket too'); return { state: 'cancelled', message: r.message }; }
     if (r.already) { await log('shiprocket_cancel_skipped', 'Already cancelled in Shiprocket'); return { state: 'already', message: r.message }; }
@@ -298,6 +326,17 @@ async function cancelInShiprocket(orderId) {
     await log('shiprocket_cancel_failed', `NOT cancelled in Shiprocket: ${e.message}`);
     return { state: 'failed', message: e.message };
   }
+}
+// A cancelled order goes straight back to the first Dispatch step (Generate label), not to the confirm queue: it was already confirmed by the customer once.
+// Used by the one-off cleanup of recently cancelled low-risk orders (recancel-sweep.mjs). The Shopify / Shiprocket side is NOT touched: cancelling there is final.
+async function restoreToDispatch(orderId, who = { id: 'system', name: 'System' }, note = '') {
+  const doc = await DeskOrder.findOne({ orderId }).lean();
+  if (!doc) throw httpErr(404, `Order #${orderId} is not in the Shopify Desk`);
+  if (doc.stage !== 'cancelled') throw httpErr(409, `Order #${orderId} is not cancelled.`);
+  const now = new Date();
+  const set = { stage: 'dispatch', fuNo: 0, dueAt: null, cancel: null, replacement: null, pendingSince: null, dq: null, confirmedAt: now, confirmedAtFu: 'Restored', confirmedBy: who.name, confirmedVia: 'restore_low_risk', restoredAt: now };
+  const entries = [{ at: now, by: who.name, byId: who.id, stage: 'dispatch', fu: '', action: 'restore', label: `Brought back from Cancelled to the Dispatch queue (Generate label)${note ? ` · ${note}` : ''}` }];
+  return brief(await applyTransition(doc, { set, entries }, { assign: true }));
 }
 const brief = (d) => ({ orderId: d.orderId, stage: d.stage, fuNo: d.fuNo, status: D.statusLabel(d), dueAt: d.dueAt || null });
 
@@ -851,7 +890,7 @@ async function dispatchCancel(user, orderId, { reason, note }) {
   t.set['dq.hold'] = null; // a cancelled order is not "on hold" any more
   const out = brief(await applyTransition(doc, t, { assign: false }));
   tagShopify(orderId, 'cancel');
-  cancelInShipway(orderId);
+  propagateCancel(orderId); // Shipway + Shiprocket + Shopify, not awaited
   return out;
 }
 
@@ -885,7 +924,7 @@ async function dispatchPacked(user, orderId, { files = [] } = {}) {
 async function dispatchPackedGroup(user, orderIds, { files = [], manifestRef = '' } = {}) {
   const ids = [...new Set((orderIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length) throw httpErr(400, 'Pick at least one order');
-  if (ids.length > DP.MAX_HANDOVER_BATCH) throw httpErr(400, `Pack at most ${DP.MAX_HANDOVER_BATCH} orders on one manifest`);
+  if (ids.length > DP.MAX_HANDOVER_BATCH) throw httpErr(400, `Pack at most ${DP.MAX_HANDOVER_BATCH} orders at a time`);
   const ref = String(manifestRef || '').trim();
   if (!ref) throw httpErr(400, 'Say which manifest these orders are on');
   const dconf = await getDispatchConfig();
@@ -1009,7 +1048,7 @@ async function createManifest(user, { courier, orderIds, provider }) {
     if (ticked) for (const id of ticked) if (!docs.some((d) => d.orderId === id)) skipped.push({ orderId: id, reason: `No longer waiting for a ${label} manifest (already on one, held, another courier, or booked with the other service)` });
     for (const d of pool) { try { await assertCanWork(user, d); allowed.push(d); } catch (e) { skipped.push({ orderId: d.orderId, reason: e.message }); } }
     if (!allowed.length) throw httpErr(409, `No ${want} orders with an AWB are waiting for a ${label} manifest.${skipped.length ? ` ${skipped.length} are assigned to someone else.` : ''}`);
-    const batch = allowed.slice(0, DP.MAX_HANDOVER_BATCH);
+    const batch = allowed.slice(0, DP.MAX_MANIFEST_BATCH);
     const leftOver = allowed.length - batch.length;
     const readKnown = async () => new Map((await ShipwayShipment.find({ orderId: { $in: batch.map((d) => d.orderId) } }).select('orderId shipwayOrderId shipmentId provider status checkedAt').lean()).filter((k) => (k.provider || 'shipway') === prov).map((k) => [k.orderId, k]));
     let kmap = await readKnown();
@@ -1097,22 +1136,23 @@ async function createManifest(user, { courier, orderIds, provider }) {
 }
 
 // One manifest (one or more photos of it) can cover a whole courier pickup: orderIds is every order on it. All are checked first, then saved.
-async function dispatchHandover(user, orderIds, { courier, files = [], manifestRef = '' }) {
+async function dispatchHandover(user, orderIds, { courier, files = [], manifestRef = '', manifestRefs = [] }) {
   const ids = [...new Set((orderIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length) throw httpErr(400, 'Pick at least one order');
-  if (ids.length > DP.MAX_HANDOVER_BATCH) throw httpErr(400, `Hand over at most ${DP.MAX_HANDOVER_BATCH} orders on one manifest`);
+  if (ids.length > DP.MAX_HANDOVER_BATCH) throw httpErr(400, `Hand over at most ${DP.MAX_HANDOVER_BATCH} orders at a time`);
   const dconf = await getDispatchConfig();
   checkPhotos(files);
-  const ref0 = String(manifestRef || '').trim();
-  if (ref0 && files.length !== 1) throw httpErr(400, 'A manifest needs exactly one image: add one photo of the manifest. It hands over every order on it.');
+  // One or several manifests, with one or SEVERAL images of them (a long manifest is often photographed in parts). Every order must be on one of the manifests named.
+  const refs = [...new Set([manifestRef, ...(Array.isArray(manifestRefs) ? manifestRefs : [])].map((x) => String(x || '').trim()).filter(Boolean))];
+  if (refs.length && !files.length) throw httpErr(400, 'Add at least one image of the manifest. It hands over every order on it.');
   const docs = await DeskOrder.find({ orderId: { $in: ids } }).lean();
   const by = new Map(docs.map((d) => [d.orderId, d]));
   const dry = files.map((_, i) => `pending${i}`);
-  const problems = []; const ref = ref0;
+  const problems = []; const ref = refs.length === 1 ? refs[0] : '';
   for (const id of ids) {
     const d = by.get(id);
     if (!d) { problems.push(`#${id}: not in the Shopify Desk`); continue; }
-    if (ref && DP.manifestOf(d) !== ref) { problems.push(`#${id}: is not on manifest ${ref}. Refresh the board.`); continue; }
+    if (refs.length && !refs.includes(DP.manifestOf(d))) { problems.push(`#${id}: is not on ${refs.length === 1 ? `manifest ${refs[0]}` : 'one of the selected manifests'}. Refresh the board.`); continue; }
     try { await assertCanWork(user, d); DP.handoverDone(d, { courier, manifestIds: dry }, dconf, user); } catch (e) { problems.push(`#${id}: ${e.message}`); }
   }
   const sides = new Set(docs.map((d) => PR.providerOf(d)));
@@ -1476,4 +1516,4 @@ function start() {
   }
 }
 
-module.exports = { cancelInShiprocket, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };

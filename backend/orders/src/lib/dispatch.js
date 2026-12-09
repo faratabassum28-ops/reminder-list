@@ -10,8 +10,10 @@ const PR = require('./providers');
 
 const STEPS = ['slip', 'manifest', 'packed', 'handover'];
 const STEP_LABEL = { slip: 'Generate label', manifest: 'Schedule pickup / Manifest', packed: 'Pack Orders', handover: 'Handover Orders' };
-const MAX_HANDOVER_BATCH = 50;
-const MAX_PHOTOS = 10; // photos per package
+const MAX_HANDOVER_BATCH = 2000; // orders packed / handed over in one go (a safety cap only; it used to be 50)
+const MAX_MANIFEST_BATCH = 50; // orders sent to Shipway / Shiprocket in ONE create-manifest call (the courier services' own limit)
+const MAX_PHOTOS = 20; // photos per package / per handover
+const { CUTOFF_HOUR } = require('./afterHours');
 const MANIFEST_MISSING = 'manifest_missing'; // the query raised when an order at Schedule pickup / Manifest is not part of any manifest
 const MANIFEST_MISSING_LABEL = 'Manifest Missing';
 
@@ -94,7 +96,10 @@ function dueFor(startAt, stageConf, conf) {
   if (!isWorkingDay(day, conf)) {
     day = nextWorkingDay(day, conf); // a slip confirmed on Sunday is planned for Monday's cut-off, not for an already-past Sunday
   } else {
-    late = p.h * 60 + p.mi >= hh * 60 + mm;
+    // After the step's own cut-off, or after 6 PM (the company-wide cut-off), the order belongs to the NEXT working day: it is not overdue next morning
+    // and does not count against the day it arrived.
+    const mins = p.h * 60 + p.mi;
+    late = mins >= hh * 60 + mm || mins >= CUTOFF_HOUR * 60;
   }
   let remaining = stageConf.dayOffset === 0 && late ? 1 : stageConf.dayOffset;
   while (remaining > 0) { day = nextWorkingDay(day, conf); remaining--; }
@@ -410,7 +415,7 @@ function stepCounts(docs, conf, now = new Date()) {
 const timeLabel = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
 module.exports = {
-  STEPS, STEP_LABEL, MAX_HANDOVER_BATCH, MAX_PHOTOS, MANIFEST_MISSING, MANIFEST_MISSING_LABEL, queryOf, movedBack, manifestChecked, manifestMissing, DEFAULT_DISPATCH_CONFIG, httpErr, idsOf,
+  STEPS, STEP_LABEL, MAX_HANDOVER_BATCH, MAX_MANIFEST_BATCH, MAX_PHOTOS, MANIFEST_MISSING, MANIFEST_MISSING_LABEL, queryOf, movedBack, manifestChecked, manifestMissing, DEFAULT_DISPATCH_CONFIG, httpErr, idsOf,
   normaliseDispatchConfig, isWorkingDay, nextWorkingDay, dueFor, stepOf, stepStart, dueAt,
   manifestOf, manifestError, needsOwnManifest, skipsManifest, manifestSkipped, manifestFetched, eligibleForManifest, sameCourier, manifestAssigned, manifestRejected, groupByManifest, manifestCouriers,
   slipDone, awbSaved, awbOf, cleanCourier, cleanProvider, providerChanged, packedDone, handoverDone, holdOrder, holdFollowUp, resumeOrder, cleanNote, isHeld, cleanAwb, stepCounts, timeLabel,

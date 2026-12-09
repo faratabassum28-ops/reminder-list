@@ -21,14 +21,14 @@ router.use(wrap(async (req, res, next) => {
 const need = (...roles) => (req, res, next) => (A.isAdmin(req.staff) || A.hasRole(req.staff, ...roles) ? next() : res.status(403).json({ error: 'Your role cannot do this.' }));
 const adminOnly = (req, res, next) => (A.isAdmin(req.staff) ? next() : res.status(403).json({ error: 'Admins only' }));
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 10 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 20 } });
 const uploadErr = (next) => (e) => {
   if (!e) return next();
-  next(httpErr(400, e.code === 'LIMIT_FILE_SIZE' ? 'A photo is too large (max 8 MB each).' : e.code === 'LIMIT_UNEXPECTED_FILE' || e.code === 'LIMIT_FILE_COUNT' ? 'Add at most 10 photos.' : 'The upload failed. Try again.'));
+  next(httpErr(400, e.code === 'LIMIT_FILE_SIZE' ? 'A photo is too large (max 8 MB each).' : e.code === 'LIMIT_UNEXPECTED_FILE' || e.code === 'LIMIT_FILE_COUNT' ? 'Add at most 20 photos.' : 'The upload failed. Try again.'));
 };
 const takeFile = (field) => (req, res, next) => upload.single(field)(req, res, uploadErr(next));
 // Several photos in one field (the older single-file field name keeps working). Puts them in req.photos.
-const takeFiles = (field, legacy) => (req, res, next) => upload.fields([{ name: field, maxCount: 10 }, { name: legacy, maxCount: 10 }])(req, res, uploadErr((e) => {
+const takeFiles = (field, legacy) => (req, res, next) => upload.fields([{ name: field, maxCount: 20 }, { name: legacy, maxCount: 20 }])(req, res, uploadErr((e) => {
   if (e) return next(e);
   req.photos = [...((req.files && req.files[field]) || []), ...((req.files && req.files[legacy]) || [])];
   next();
@@ -146,7 +146,9 @@ router.post('/dispatch/handover', need('packing'), takeFiles('manifests', 'manif
   const b = req.body || {};
   let ids = [];
   try { ids = JSON.parse(b.orderIds); } catch (e) { ids = String(b.orderIds || '').split(','); } // the app sends JSON; a comma list also works
-  res.json(await svc.dispatchHandover(who(req), Array.isArray(ids) ? ids : [], { courier: b.courier, files: req.photos, manifestRef: b.manifestId }));
+  let refs = [];
+  try { refs = JSON.parse(b.manifestIds || '[]'); } catch (e) { refs = String(b.manifestIds || '').split(','); } // several manifests handed over in one go
+  res.json(await svc.dispatchHandover(who(req), Array.isArray(ids) ? ids : [], { courier: b.courier, files: req.photos, manifestRef: b.manifestId, manifestRefs: Array.isArray(refs) ? refs : [] }));
 }));
 router.get('/proofs/:id', wrap(async (req, res) => {
   const p = await svc.proofFile(req.params.id);

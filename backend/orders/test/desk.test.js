@@ -212,17 +212,20 @@ test('the client keeps a copy of the default names for the moment before setting
   assert.deepEqual(copy, D.DEFAULT_LABELS);
 });
 
-test('after 7 PM IST: a new order, a no-answer and a restore all open at 9 AM the next day', () => {
+test('after 6 PM IST: a new order, a no-answer and a restore all open at 9 AM the next day', () => {
   const { deferAfterHours } = require('../src/lib/afterHours');
   const order8pm = { orderId: 1, createdAt: new Date('2026-10-18T14:30:00Z') }; // 8:00 PM IST
   const nextMorning = new Date('2026-10-19T03:30:00Z').getTime(); // 9:00 AM IST
   assert.equal(D.initialState(order8pm, { ...D.DEFAULT_CONFIG, confirmHours: [0, 2, 4] }, order8pm.createdAt).dueAt.getTime(), nextMorning);
+  // an order placed at 6:10 PM with a 30-minute first follow-up is not due that evening: it opens at 9 AM next day, so it is not overdue next morning
+  const order610 = { orderId: 4, createdAt: new Date('2026-10-18T12:40:00Z') };
+  assert.equal(D.initialState(order610, { ...D.DEFAULT_CONFIG, confirmHours: [0.5, 2, 4] }, order610.createdAt).dueAt.getTime(), nextMorning);
   const order2pm = { orderId: 2, createdAt: new Date('2026-10-18T08:30:00Z') };
   assert.equal(D.initialState(order2pm, D.DEFAULT_CONFIG, order2pm.createdAt).dueAt.getTime(), order2pm.createdAt.getTime());
   const six = new Date('2026-10-18T13:00:00Z'); // 6:30 PM IST, +2 h = 8:30 PM IST
   const doc = { orderId: 3, stage: 'confirm', fuNo: 1, dueAt: six, log: [] };
   const r = D.transition(doc, 'dnp', { whatsappShared: true }, { ...D.DEFAULT_CONFIG, confirmHours: [0, 2, 4] }, undefined, {}, six);
   assert.equal(r.set.dueAt.getTime(), nextMorning);
-  assert.equal(deferAfterHours(new Date('2026-10-18T13:29:00Z')).getTime(), new Date('2026-10-18T13:29:00Z').getTime()); // 6:59 PM stays
-  assert.equal(deferAfterHours(new Date('2026-10-18T13:30:00Z')).getTime(), nextMorning); // 7:00 PM moves
+  assert.equal(deferAfterHours(new Date('2026-10-18T12:29:00Z')).getTime(), new Date('2026-10-18T12:29:00Z').getTime()); // 5:59 PM stays
+  assert.equal(deferAfterHours(new Date('2026-10-18T12:30:00Z')).getTime(), nextMorning); // 6:00 PM moves
 });

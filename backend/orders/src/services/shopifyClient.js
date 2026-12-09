@@ -206,9 +206,41 @@ async function setOrderNote(gid, note) {
   return { ok: true };
 }
 
+// Cancel an order in Shopify itself (orderCancel, needs write_orders). Shopify cannot UNdo a cancel. The customer is not e-mailed and no refund is issued here
+// (callers skip paid orders). Shopify runs it as a background job: userErrors come back at once, the cancel itself a moment later.
+// -> { ok: true, already?: true }. Throws ShopifyError.
+const ORDER_CANCEL = `mutation($id: ID!, $note: String) { orderCancel(orderId: $id, reason: OTHER, restock: true, notifyCustomer: false, staffNote: $note) { job { id done } orderCancelUserErrors { field message code } userErrors { field message } } }`;
+async function cancelOrder(gid, { note = '' } = {}) {
+  const r = await graphql(ORDER_CANCEL, { id: gid, note: String(note || '').slice(0, 250) });
+  const res = r && r.orderCancel;
+  const errs = [...((res && res.orderCancelUserErrors) || []), ...((res && res.userErrors) || [])];
+  if (errs.length) {
+    const msg = errs.map((e) => e.message).join('; ');
+    if (/already.*cancel|cancel.*already/i.test(msg)) return { ok: true, already: true };
+    throw new ShopifyError(`Shopify did not cancel the order: ${msg}`);
+  }
+  return { ok: true };
+}
+
+// Fulfil an order with tracking (used to bring Shopify in line with a shipped / delivered Shiprocket order). Needs write_fulfillments / write_orders.
+const FULFIL_ORDERS = `query($id: ID!) { order(id: $id) { fulfillmentOrders(first: 10) { nodes { id status } } } }`;
+const FULFIL_CREATE = `mutation($f: FulfillmentV2Input!) { fulfillmentCreateV2(fulfillment: $f) { fulfillment { id status } userErrors { field message } } }`;
+async function fulfilOrder(gid, { number = '', company = '' } = {}) {
+  const q = await graphql(FULFIL_ORDERS, { id: gid });
+  const open = (((q && q.order && q.order.fulfillmentOrders) || {}).nodes || []).filter((n) => n.status === 'OPEN' || n.status === 'IN_PROGRESS');
+  if (!open.length) return { ok: true, already: true };
+  const f = { notifyCustomer: false, lineItemsByFulfillmentOrder: open.map((n) => ({ fulfillmentOrderId: n.id })) };
+  if (number) f.trackingInfo = { number: String(number), company: String(company || '') };
+  const r = await graphql(FULFIL_CREATE, { f });
+  const res = r && r.fulfillmentCreateV2;
+  const err = res && res.userErrors && res.userErrors.length ? res.userErrors.map((e) => e.message).join('; ') : '';
+  if (err) throw new ShopifyError(`Shopify did not fulfil the order: ${err}`);
+  return { ok: true };
+}
+
 async function ping() {
   const data = await graphql('{ shop { name myshopifyDomain currencyCode } }');
   return { shop: data.shop, scopes: scopes() };
 }
 
-module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, recordManualPayment, getPayState, setOrderNote, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };
+module.exports = { ShopifyError, isConfigured, getToken, setTokenProvider, graphql, setTeamTag, cancelOrder, fulfilOrder, recordManualPayment, getPayState, setOrderNote, pullOrders, fetchByNumber, latestOrder, ping, scopes, _reset: () => { tok = { token: null, expiresAt: 0, scope: '' }; nextOkAt = 0; force401 = false; lastScope = ''; provider = null; } };
