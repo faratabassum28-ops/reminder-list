@@ -13,15 +13,18 @@ const require = createRequire(import.meta.url);
 const live = process.argv.includes("--live");
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > -1 ? Number(process.argv[i + 1]) || d : d; };
 const days = arg("--days", 7); const limit = arg("--limit", 0);
+const oi = process.argv.indexOf("--only"); const only = oi > -1 ? String(process.argv[oi + 1] || "").split(",").map((x) => Number(x.trim().replace("#", ""))).filter((n) => Number.isInteger(n) && n > 0) : [];
+if (oi > -1 && !only.length) { console.error("--only needs order numbers, e.g.  --only 3427  or  --only 3427,3446"); process.exit(1); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 await mongoose.connect(process.env.MONGO_URI);
 const { DeskOrder, ShopifyOrder } = require("./orders/src/models");
 const svc = require("./orders/src/services/deskService");
 const SR = require("./orders/src/services/shiprocketClient");
+require("./orders/src/services/shopifyAuth"); // registers the stored "Connect Shopify" token, same as the live server (without it the script only tries the client-credentials login, which fails for stores outside the Dev Dashboard organization)
 
 const since = new Date(Date.now() - days * 864e5);
-let q = DeskOrder.find({ stage: "cancelled", "cancel.at": { $gte: since } }).select("orderId cancel rtoRisk").sort({ "cancel.at": 1 }).lean();
+let q = DeskOrder.find({ stage: "cancelled", "cancel.at": { $gte: since }, ...(only.length ? { orderId: { $in: only } } : {}) }).select("orderId cancel rtoRisk").sort({ "cancel.at": 1 }).lean();
 if (limit) q = q.limit(limit);
 const orders = await q;
 console.log(`${live ? "LIVE" : "DRY RUN"}: ${orders.length} order(s) cancelled in the last ${days} days\n`);

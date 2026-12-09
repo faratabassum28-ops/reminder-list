@@ -23,6 +23,7 @@ await mongoose.connect(process.env.MONGO_URI);
 const { DeskOrder } = require("./orders/src/models");
 const SR = require("./orders/src/services/shiprocketClient");
 const SC = require("./orders/src/services/shopifyClient");
+require("./orders/src/services/shopifyAuth"); // registers the stored "Connect Shopify" token, same as the live server (without it the script only tries the client-credentials login, which fails for stores outside the Dev Dashboard organization)
 if (!SR.isConfigured()) { console.error("Shiprocket is not set up (SHIPROCKET_EMAIL / SHIPROCKET_PASSWORD)."); process.exit(1); }
 if (!SC.isConfigured()) { console.error("Shopify is not set up (SHOPIFY_SHOP / SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET)."); process.exit(1); }
 
