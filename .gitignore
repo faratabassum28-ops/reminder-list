@@ -26,3 +26,7 @@ Thumbs.db
 
 backend/.env
 .env
+
+backend/*.csv
+backend/*.txt
+backend/move-back-backup-*.json
