@@ -113,6 +113,17 @@ router.post('/orders/:orderId/partial', need('confirmation'), takeFile('screensh
 }));
 
 // Admin: send every partial-paid order (and any whose last try failed) to Shopify as "paid X, Y remaining". Safe to press again.
+// Cancelled-orders sweep (last N days): low-risk orders back to Dispatch, the rest cancelled in Shiprocket + Shopify. A dry run answers at once with the full list;
+// a live run takes about a second per order, so it carries on in the background and posts its summary to Slack when it is done.
+router.post('/recancel-sweep', adminOnly, wrap(async (req, res) => {
+  const sweep = require('../services/recancelSweep');
+  const b = req.body || {};
+  const opts = { live: b.live === true, days: Number(b.days) || 7 };
+  if (sweep.isRunning()) throw httpErr(409, 'A sweep is already running');
+  if (!opts.live) return res.json(await sweep.run(opts));
+  sweep.runAndReport(opts);
+  res.status(202).json({ started: true, note: 'Running in the background. The summary is posted to Slack when it finishes.' });
+}));
 router.post('/partials/sync-shopify', adminOnly, wrap(async (req, res) => res.json(await svc.syncPartialsToShopify({ limit: 2000 }))));
 router.post('/orders/:orderId/partial/sync-shiprocket', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
 router.post('/orders/:orderId/partial/sync-shopify', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));

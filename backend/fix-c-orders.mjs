@@ -30,9 +30,12 @@ if (!SC.isConfigured()) { console.error("Shopify is not set up (SHOPIFY_SHOP / S
 const raw = await SR.recentOrders(pages * 100, { fresh: true, pages });
 let list = raw.filter((o) => /^#?\d+\s*-\s*C\d{0,2}$/i.test(String(o.channel_order_id || "").trim()));
 console.log(`${live ? "LIVE" : "DRY RUN"}: read ${raw.length} Shiprocket orders, ${list.length} carry a -C\n`);
+const oi = process.argv.indexOf("--only"); const only = oi > -1 ? String(process.argv[oi + 1] || "").split(",").map((x) => Number(x.trim().replace("#", ""))).filter((n) => Number.isInteger(n) && n > 0) : [];
+if (oi > -1 && !only.length) { console.error("--only needs order numbers, e.g.  --only 3771  or  --only 3771,3786"); process.exit(1); }
+if (only.length) list = list.filter((o) => only.includes(Number(String(o.channel_order_id || "").match(/\d+/)[0])));
 if (limit) list = list.slice(0, limit);
 
-const bucket = (s) => /cancel/i.test(s) ? "cancelled" : /(rto|return)/i.test(s) ? "rto" : /(deliver|transit|shipped|picked|out for)/i.test(s) ? "shipped" : "early";
+const bucket = (s) => /cancel/i.test(s) ? "cancelled" : /(rto|return)/i.test(s) ? "rto" : /out for pickup/i.test(s) ? "early" : /(deliver|transit|shipped|picked|out for)/i.test(s) ? "shipped" : "early"; // "OUT FOR PICKUP" = the courier has not collected it yet, so Shopify is NOT fulfilled for it
 const tally = {}; const rename = [];
 for (const o of list) {
   const info = SR.simple(o);
@@ -42,14 +45,15 @@ for (const o of list) {
   rename.push(`${name} -> ${base}`);
   try {
     const twin = await DeskOrder.findOne({ orderId: { $gte: 10000000 }, replacementOf: base }).select("orderId").lean();
-    if (twin) { console.log(`${row}  | skip: this is the partial-payment balance order of #${base}`); tally.partial_flow = (tally.partial_flow || 0) + 1; continue; }
+    if (twin) { rename.pop(); console.log(`${row}  | skip: this is the partial-payment balance order of #${base}`); tally.partial_flow = (tally.partial_flow || 0) + 1; continue; }
     const so = await SC.fetchByNumber(base);
     if (!so) { console.log(`${row}  | Shopify has no #${base}`); tally.no_shopify = (tally.no_shopify || 0) + 1; continue; }
     const paid = /^(PAID|PARTIALLY_PAID|PARTIALLY_REFUNDED)$/i.test(String(so.displayFinancialStatus || ""));
     const ful = String(so.displayFulfillmentStatus || "");
     let todo = "none"; let go = null;
-    if (kind === "cancelled") { if (so.cancelledAt) todo = "already cancelled"; else if (paid) todo = "MANUAL: paid, refund by hand"; else { todo = "cancel in Shopify"; go = () => SC.cancelOrder(so.id, { note: `Cancelled in Shiprocket (${name})` }); } }
+    if (kind === "cancelled") { if (so.cancelledAt) todo = "already cancelled"; else if (paid) todo = "MANUAL: paid, refund by hand"; else if (/^FULFILLED$/i.test(ful)) todo = "MANUAL: Shopify order is already fulfilled, check Shiprocket for the real shipment before cancelling"; else { todo = "cancel in Shopify"; go = () => SC.cancelOrder(so.id, { note: `Cancelled in Shiprocket (${name})` }); } }
     else if (kind === "shipped") { if (so.cancelledAt) todo = "MANUAL: Shopify order is cancelled but Shiprocket shipped it"; else if (/^FULFILLED$/i.test(ful)) todo = "already fulfilled"; else { todo = "fulfil in Shopify"; go = () => SC.fulfilOrder(so.id, { number: info.awb, company: info.courier }); } }
+    else if (kind === "early" && so.cancelledAt) todo = "MANUAL: Shopify order is cancelled but Shiprocket is still active, cancel it / stop the pickup in Shiprocket";
     else if (kind === "rto") { if ((so.tags || []).includes("shiprocket-rto")) todo = "already tagged"; else { todo = "tag shiprocket-rto"; go = () => SC.setTeamTag(so.id, "shiprocket-rto", []); } }
     console.log(`${row}  | Shopify: ${so.displayFinancialStatus}/${ful || "?"}${so.cancelledAt ? "/cancelled" : ""}  | ${todo}`);
     if (live && go) { await go(); console.log("        done"); await sleep(400); }
@@ -58,5 +62,6 @@ for (const o of list) {
 }
 console.log("\nSummary:", tally);
 console.log(`\nTo rename in Shiprocket (remove the -C): ${rename.length}\n${rename.join("\n")}`);
+{ const fs = require("fs"); fs.writeFileSync("c-rename-list.csv", "shiprocket_name,rename_to\n" + rename.map((r) => r.replace(" -> ", ",")).join("\n") + "\n"); console.log(`(partial-payment orders left out; list saved to c-rename-list.csv)`); }
 if (!live) console.log("\nNothing was changed. Run again with --live to update Shopify.");
 process.exit(0);
