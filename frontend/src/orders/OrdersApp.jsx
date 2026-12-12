@@ -181,9 +181,7 @@ function Shell({ user }) {
   const { pathname } = useLocation();
   // The menu folds away as soon as you pick something, to give the page the whole screen; the ☰ button brings it back.
   const [collapsed, setCollapsed] = useState(false);
-  // Order Analytics opens in its LIGHT look. (Its own switch; the hub's theme does not change it.)
-  const [theme, setTheme] = useState(() => (localStorage.getItem("oa-theme") === "dark" ? "dark" : "light"));
-  useEffect(() => { localStorage.setItem("oa-theme", theme); }, [theme]);
+  // Order Analytics is LIGHT only (no dark theme). The hub's theme does not change it.
   const badges = useBadges();
   useEffect(() => { const t = setTimeout(warmPages, 1500); return () => clearTimeout(t); }, []);
   const onCompare = pathname === O + "/compare"; // the Compare tab is a full-width page: no side menu
@@ -197,7 +195,7 @@ function Shell({ user }) {
   const toApps = (e) => { e.preventDefault(); sessionStorage.removeItem("hubChosen"); navigate("/hub"); };
 
   return (
-    <div className="oa-scope" data-oa-theme={theme}>
+    <div className="oa-scope" data-oa-theme="light">
       <BrandTabs showCompare={isAdmin(user)} />
       <div className={"shell" + (collapsed ? " collapsed" : "")} style={onCompare ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
         {onCompare ? null : collapsed ? (
@@ -232,7 +230,6 @@ function Shell({ user }) {
             <div className="oa-foot">
               <div className="sync-note">Signed in as <b>{user.name}</b> · {roleText}</div>
               {switchApp && <a href="#apps" onClick={toApps}>← All apps</a>}
-              <a href="#theme" onClick={(e) => { e.preventDefault(); setTheme(theme === "dark" ? "light" : "dark"); }}>{theme === "dark" ? "Light theme" : "Dark theme"}</a>
               <a href="#out" onClick={(e) => { e.preventDefault(); logout(); }}>Sign out</a>
             </div>
           </nav>
