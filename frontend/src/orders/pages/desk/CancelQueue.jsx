@@ -9,22 +9,29 @@ import { Empty, OrderDrawer, PayTag, UpdateStatusSheet, useClock, useDebounced, 
 
 // Cancel Queue: orders that sat in Pending for 48 hours (or got no answer on the last Pending follow-up) without the team confirming or cancelling them.
 // Nothing here is cancelled by the system. Each order needs a final decision from the team, through the same Update status form as everywhere else.
-function CqCard({ o, canAct, onChoose, onOpen }) {
+const waited = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 48) return `${h} h`; return `${Math.floor(h / 24)} d`; };
+
+function CqCard({ o, canAct, now, offset, onChoose, onOpen }) {
   const cq = o.cancelQueue || {};
+  const since = cq.at ? waited(now + offset - new Date(cq.at).getTime()) : null;
+  const meta = [cq.fromFu ? `From ${cq.fromFu}` : null, o.dnpCount ? `${o.dnpCount} unanswered ${o.dnpCount === 1 ? 'call' : 'calls'}` : null, cq.at ? `Since ${fmtWhen(cq.at)}` : null].filter(Boolean);
   return (
-    <article className="sd-card dispatch dq-card held" aria-label={`${o.orderName}, cancel queue`}>
-      <header>
-        <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
-        <span className="sd-due now" title={cq.at ? `In this queue since ${fmtWhen(cq.at)}` : ''}>Needs decision</span>
+    <article className="cq-card" aria-label={`${o.orderName}, cancel queue`}>
+      <header className="cq-head">
+        <div className="cq-id"><button className="cq-link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+        {since && <span className="cq-wait" title="Time in this queue">Waiting {since}</span>}
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
-      <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
-      {cq.at && <div className="dq-note"><b>Waiting since</b><span className="muted"> {fmtWhen(cq.at)}{cq.fromFu ? ` · from ${cq.fromFu}` : ''}{o.dnpCount ? ` · ${o.dnpCount} unanswered ${o.dnpCount === 1 ? 'call' : 'calls'}` : ''}</span></div>}
-      {o.lastAction && <div className="dq-note"><b>Last action</b><span className="muted"> {o.lastAction.label}</span></div>}
+      <div className="cq-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
+      <div className="cq-line"><span className="cq-amt">{inr(o.total)}</span><span className="cq-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
+      {meta.length > 0 && <div className="cq-meta">{meta.map((m) => <span key={m}>{m}</span>)}</div>}
+      {o.lastAction && <p className="cq-last" title={o.lastAction.label}>{o.lastAction.label}</p>}
       {canAct && (
         <>
-          {o.wa && <div className="dq-row dq-actions"><a className="btn ghost" href={o.wa} target="_blank" rel="noopener noreferrer">WhatsApp</a>{o.phone && <a className="btn ghost" href={`tel:${o.phone}`}>☎ Call</a>}</div>}
-          <div className="dq-row dq-actions">
+          <div className="cq-contact">
+            {o.wa && <a className="btn ghost" href={o.wa} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
+            {o.phone && <a className="btn ghost" href={`tel:${o.phone}`}>☎ Call</a>}
+          </div>
+          <div className="cq-actions">
             <button className="btn good" onClick={() => onChoose(o, 'confirm')}>Confirmed</button>
             <button className="btn ghost" onClick={() => onChoose(o, 'partial_paid')}>Partial paid</button>
             <button className="btn ghost dq-cancel" onClick={() => onChoose(o, 'cancel')}>Cancel</button>
@@ -70,7 +77,7 @@ export default function CancelQueue() {
         {data && (
           items.length === 0
             ? <Empty title="Nothing to decide">{q ? 'No orders match this.' : `Orders arrive here ${hours} hours after they move to ${L('tabPending')} if nobody has confirmed or cancelled them.`}</Empty>
-            : <div className="dq-cards">{items.map((o) => <CqCard key={o.orderId} o={o} canAct={actor} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} />)}</div>
+            : <div className="cq-grid">{items.map((o) => <CqCard key={o.orderId} o={o} canAct={actor} now={now} offset={offset} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} />)}</div>
         )}
       </Loading>
       {sheet && <UpdateStatusSheet order={sheet.order} start={sheet.start} conf={conf} now={now} offset={offset} show={show} onClose={() => setSheet(null)} onDone={done} />}

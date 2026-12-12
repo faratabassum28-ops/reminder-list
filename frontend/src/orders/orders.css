@@ -1735,3 +1735,37 @@
 .oa-scope[data-oa-theme="dark"] select, .oa-scope[data-oa-theme="dark"] input[type=text], .oa-scope[data-oa-theme="dark"] input[type=date], .oa-scope[data-oa-theme="dark"] input[type=password], .oa-scope[data-oa-theme="dark"] input[type=search], .oa-scope[data-oa-theme="dark"] input[type=number], .oa-scope[data-oa-theme="dark"] textarea { background: #0f1218; }
 .oa-scope[data-oa-theme="dark"] select:focus, .oa-scope[data-oa-theme="dark"] input:focus, .oa-scope[data-oa-theme="dark"] textarea:focus { box-shadow: 0 0 0 3px rgba(52, 211, 153, .18); }
 .oa-scope[data-oa-theme="dark"] .inv-tabs { background: rgba(16, 19, 26, .94); }
+
+
+/* ---- Cancel Queue: a grid of compact decision cards (works in light and dark) ---- */
+.oa-scope .cq-stats {grid-template-columns: repeat(auto-fit, minmax(200px, 250px)); margin-bottom: 12px;}
+.oa-scope .cq-grid {display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; align-items: start;}
+.oa-scope .cq-card {background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--warn); border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0;}
+.oa-scope .cq-head {display: flex; align-items: center; justify-content: space-between; gap: 8px;}
+.oa-scope .cq-id {display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;}
+.oa-scope .cq-link {border: 1px solid var(--line); background: var(--line-2); color: var(--ink); font: inherit; font-size: 13px; font-weight: 800; border-radius: 8px; padding: 2px 9px; cursor: pointer;}
+.oa-scope .cq-link::after {content: " ↗"; font-size: 11px; opacity: .6;}
+.oa-scope .cq-link:hover {background: var(--accent-soft); color: var(--accent); border-color: var(--accent);}
+.oa-scope .cq-wait {font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 99px; background: var(--fu2-bg); color: var(--warn); white-space: nowrap;}
+.oa-scope .cq-who {font-size: 15px;}
+.oa-scope .cq-line {display: flex; align-items: baseline; gap: 10px; min-width: 0;}
+.oa-scope .cq-amt {font-size: 16px; font-weight: 800; white-space: nowrap;}
+.oa-scope .cq-items {color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;}
+.oa-scope .cq-meta {display: flex; flex-wrap: wrap; gap: 4px 0; font-size: 12px; color: var(--ink-3);}
+.oa-scope .cq-meta span + span::before {content: "·"; margin: 0 7px; opacity: .6;}
+.oa-scope .cq-last {margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-left: 10px; border-left: 2px solid var(--line);}
+.oa-scope .cq-contact {display: flex; gap: 8px; flex-wrap: wrap;}
+.oa-scope .cq-contact .btn {min-height: 30px; padding: 4px 12px; font-size: 12.5px; font-weight: 600;}
+.oa-scope .cq-actions {display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line-2);}
+.oa-scope .cq-actions .btn {min-height: 38px; padding: 6px 8px; font-size: 13px; font-weight: 700; white-space: nowrap;}
+.oa-scope .cq-actions .dq-cancel {color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent);}
+.oa-scope .cq-actions .dq-cancel:hover {background: color-mix(in srgb, var(--bad) 12%, transparent);}
+.oa-scope[data-oa-theme="dark"] .cq-card {background: var(--surface-2); box-shadow: 0 1px 2px rgba(0, 0, 0, .35); border-top-color: rgba(251, 191, 36, .75);}
+.oa-scope[data-oa-theme="dark"] .cq-card:hover {border-color: #353c4b;}
+.oa-scope[data-oa-theme="dark"] .cq-link {background: rgba(255, 255, 255, .06); color: #e8eef7;}
+.oa-scope[data-oa-theme="dark"] .cq-link:hover {background: var(--accent-soft); color: #6ee7b7; border-color: rgba(52, 211, 153, .35);}
+.oa-scope[data-oa-theme="dark"] .cq-wait {background: rgba(251, 191, 36, .12); color: #fcd34d;}
+.oa-scope[data-oa-theme="dark"] .cq-who b, .oa-scope[data-oa-theme="dark"] .cq-amt {color: #fff;}
+.oa-scope[data-oa-theme="dark"] .cq-actions .dq-cancel {color: #fca5a5; border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .07);}
+.oa-scope[data-oa-theme="dark"] .cq-actions .dq-cancel:hover {background: rgba(248, 113, 113, .15);}
+@media (max-width: 520px) {.oa-scope .cq-grid {grid-template-columns: minmax(0, 1fr);}}
