@@ -1769,3 +1769,209 @@
 .oa-scope[data-oa-theme="dark"] .cq-actions .dq-cancel {color: #fca5a5; border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .07);}
 .oa-scope[data-oa-theme="dark"] .cq-actions .dq-cancel:hover {background: rgba(248, 113, 113, .15);}
 @media (max-width: 520px) {.oa-scope .cq-grid {grid-template-columns: minmax(0, 1fr);}}
+
+
+/* =====================================================================================================================
+   DARK THEME v3 — graphite, quiet, no yellow.
+   Rules: neutral graphite surfaces; ONE accent (emerald) used only for "you are here", the main button, focus and ticks;
+   every status is a soft outlined tint, never a solid block; the old yellow / amber / orange is replaced by calm steel-blue
+   (change --attn below to recolour every "needs attention / waiting / on hold" item at once). Light theme is untouched.
+   Loaded last, so it wins over everything above.
+   ===================================================================================================================== */
+.oa-scope[data-oa-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e9ebef; --ink-2: #aab1bc; --ink-3: #7b838f; --ink-solid: #262b33;
+  --paper: #0e1013; --surface: #14171b; --surface-2: #181b20; --surface-3: #1f232a;
+  --line: #262a31; --line-2: #1d2026; --glow: transparent;
+  --accent: #3fcf9b; --accent-soft: rgba(63, 207, 155, .12);
+  --attn: #8db3e6; --attn-ink: #b9d0f1; --attn-bg: rgba(141, 179, 230, .11); --attn-line: rgba(141, 179, 230, .30);
+  --good: #3fcf9b; --bad: #f0736d; --warn: var(--attn);
+  --cod: var(--attn); --partial: #a99af0; --prepaid: #3fcf9b;
+  --sla-green: #3fcf9b; --sla-amber: var(--attn); --sla-red: #f0736d;
+  --sla-green-bg: rgba(63, 207, 155, .11); --sla-amber-bg: var(--attn-bg); --sla-red-bg: rgba(240, 115, 109, .12);
+  --fu1: #62bfcc; --fu2: #8fa3f0; --fu3: #e58a9a; --pend: #a99af0; --disp: #3fcf9b; --done: #8fa3f0; --cancel: #f0736d;
+  --fu1-bg: rgba(98, 191, 204, .11); --fu2-bg: rgba(143, 163, 240, .12); --fu3-bg: rgba(229, 138, 154, .12);
+  --pend-bg: rgba(169, 154, 240, .12); --disp-bg: rgba(63, 207, 155, .11); --done-bg: rgba(143, 163, 240, .12); --cancel-bg: rgba(240, 115, 109, .12);
+  background: var(--paper);
+}
+.oa-scope[data-oa-theme="dark"] ::selection { background: rgba(63, 207, 155, .28); color: #fff; }
+.oa-scope[data-oa-theme="dark"] { scrollbar-color: #2f343d transparent; }
+.oa-scope[data-oa-theme="dark"] ::-webkit-scrollbar-thumb { background: #2f343d; }
+.oa-scope[data-oa-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #3d434e; }
+
+/* ---- links: neutral by default (they were ALL green before, which is why every tab looked green) ---- */
+.oa-scope[data-oa-theme="dark"] a { color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] a:hover { color: #fff; }
+
+/* ---- frame ---- */
+.oa-scope[data-oa-theme="dark"] .side { background: #101216; border-right: 1px solid var(--line); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .side a { color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .side a:hover { background: rgba(255, 255, 255, .05); color: #fff; }
+.oa-scope[data-oa-theme="dark"] .side a.active { background: rgba(255, 255, 255, .07); color: #fff; }
+.oa-scope[data-oa-theme="dark"] .side a.active::before { background: var(--accent); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .side a.sub { border-left-color: var(--line); }
+.oa-scope[data-oa-theme="dark"] .side a.sub.active { background: transparent; color: #fff; border-left-color: var(--accent); }
+.oa-scope[data-oa-theme="dark"] .nav-badge { background: rgba(255, 255, 255, .08); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .nav-badge.bad { background: rgba(240, 115, 109, .16); color: #f4a19c; box-shadow: 0 0 0 1px rgba(240, 115, 109, .28) inset; }
+.oa-scope[data-oa-theme="dark"] .topbar { background: rgba(14, 16, 19, .88); border-bottom: 1px solid var(--line); }
+.oa-scope[data-oa-theme="dark"] .oa-brandbar { background: #101216; border-bottom-color: var(--line); }
+.oa-scope[data-oa-theme="dark"] .oa-brandtab { color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .oa-brandtab:hover { background: rgba(255, 255, 255, .05); color: var(--ink); }
+.oa-scope[data-oa-theme="dark"] .oa-brandtab.on { background: var(--paper); color: #fff; border-color: var(--line); box-shadow: inset 0 2px 0 var(--accent); }
+.oa-scope[data-oa-theme="dark"] .staff-tabs a { color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .staff-tabs a.active { color: #fff; background: rgba(255, 255, 255, .05); box-shadow: inset 0 3px 0 var(--accent); }
+
+/* ---- desk tabs: Confirm Queue / Pending / Cancel / Partial-Pay / Dispatch / On hold ... all quiet; only the open one is bright ---- */
+.oa-scope[data-oa-theme="dark"] .sd-tabs { border-bottom-color: var(--line); }
+.oa-scope[data-oa-theme="dark"] .sd-tabs a { color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .sd-tabs a:hover { color: var(--ink); background: rgba(255, 255, 255, .04); }
+.oa-scope[data-oa-theme="dark"] .sd-tabs a.on { color: #fff; border-bottom-color: var(--accent); }
+.oa-scope[data-oa-theme="dark"] .sd-count { background: rgba(255, 255, 255, .07); color: var(--ink-2); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-tabs a.on .sd-count { background: rgba(255, 255, 255, .12); color: #fff; }
+/* "needs a look" count: a small red dot, not a red pill (four red pills in a row were shouting) */
+.oa-scope[data-oa-theme="dark"] .sd-count.hot, .oa-scope[data-oa-theme="dark"] .dq-steps .dq-step .sd-count.hot, .oa-scope[data-oa-theme="dark"] .dq-steps .dq-step.on .sd-count.hot { background: rgba(255, 255, 255, .07); color: var(--ink); box-shadow: none; display: inline-flex; align-items: center; gap: 6px; }
+.oa-scope[data-oa-theme="dark"] .sd-count.hot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #f0736d; flex: none; }
+.oa-scope[data-oa-theme="dark"] .sd-tabs a.on .sd-count.hot { background: rgba(255, 255, 255, .12); color: #fff; }
+
+/* ---- dispatch steps: the open step is a raised graphite pill, not a solid mint block ---- */
+.oa-scope[data-oa-theme="dark"] .dq-steps { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step { color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step:hover { background: rgba(255, 255, 255, .04); color: var(--ink); }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step.on { background: var(--surface-3); color: #fff; box-shadow: 0 0 0 1px #343a44 inset; }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-num { background: rgba(255, 255, 255, .07); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step.on .dq-num { background: var(--accent); color: #06130d; }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step .sd-count { background: rgba(255, 255, 255, .07); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .dq-steps .dq-step.on .sd-count { background: rgba(255, 255, 255, .12); color: #fff; }
+.oa-scope[data-oa-theme="dark"] .dq-steptext small { color: var(--ink-3); }
+
+/* ---- filter chips (All / Shipway / Shiprocket / No service yet) ---- */
+.oa-scope[data-oa-theme="dark"] .sd-chips button, .oa-scope[data-oa-theme="dark"] .prov-filter button { background: transparent; border-color: var(--line); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .sd-chips button:hover, .oa-scope[data-oa-theme="dark"] .prov-filter button:hover { background: rgba(255, 255, 255, .05); border-color: #3a404b; color: #fff; }
+.oa-scope[data-oa-theme="dark"] .sd-chips button b { background: rgba(255, 255, 255, .07); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .sd-chips button.on, .oa-scope[data-oa-theme="dark"] .prov-filter button.on, .oa-scope[data-oa-theme="dark"] .dq-ptab.on { background: rgba(255, 255, 255, .09); border-color: rgba(255, 255, 255, .24); color: #fff; box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-chips button.on b { background: rgba(255, 255, 255, .14); color: #fff; }
+.oa-scope[data-oa-theme="dark"] .seg button.on { background: var(--surface-3); color: #fff; box-shadow: 0 0 0 1px #343a44 inset; }
+
+/* ---- select-all bar: plain, not a green slab ---- */
+.oa-scope[data-oa-theme="dark"] .dq-selbar { background: var(--surface-2); border: 1px solid var(--line); }
+.oa-scope[data-oa-theme="dark"] .dq-selbar .muted { color: var(--ink-3); }
+
+/* ---- cards ---- */
+.oa-scope[data-oa-theme="dark"] .card, .oa-scope[data-oa-theme="dark"] .sd-stat, .oa-scope[data-oa-theme="dark"] .drop, .oa-scope[data-oa-theme="dark"] .banner, .oa-scope[data-oa-theme="dark"] .tp-detail, .oa-scope[data-oa-theme="dark"] .cs-weights div { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-card, .oa-scope[data-oa-theme="dark"] .dq-card, .oa-scope[data-oa-theme="dark"] .dq-card.sd-card { background: var(--surface-2); border-color: var(--line); box-shadow: none; border-radius: 14px; }
+.oa-scope[data-oa-theme="dark"] .sd-card:hover, .oa-scope[data-oa-theme="dark"] .dq-card:hover, .oa-scope[data-oa-theme="dark"] .dq-card.sd-card:hover { background: #1b1f25; border-color: #333944; box-shadow: none; transform: none; }
+.oa-scope[data-oa-theme="dark"] .dq-card[class*="prov-"] { background: var(--surface-2); border-top: 2px solid color-mix(in srgb, var(--pc, #4a515c) 60%, transparent); }
+.oa-scope[data-oa-theme="dark"] .dq-card.sd-card::before { width: 3px; background: var(--pc, #3a404b); opacity: .9; }
+.oa-scope[data-oa-theme="dark"] .dq-card.sd-card.selected { border-color: rgba(63, 207, 155, .55); box-shadow: 0 0 0 1px rgba(63, 207, 155, .25); }
+/* overdue: a thin red rail and a red due-pill; the card itself stays calm */
+.oa-scope[data-oa-theme="dark"] .sd-card.late, .oa-scope[data-oa-theme="dark"] .dq-card.sd-card.late { background: var(--surface-2); border-color: var(--line); }
+.oa-scope[data-oa-theme="dark"] .dq-card.sd-card.late::before { background: #f0736d; opacity: 1; }
+/* on hold: no tint, no coloured border — a steel rail says "paused" */
+.oa-scope[data-oa-theme="dark"] .dq-card.held, .oa-scope[data-oa-theme="dark"] .dq-card.sd-card.held { background: var(--surface-2); border-color: var(--line); border-left-color: #56627a !important; }
+.oa-scope[data-oa-theme="dark"] .dq-card.sd-card.held::before { background: #56627a; }
+.oa-scope[data-oa-theme="dark"] .dq-holdbox { border-top-color: var(--fu2); }
+.oa-scope[data-oa-theme="dark"] .dq-col { background: rgba(255, 255, 255, .018); border: 1px solid var(--line-2); border-top: 2px solid var(--ink-3); border-radius: 14px; }
+.oa-scope[data-oa-theme="dark"] .dq-col.fu1, .oa-scope[data-oa-theme="dark"] .dq-col.slip { border-top-color: var(--fu1); }
+.oa-scope[data-oa-theme="dark"] .dq-col.fu2 { border-top-color: var(--fu2); }
+.oa-scope[data-oa-theme="dark"] .dq-col.fu3 { border-top-color: var(--fu3); }
+.oa-scope[data-oa-theme="dark"] .dq-col.pend, .oa-scope[data-oa-theme="dark"] .dq-col.packed { border-top-color: var(--pend); }
+.oa-scope[data-oa-theme="dark"] .dq-col.handover { border-top-color: var(--disp); }
+.oa-scope[data-oa-theme="dark"] .dq-pboard { background: var(--surface); border-color: var(--line); border-top: 2px solid color-mix(in srgb, var(--pc, #4a515c) 60%, transparent); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .dq-note { background: rgba(255, 255, 255, .035); border: 1px solid var(--line-2); color: var(--ink); }
+.oa-scope[data-oa-theme="dark"] .dq-note .muted { color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .sd-who b, .oa-scope[data-oa-theme="dark"] .sd-amt { color: #fff; }
+.oa-scope[data-oa-theme="dark"] .sd-items, .oa-scope[data-oa-theme="dark"] .sd-card .sd-foot { color: var(--ink-3); }
+
+/* order number pill */
+.oa-scope[data-oa-theme="dark"] .sd-card .sd-id .link, .oa-scope[data-oa-theme="dark"] .cq-link { background: rgba(255, 255, 255, .06); color: #e9ebef; border: 1px solid var(--line); }
+.oa-scope[data-oa-theme="dark"] .sd-card .sd-id .link:hover, .oa-scope[data-oa-theme="dark"] .cq-link:hover { background: rgba(255, 255, 255, .11); color: #fff; border-color: #3a404b; }
+
+/* ---- tags: outlined, transparent, one hue each. Prepaid green, COD steel, Partial violet, RTO low is plain, RTO high red ---- */
+.oa-scope[data-oa-theme="dark"] .sd-pay { background: transparent; font-weight: 700; }
+.oa-scope[data-oa-theme="dark"] .sd-pay.cod { background: var(--attn-bg); border-color: var(--attn-line); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .sd-pay.paid { background: rgba(63, 207, 155, .09); border-color: rgba(63, 207, 155, .28); color: #7fe0bd; }
+.oa-scope[data-oa-theme="dark"] .sd-pay.part { background: var(--pend-bg); border-color: rgba(169, 154, 240, .32); color: #c7bdf6; }
+.oa-scope[data-oa-theme="dark"] .sd-pay.rto-low { background: transparent; border-color: var(--line); color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .sd-pay.rto-high { background: rgba(240, 115, 109, .11); border-color: rgba(240, 115, 109, .36); color: #f4a19c; }
+.oa-scope[data-oa-theme="dark"] .prov-tag, .oa-scope[data-oa-theme="dark"] .prov-tag.shipway, .oa-scope[data-oa-theme="dark"] .prov-tag.shiprocket { background: transparent; border-color: var(--line); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .sd-collect.cod, .oa-scope[data-oa-theme="dark"] .sd-collect-tag, .oa-scope[data-oa-theme="dark"] .sd-assign.none { background: var(--attn-bg); color: var(--attn-ink); border-color: var(--attn-line); }
+.oa-scope[data-oa-theme="dark"] .sd-collect.paid { background: rgba(63, 207, 155, .09); color: #7fe0bd; }
+.oa-scope[data-oa-theme="dark"] .sd-due, .oa-scope[data-oa-theme="dark"] .sd-due.wait, .oa-scope[data-oa-theme="dark"] .dq-card .sd-due.wait { background: rgba(255, 255, 255, .06); color: var(--ink-2); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-due.now, .oa-scope[data-oa-theme="dark"] .dq-card .sd-due.now { background: var(--attn-bg); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .sd-due.late, .oa-scope[data-oa-theme="dark"] .dq-card .sd-due.late { background: rgba(240, 115, 109, .13); color: #f4a19c; box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .dq-when.asg, .oa-scope[data-oa-theme="dark"] .sd-assign.auto { background: rgba(255, 255, 255, .06); color: var(--ink-2); border-color: transparent; }
+.oa-scope[data-oa-theme="dark"] .sd-assign.manual, .oa-scope[data-oa-theme="dark"] .sd-assign.mine { background: var(--pend-bg); color: #c7bdf6; }
+.oa-scope[data-oa-theme="dark"] .sd-preview { background: rgba(255, 255, 255, .04); color: var(--ink-2); border: 1px solid var(--line); }
+.oa-scope[data-oa-theme="dark"] .dq-card .ship-line.ok { background: rgba(63, 207, 155, .07); }
+.oa-scope[data-oa-theme="dark"] .dq-card .ship-line.wait { background: var(--attn-bg); }
+.oa-scope[data-oa-theme="dark"] .dq-card .ship-line.bad { background: rgba(240, 115, 109, .09); }
+
+/* ---- everything that used to be yellow / amber / orange ---- */
+.oa-scope[data-oa-theme="dark"] .banner.warn, .oa-scope[data-oa-theme="dark"] .tp-attn div, .oa-scope[data-oa-theme="dark"] .inv-attn button { background: var(--attn-bg); border-color: var(--attn-line); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .banner.err, .oa-scope[data-oa-theme="dark"] .tp-attn div.bad, .oa-scope[data-oa-theme="dark"] .inv-attn button.bad { background: rgba(240, 115, 109, .10); border-color: rgba(240, 115, 109, .32); color: #f4b4af; }
+.oa-scope[data-oa-theme="dark"] .warn-text, .oa-scope[data-oa-theme="dark"] .dq-hold, .oa-scope[data-oa-theme="dark"] .dq-load .un, .oa-scope[data-oa-theme="dark"] .sd-card .sd-foot.warn, .oa-scope[data-oa-theme="dark"] .sd-yn button.on.no, .oa-scope[data-oa-theme="dark"] .sd-stat.warn b { color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .tag.Pending, .oa-scope[data-oa-theme="dark"] .cs-tag.warn, .oa-scope[data-oa-theme="dark"] .tp-grade.fair { background: var(--attn-bg); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .tp-grade.good { background: rgba(63, 207, 155, .11); color: #7fe0bd; }
+.oa-scope[data-oa-theme="dark"] .tp-scorebar i.fair, .oa-scope[data-oa-theme="dark"] .tp-mix .late, .oa-scope[data-oa-theme="dark"] .tp-legend .sw.late { background: var(--attn); }
+.oa-scope[data-oa-theme="dark"] .tp-scorebar i.good { background: #3fcf9b; }
+.oa-scope[data-oa-theme="dark"] .tp-pos.gold { background: rgba(143, 163, 240, .22); color: #cbd5ff; }
+.oa-scope[data-oa-theme="dark"] .tp-pos.silver { background: rgba(255, 255, 255, .14); color: #e3e6ec; }
+.oa-scope[data-oa-theme="dark"] .tp-pos.bronze { background: rgba(255, 255, 255, .07); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-hold:hover:not(:disabled) { background: var(--attn-bg); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .dq-cancel:hover:not(:disabled) { background: rgba(240, 115, 109, .12); color: #f4a19c; }
+.oa-scope[data-oa-theme="dark"] .inv-tabs button.alert:not(.on) b { background: var(--attn-bg); color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .sd-now .hot b, .oa-scope[data-oa-theme="dark"] .tp-now .hot b { color: var(--attn-ink); }
+.oa-scope[data-oa-theme="dark"] .sd-now .bad b, .oa-scope[data-oa-theme="dark"] .tp-now .bad b { color: #f4a19c; }
+.oa-scope[data-oa-theme="dark"] .sd-now, .oa-scope[data-oa-theme="dark"] .tp-now { background: var(--surface-2); border: 1px solid var(--line); }
+.oa-scope[data-oa-theme="dark"] .oa-tl li.warn::before { background: var(--attn); }
+
+/* ---- Order Analytics numbers & tables ---- */
+.oa-scope[data-oa-theme="dark"] .sd-stat::before { height: 2px; background: #323843; opacity: 1; }
+.oa-scope[data-oa-theme="dark"] .sd-stat.good::before { background: #3fcf9b; } .oa-scope[data-oa-theme="dark"] .sd-stat.bad::before { background: #f0736d; }
+.oa-scope[data-oa-theme="dark"] .sd-stat.warn::before { background: var(--attn); } .oa-scope[data-oa-theme="dark"] .sd-stat.violet::before { background: #a99af0; }
+.oa-scope[data-oa-theme="dark"] .sd-stat span { color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+.oa-scope[data-oa-theme="dark"] .sd-stat b { color: #fff; text-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-stat.good b { color: #7fe0bd; text-shadow: none; } .oa-scope[data-oa-theme="dark"] .sd-stat.bad b { color: #f4a19c; text-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .sd-stat.violet b { color: #c7bdf6; text-shadow: none; } .oa-scope[data-oa-theme="dark"] .sd-stat.warn b { text-shadow: none; }
+.oa-scope[data-oa-theme="dark"] table { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] th { background: #171a1f; color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] td { border-bottom-color: var(--line-2); }
+.oa-scope[data-oa-theme="dark"] tbody tr:hover td, .oa-scope[data-oa-theme="dark"] tr.click:hover td { background: rgba(255, 255, 255, .035); }
+.oa-scope[data-oa-theme="dark"] .oa-table tr.open > td { background: rgba(255, 255, 255, .04); }
+.oa-scope[data-oa-theme="dark"] .oa-detail { background: transparent; border-left-color: #3a404b; }
+.oa-scope[data-oa-theme="dark"] .oa-band th { background: #101216; color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .oa-table th.c { background: rgba(98, 191, 204, .06); color: #8fd3dd; box-shadow: 0 -2px 0 rgba(98, 191, 204, .55) inset; }
+.oa-scope[data-oa-theme="dark"] .oa-table th.d { background: rgba(63, 207, 155, .06); color: #7fe0bd; box-shadow: 0 -2px 0 rgba(63, 207, 155, .5) inset; }
+.oa-scope[data-oa-theme="dark"] .oa-table th.s { background: rgba(169, 154, 240, .07); color: #c7bdf6; box-shadow: 0 -2px 0 rgba(169, 154, 240, .55) inset; }
+.oa-scope[data-oa-theme="dark"] .oa-table th.t { background: rgba(255, 255, 255, .04); color: var(--ink-2); box-shadow: 0 -2px 0 #3a404b inset; }
+.oa-scope[data-oa-theme="dark"] .stage .bar, .oa-scope[data-oa-theme="dark"] .tp-scorebar .track { background: #1c2026; }
+.oa-scope[data-oa-theme="dark"] .stage .bar i { background: #3fcf9b; box-shadow: none; opacity: .9; }
+.oa-scope[data-oa-theme="dark"] .chip.good, .oa-scope[data-oa-theme="dark"] .tag.Delivered { background: rgba(63, 207, 155, .11); color: #7fe0bd; }
+.oa-scope[data-oa-theme="dark"] .chip.bad, .oa-scope[data-oa-theme="dark"] .tag.RTO, .oa-scope[data-oa-theme="dark"] .tag.Cancelled { background: rgba(240, 115, 109, .12); color: #f4a19c; }
+.oa-scope[data-oa-theme="dark"] .tag.In { background: var(--done-bg); color: #b4c1f7; }
+
+/* ---- buttons: ONE solid action per area (emerald, flat). Everything else is quiet. ---- */
+.oa-scope[data-oa-theme="dark"] .btn, .oa-scope[data-oa-theme="dark"] .btn.good, .oa-scope[data-oa-theme="dark"] .btn.sd-update { background: #3fcf9b; color: #06130d; border: 0; box-shadow: none; font-weight: 700; }
+.oa-scope[data-oa-theme="dark"] .btn:hover:not(:disabled), .oa-scope[data-oa-theme="dark"] .btn.good:hover:not(:disabled), .oa-scope[data-oa-theme="dark"] .btn.sd-update:hover:not(:disabled) { background: #5adbac; box-shadow: none; transform: none; }
+.oa-scope[data-oa-theme="dark"] .btn.ghost, .oa-scope[data-oa-theme="dark"] .btn.sd-call { background: rgba(255, 255, 255, .05); color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .btn.ghost:hover:not(:disabled), .oa-scope[data-oa-theme="dark"] .btn.sd-call:hover:not(:disabled) { background: rgba(255, 255, 255, .09); border-color: #3a404b; color: #fff; }
+.oa-scope[data-oa-theme="dark"] .btn.sd-call { color: var(--ink); }
+.oa-scope[data-oa-theme="dark"] .btn.dq-cancel, .oa-scope[data-oa-theme="dark"] .btn.ghost.dq-cancel { background: rgba(240, 115, 109, .07); color: #f4a19c; border: 1px solid rgba(240, 115, 109, .32); }
+.oa-scope[data-oa-theme="dark"] .btn.dq-cancel:hover:not(:disabled) { background: rgba(240, 115, 109, .14); }
+.oa-scope[data-oa-theme="dark"] .btn.danger { background: #d9534f; color: #fff; }
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .btn { background: transparent; border: 0; color: var(--ink-3); }
+.oa-scope[data-oa-theme="dark"] .dq-card .dq-actions .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .07); color: #fff; }
+.oa-scope[data-oa-theme="dark"] .dq-done.locked:disabled { background: transparent; color: var(--ink-3); border: 1px dashed #3a404b; }
+
+/* ---- inputs ---- */
+.oa-scope[data-oa-theme="dark"] select, .oa-scope[data-oa-theme="dark"] input[type=text], .oa-scope[data-oa-theme="dark"] input[type=date], .oa-scope[data-oa-theme="dark"] input[type=password], .oa-scope[data-oa-theme="dark"] input[type=search], .oa-scope[data-oa-theme="dark"] input[type=number], .oa-scope[data-oa-theme="dark"] textarea { background: #0f1215; border-color: var(--line); color: var(--ink); }
+.oa-scope[data-oa-theme="dark"] select:hover, .oa-scope[data-oa-theme="dark"] input:hover { border-color: #3a404b; }
+.oa-scope[data-oa-theme="dark"] select:focus, .oa-scope[data-oa-theme="dark"] input:focus, .oa-scope[data-oa-theme="dark"] textarea:focus { border-color: rgba(63, 207, 155, .6); box-shadow: 0 0 0 3px rgba(63, 207, 155, .14); }
+.oa-scope[data-oa-theme="dark"] input::placeholder, .oa-scope[data-oa-theme="dark"] textarea::placeholder { color: #5b626e; }
+.oa-scope[data-oa-theme="dark"] input[type=checkbox], .oa-scope[data-oa-theme="dark"] .dq-pick { accent-color: #3fcf9b; }
+
+/* ---- Cancel queue ---- */
+.oa-scope[data-oa-theme="dark"] .cq-card { background: var(--surface-2); border-top-color: #3a404b; box-shadow: none; }
+.oa-scope[data-oa-theme="dark"] .cq-card:hover { border-color: #333944; }
+.oa-scope[data-oa-theme="dark"] .cq-wait { background: rgba(255, 255, 255, .06); color: var(--ink-2); }
+.oa-scope[data-oa-theme="dark"] .cq-actions .dq-cancel { color: #f4a19c; border-color: rgba(240, 115, 109, .32); background: rgba(240, 115, 109, .07); }
