@@ -57,7 +57,7 @@ test('DNP before the follow-up is due is refused', () => {
   assert.throws(() => D.transition(d, 'dnp', { whatsappShared: 'yes' }, conf, who, {}, new Date(t0.getTime() + H)), /not due yet/);
 });
 
-test('Pending follow-ups are in hours and, like the confirm queue, each one is counted from the previous no-answer; the last DNP auto-cancels', () => {
+test('Pending follow-ups are in hours and, like the confirm queue, each one is counted from the previous no-answer; the last DNP moves the order to the Cancel queue (never auto-cancels)', () => {
   const c = D.normaliseConfig({ pendingHours: [48, 24, 12] }, conf); // gaps, not a running total
   const go = (doc, now) => apply(doc, D.transition(doc, 'dnp', { whatsappShared: 'yes' }, c, who, {}, now));
   let d = { ...D.initialState(order, c, t0), stage: 'confirm', fuNo: 3, dueAt: t0, dnpCount: 2 };
@@ -70,9 +70,26 @@ test('Pending follow-ups are in hours and, like the confirm queue, each one is c
   d = go(d, day2);
   assert.equal(d.fuNo, 3); assert.equal(d.dueAt.getTime(), day2.getTime() + 12 * H);
   d = go(d, new Date(day2.getTime() + 12 * H));
-  assert.equal(d.stage, 'cancelled'); assert.equal(d.cancel.auto, true); assert.equal(d.dnpCount, 6);
-  assert.match(d.cancel.reason, /6 follow-ups/);
-  assert.equal(d.log.at(-1).action, 'auto_cancel');
+  assert.equal(d.stage, 'cancelq'); assert.ok(!d.cancel); assert.equal(d.dnpCount, 6); assert.equal(d.dueAt, null);
+  assert.match(d.log.at(-1).label, /6 follow-ups/);
+  assert.equal(d.log.at(-1).action, 'to_cancelq');
+  // the team must now decide: no more DNP, but confirm / partial paid / cancel all work
+  assert.throws(() => D.transition(d, 'dnp', { whatsappShared: 'yes' }, c, who, {}, t0), /already/);
+  assert.equal(apply(d, D.transition(d, 'confirm', {}, c, who, {}, t0)).stage, 'dispatch');
+  assert.equal(apply(d, D.transition(d, 'cancel', { reason: 'Customer not interested' }, c, who, {}, t0)).stage, 'cancelled');
+});
+
+test('48-hour rule: a Pending order nobody decided on is due for the Cancel queue, and moves there without a person', () => {
+  const c = D.normaliseConfig({}, conf);
+  assert.equal(c.cancelQueueHours, 48);
+  const since = new Date(t0.getTime() - 47 * H);
+  const d = { ...D.initialState(order, c, t0), stage: 'pending', fuNo: 2, pendingSince: since };
+  assert.equal(D.cancelQueueDue(d, c, t0), false);
+  assert.equal(D.cancelQueueDue(d, c, new Date(since.getTime() + 48 * H)), true);
+  const moved = apply(d, D.transition(d, 'to_cancelq', {}, c, who, {}, t0));
+  assert.equal(moved.stage, 'cancelq'); assert.equal(moved.cancelQueue.fromFu, 'Day 2');
+  assert.throws(() => D.transition({ ...d, stage: 'confirm' }, 'to_cancelq', {}, c, who, {}, t0), /already/);
+  assert.throws(() => D.normaliseConfig({ cancelQueueHours: 0 }, conf), /1 to 720/);
 });
 
 test('settings saved with the old day numbers keep their timing when read as hours', () => {

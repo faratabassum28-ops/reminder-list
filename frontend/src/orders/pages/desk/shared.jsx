@@ -148,7 +148,7 @@ export function dnpOutcome(o, conf, L = (k) => LABEL_FALLBACK[k], fu = (c) => c)
   if (o.stage === 'confirm' && o.fuNo < 3) return { text: `Stays in ${L('tabConfirm')} as ${fu(`FU${o.fuNo + 1}`)}, due ${inH(conf.confirmHours[o.fuNo])}.`, tone: '' };
   if (o.stage === 'confirm') return { text: `Moves to ${L('tabPending')}. ${fu('Day 1')} is due ${inH(conf.pendingHours[0])}.`, tone: 'warn' };
   if (o.fuNo < 3) return { text: `Stays in ${L('tabPending')} as ${fu(`Day ${o.fuNo + 1}`)}, due ${inH(conf.pendingHours[o.fuNo])}.`, tone: '' };
-  return { text: `This was the last follow-up. The order will be cancelled automatically and move to ${L('tabCancelled')}.`, tone: 'bad' };
+  return { text: `This was the last follow-up. The order moves to ${L('tabCancelq')}, where the team takes the final decision.`, tone: 'bad' };
 }
 
 // ---------------------------------------------------------------- update-status sheet: choose an outcome, fill its form, save
@@ -176,10 +176,10 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
   const post = (body) => api.post(`/desk/orders/${o.orderId}/action`, body);
   return (
     <Sheet title={`${L('btnUpdate')} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {o.stage === 'partialq' ? `Partial-pay follow-up ${o.fuNo}` : fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
+      <p className="muted">{o.name || 'No name'} · {o.stage === 'cancelq' ? L('tabCancelq') : o.stage === 'partialq' ? `Partial-pay follow-up ${o.fuNo}` : fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
       {!choice && (
         <div className="sd-choices">
-          {CHOICES.map(([k, key, hint, tone]) => {
+          {CHOICES.filter(([k]) => o.stage !== 'cancelq' || ['confirm', 'confirm_wa', 'partial_paid', 'cancel'].includes(k)).map(([k, key, hint, tone]) => { // Cancel queue: only a final decision, no more follow-up calls
             const off = k === 'dnp' && notDue;
             return (
               <button key={k} className={`sd-choice ${tone}`} disabled={off} onClick={() => setChoice(k)}>
@@ -202,7 +202,7 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
         </>
       )}
       {choice === 'to_ppq' && <ToPartialqForm o={o} busy={busy} onSave={(note) => run(() => post({ action: 'to_partialq', note }), () => `${o.orderName} sent to the Partial-pay queue.`)} />}
-      {choice === 'dnp' && <DnpForm o={o} conf={conf} busy={busy} onSave={(wa) => run(() => post({ action: 'dnp', whatsappShared: wa }), (r) => r.stage === 'pending' && o.stage === 'confirm' ? `${o.orderName}: no answer on ${fu('FU3')}. Moved to ${L('tabPending')}.` : r.stage === 'cancelled' ? `${o.orderName}: last follow-up got no answer. Auto-cancelled.` : `${o.orderName}: ${L('actDnp')} saved. Next: ${fu(r.stage === 'pending' ? `Day ${r.fuNo}` : `FU${r.fuNo}`)}.`)} />}
+      {choice === 'dnp' && <DnpForm o={o} conf={conf} busy={busy} onSave={(wa) => run(() => post({ action: 'dnp', whatsappShared: wa }), (r) => r.stage === 'pending' && o.stage === 'confirm' ? `${o.orderName}: no answer on ${fu('FU3')}. Moved to ${L('tabPending')}.` : r.stage === 'cancelq' ? `${o.orderName}: last follow-up got no answer. Moved to ${L('tabCancelq')} for a final decision.` : `${o.orderName}: ${L('actDnp')} saved. Next: ${fu(r.stage === 'pending' ? `Day ${r.fuNo}` : `FU${r.fuNo}`)}.`)} />}
       {choice === 'cancel' && <CancelForm o={o} conf={conf} busy={busy} onSave={(reason, note) => run(() => post({ action: 'cancel', reason, note }), () => `${o.orderName} cancelled.`)} />}
       {choice === 'partial_paid' && <PartialForm o={o} conf={conf} busy={busy} onSave={(fd) => run(() => api.upload(`/desk/orders/${o.orderId}/partial`, fd), (r) => (r && r.autoReplace && r.autoReplace.state === 'done' ? `${o.orderName} marked ${L('actPartial').toLowerCase()}. ${r.autoReplace.name}${r.autoReplace.total != null ? ` for ${inr(r.autoReplace.total)}` : ''} was created in Shiprocket${r.autoReplace.cancelError ? '' : ` and ${o.orderName} cancelled there`}. Nothing to do in Shopify. ${r.autoReplace.name} is now in ${L('tabDispatch')} at the packing slip step.${r.autoReplace.cancelError ? ` But Shiprocket would not cancel ${o.orderName} (${r.autoReplace.cancelError}): cancel ${o.orderName} in Shiprocket by hand.` : ''}` : r && r.createNext ? `${o.orderName} marked ${L('actPartial').toLowerCase()}. ${r.autoReplace && r.autoReplace.reason ? `Shiprocket could not do it automatically (${r.autoReplace.reason}). Do it in Shopify instead: cancel it there and create ${r.createNext.name}` : `Now cancel it in Shopify and create ${r.createNext.name}`}${r.createNext.total != null ? ` for ${inr(r.createNext.total)}` : ''}. It appears in ${L('tabDispatch')} by itself.` : `${o.orderName} marked ${L('actPartial').toLowerCase()}. It is now in ${L('tabDispatch')}.`))} />}
       {choice && !start && <button className="btn ghost" disabled={busy} onClick={() => setChoice(null)}>Back</button>}

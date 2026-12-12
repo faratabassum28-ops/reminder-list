@@ -15,7 +15,7 @@ const { rolesOf, isAdmin } = require('../lib/staffAuth');
 
 const httpErr = D.httpErr;
 const ACTIVE = ['confirm', 'pending', 'dispatch'];
-const OPEN_STAGES = [...ACTIVE, 'partialq']; // orders cancelled in Shopify are cancelled here too, from any of these
+const OPEN_STAGES = [...ACTIVE, 'cancelq', 'partialq']; // orders cancelled in Shopify are cancelled here too, from any of these
 
 // ---------------------------------------------------------------- settings
 // The queue starts from the day the desk was first opened, so the last 60 days of old orders do not flood it. Admins can move the date back.
@@ -37,6 +37,7 @@ async function saveConfig(body) {
 
 // ---------------------------------------------------------------- bringing Shopify orders into the queue
 async function ingest(now = new Date()) {
+  await sweepCancelQueue(now).catch((e) => console.warn('[desk] cancel-queue sweep failed:', e.message));
   const conf = await getConfig();
   const start = parseYmd(conf.startFrom);
   const orders = await ShopifyOrder.find({ createdAt: { $gte: start }, test: { $ne: true } }).select('orderId name createdAt cancelledAt replacementOf').lean();
@@ -63,6 +64,21 @@ async function ingest(now = new Date()) {
   }
   if (fresh.length) await autoAssign().catch((e) => console.warn('[desk] auto-assign failed:', e.message)); // new orders get their FU1 person at once
   return { added: fresh.length, cancelled };
+}
+// The 48-hour rule: a Pending order nobody confirmed or cancelled within cancelQueueHours moves to the Cancel queue, where the team takes the final
+// decision. The system never cancels an order itself. Safe to repeat (only orders still in Pending are touched, and each write checks the order's revision).
+async function sweepCancelQueue(now = new Date()) {
+  const conf = await getConfig();
+  const hours = Number(conf.cancelQueueHours) > 0 ? Number(conf.cancelQueueHours) : D.DEFAULT_CONFIG.cancelQueueHours;
+  const cutoff = new Date(now.getTime() - hours * D.HOUR);
+  const docs = await DeskOrder.find({ stage: 'pending', $or: [{ pendingSince: { $lte: cutoff } }, { pendingSince: null, lastDnpAt: { $lte: cutoff } }] }).select('orderId stage fuNo pendingSince lastDnpAt orderAt rev').limit(500).lean();
+  let moved = 0;
+  for (const doc of docs) {
+    if (!D.cancelQueueDue(doc, conf, now)) continue;
+    try { await applyTransition(doc, D.transition(doc, 'to_cancelq', {}, conf, { id: 'system', name: 'System' }, {}, now), { assign: false }); moved++; }
+    catch (e) { if (e.status !== 409) console.warn(`[desk] cancel-queue move for #${doc.orderId} failed:`, e.message); } // 409: someone just decided it, which is exactly what we want
+  }
+  return moved;
 }
 // "#1300-C" is in the desk: write the link on both sides (the original shows "replaced by #1300-C", the twin shows how much was already paid).
 // Safe to repeat: only desk orders that are not linked yet are touched, so this is a few cheap lookups on every ingest.
@@ -116,7 +132,7 @@ let ingestStamp = ''; let ingestFullAt = 0;
 async function ingestIfChanged() {
   const [n, newest] = await Promise.all([ShopifyOrder.estimatedDocumentCount(), ShopifyOrder.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean()]);
   const stamp = `${n}|${newest && newest.updatedAt ? new Date(newest.updatedAt).getTime() : 0}`;
-  if (stamp === ingestStamp && Date.now() - ingestFullAt < 300000) return;
+  if (stamp === ingestStamp && Date.now() - ingestFullAt < 300000) { await sweepCancelQueue().catch((e) => console.warn('[desk] cancel-queue sweep failed:', e.message)); return; } // nothing new from Shopify, but the 48-hour clock keeps running
   const r = await ingest();
   ingestStamp = stamp; ingestFullAt = Date.now();
   return r;
@@ -146,6 +162,7 @@ async function loadForAction(orderId, user = null) {
 
 async function act(user, orderId, action, input = {}) {
   if (action === 'partial_paid') throw httpErr(400, 'Use the partial payment form');
+  if (action === 'to_cancelq') throw httpErr(400, 'Orders move to the Cancel queue by themselves');
   const { doc, total } = await loadForAction(orderId, user);
   if (action === 'restore' && doc.cancel && doc.cancel.replaced && doc.replacement && doc.replacement.orderId) {
     // A partial-paid original whose "-C" order is live: bringing it back would make two live orders for one customer (double dispatch).
@@ -156,7 +173,6 @@ async function act(user, orderId, action, input = {}) {
   const out = brief(await applyTransition(doc, t));
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
   if (action === 'cancel') propagateCancel(orderId); // Shipway + Shiprocket + Shopify, likewise not awaited
-  if (action === 'dnp' && out.stage === 'cancelled') propagateCancel(orderId); // last follow-up got no answer, so the system cancelled it: cancel it everywhere (not awaited)
   return out;
 }
 
@@ -307,7 +323,7 @@ async function propagateCancel(orderId) {
   const [shipway, shiprocket, shopify] = await Promise.all([cancelInShipway(orderId), cancelInShiprocket(orderId, { force: true }), cancelInShopify(orderId)]);
   return { shipway, shiprocket, shopify };
 }
-// The system auto-cancelled an order (no answer after 6 follow-ups): cancel it in Shiprocket too, so nothing is booked or picked up for it.
+// Cancel an order in Shiprocket too, so nothing is booked or picked up for it. (The system no longer cancels orders itself: this runs when the team cancels.)
 // Never blocks the action and never throws: the result is written to the order's history. Off with SHIPROCKET_CANCEL_ON_AUTO_CANCEL=0.
 // -> { state: 'cancelled' | 'already' | 'not_found' | 'blocked' | 'failed' | 'off', message }
 async function cancelInShiprocket(orderId, { force = false } = {}) {
@@ -374,6 +390,7 @@ function cardOf(desk, shop, conf, ship) {
     city: a.city || null, state: a.state || null, address: addressLine(a),
     items: s.itemsSummary || '', itemsList: s.items || [], total, collect, payment: paymentLabel(s), financialStatus: s.financialStatus || '',
     source: s.marketing && (s.marketing.sourceGroup || s.marketing.utmSource) || '', campaign: s.marketing && s.marketing.utmCampaign || '',
+    cancelQueue: desk.stage === 'cancelq' ? (desk.cancelQueue || null) : null,
     partial: desk.partial && desk.partial.amount ? desk.partial : null, cancel: desk.cancel && desk.cancel.reason ? desk.cancel : null,
     dispatch: desk.dispatch && desk.dispatch.at ? desk.dispatch : null, confirmedAt: desk.confirmedAt || null, confirmedAtFu: desk.confirmedAtFu || '',
     shipway: ship ? { status: ship.status, group: ship.group, carrier: ship.carrier, awb: ship.awb, provider: ship.provider || 'shipway' } : null,
@@ -442,7 +459,7 @@ async function countsFresh(now = new Date()) {
     getDispatchConfig(),
   ]);
   const dueBy = new Map(dueAgg.map((r) => [`${r._id.stage}:${r._id.fuNo}`, r.n]));
-  const out = { confirm: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, pending: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, partialq: { total: 0, fu: [0, 0, 0] }, dispatch: 0, dispatched: 0, cancelled: 0, partial: 0, now };
+  const out = { confirm: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, pending: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, partialq: { total: 0, fu: [0, 0, 0] }, cancelq: 0, dispatch: 0, dispatched: 0, cancelled: 0, partial: 0, now };
   for (const r of agg) {
     const { stage, fuNo } = r._id;
     if (stage === 'confirm' || stage === 'pending') {
@@ -629,17 +646,18 @@ async function rebalance(user, slot = null) {
 
 // The Confirm queue and the Pending orders boards: one column per follow-up, like the Dispatch queue.
 async function callBoard(kind, opts = {}) {
-  if (kind !== 'confirm' && kind !== 'pending' && kind !== 'partialq') throw httpErr(404, 'Unknown board');
+  if (kind !== 'confirm' && kind !== 'pending' && kind !== 'partialq' && kind !== 'cancelq') throw httpErr(404, 'Unknown board');
   await ingestIfStale();
   const now = new Date();
   const [acfg, ids] = await Promise.all([getAssignConfig(), searchIds(opts.q)]);
-  const filter = { stage: kind, ...(kind === 'partialq' ? {} : assigneeFilter(opts, acfg)) };
+  const oneList = kind === 'partialq' || kind === 'cancelq'; // not split into follow-up columns, not shared out to people
+  const filter = { stage: kind, ...(oneList ? {} : assigneeFilter(opts, acfg)) };
   if (ids) filter.orderId = { $in: ids };
-  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
+  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : kind === 'cancelq' ? { 'cancelQueue.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
   const [cards, c] = await Promise.all([withShop(desks), counts(now)]);
-  const columns = { 1: [], 2: [], 3: [] };
+  const columns = { 0: [], 1: [], 2: [], 3: [] }; // 0: the Cancel queue has no follow-up columns, every card sits at 0
   for (const card of cards) if (columns[card.fuNo]) columns[card.fuNo].push(card);
-  return { now, kind, counts: c, columns, shown: cards.length, assign: kind === 'partialq' ? { modes: {} } : assignBrief(acfg, [1, 2, 3].map((n) => `${kind}${n}`)) };
+  return { now, kind, counts: c, columns, shown: cards.length, assign: oneList ? { modes: {} } : assignBrief(acfg, [1, 2, 3].map((n) => `${kind}${n}`)) };
 }
 
 // ---------------------------------------------------------------- Dispatch queue: Generate label -> order packed -> order handover -> in-transit
@@ -1334,7 +1352,7 @@ async function orderDetail(orderId) {
 // ---------------------------------------------------------------- order analysis: what happened to each order, all at once (on screen and as Excel)
 // q: { orderId } for one order, or the same window / stage / q filters as the Orders list. Capped at 5000 orders.
 // Times in the rows are shifted by +5:30 so that formatting them as UTC shows IST (Excel has no time zones).
-const STAGE_NAME_FOR_SCOPE = (k) => ({ confirm: 'Confirm queue', pending: 'Pending', dispatch: 'To dispatch', dispatched: 'Dispatched', cancelled: 'Cancelled', partial: 'Partial paid', none: 'Not in queue' }[k] || k);
+const STAGE_NAME_FOR_SCOPE = (k) => ({ confirm: 'Confirm queue', pending: 'Pending', cancelq: 'Cancel queue', dispatch: 'To dispatch', dispatched: 'Dispatched', cancelled: 'Cancelled', partial: 'Partial paid', none: 'Not in queue' }[k] || k);
 async function analysisRows(q = {}) {
   await ingestIfStale();
   const A = require('../lib/analysisSheet');
@@ -1517,4 +1535,4 @@ function start() {
   try { require('./recancelSweep').start(); } catch (e) { console.warn('[desk] weekly cancelled-orders sweep did not start:', e.message); } // off unless RECANCEL_SWEEP=1
 }
 
-module.exports = { restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { sweepCancelQueue, restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };

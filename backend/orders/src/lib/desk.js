@@ -1,6 +1,7 @@
 // Shopify Desk rules: pure functions only (no database, no network), so every rule can be unit-tested.
-// An order moves: confirm (FU1 -> FU2 -> FU3) -> pending (Day 1 -> Day 2 -> Day 3) -> auto-cancelled, or at any point
-// to dispatch (confirmed / partial paid) or cancelled. The service (services/deskService.js) applies what this returns.
+// An order moves: confirm (FU1 -> FU2 -> FU3) -> pending (Day 1 -> Day 2 -> Day 3) -> Cancel queue, or at any point
+// to dispatch (confirmed / partial paid) or cancelled. Nothing is ever cancelled by the system: an order that nobody decided on
+// (48 h in Pending, or no answer on the last Pending follow-up) waits in the Cancel queue until the team confirms or cancels it. The service (services/deskService.js) applies what this returns.
 const { parseYmd } = require('./istTime');
 const L = require('./labels');
 const OK = require('./orderKey');
@@ -8,8 +9,8 @@ const { deferAfterHours } = require('./afterHours'); // a due time at or after 7
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
-const STAGES = ['confirm', 'pending', 'partialq', 'dispatch', 'dispatched', 'cancelled'];
-const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore', 'to_partialq', 'ppq_followup'];
+const STAGES = ['confirm', 'pending', 'cancelq', 'partialq', 'dispatch', 'dispatched', 'cancelled'];
+const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore', 'to_partialq', 'ppq_followup', 'to_cancelq'];
 const MAX_FU = 3;
 const DUE_GRACE_MS = 60 * 1000; // a "No answer" tapped a few seconds before the timer hits zero is fine
 
@@ -28,6 +29,8 @@ const httpErr = (status, message, extra = {}) => Object.assign(new Error(message
 // labels: only the names an admin changed (see lib/labels.js).
 const DEFAULT_CONFIG = {
   startFrom: null, confirmHours: [0, 2, 4], pendingHours: [24, 24, 24],
+  // An order still in Pending this many hours after it moved there goes to the Cancel queue, where the team takes the final decision.
+  cancelQueueHours: 48,
   cancelReasons: DEFAULT_CANCEL_REASONS, requireScreenshot: true, whatsappTemplate: DEFAULT_TEMPLATE, labels: {},
   // true: a partial payment cancels the order and the team creates "#1300-C" in Shopify for the balance; that order enters the Dispatch queue by itself.
   // false: the old way (the same order goes to dispatch and the paid amount is written onto it in Shopify).
@@ -61,6 +64,11 @@ function normaliseConfig(body = {}, current = DEFAULT_CONFIG) {
   };
   if (body.confirmHours !== undefined) next.confirmHours = nums(body.confirmHours, 'Confirm follow-up hours', { min: 0, max: 720 });
   if (body.pendingHours !== undefined) next.pendingHours = nums(body.pendingHours, 'Pending follow-up hours', { min: 0, max: 720 });
+  if (body.cancelQueueHours !== undefined) {
+    const h = Number(body.cancelQueueHours);
+    if (!Number.isFinite(h) || h < 1 || h > 720) throw httpErr(400, 'Cancel queue hours: enter a number from 1 to 720');
+    next.cancelQueueHours = Math.round(h * 100) / 100;
+  }
   if (body.labels !== undefined) next.labels = L.normaliseLabels(body.labels, next.labels, (m) => { throw httpErr(400, m); });
   if (body.cancelReasons !== undefined) {
     const list = [...new Set((Array.isArray(body.cancelReasons) ? body.cancelReasons : []).map((s) => String(s).trim()).filter(Boolean))];
@@ -117,12 +125,13 @@ function collectAmount(total, financialStatus, partial) {
 const hasPartial = (d) => !!(d && d.partial && d.partial.amount > 0); // Mongoose returns {} for an unset nested object: test the amount, not the object
 // fuLabel is the fixed name ('FU1', 'Day 2') that the history and the Overview key on. Whatever an admin renames it to is applied only when showing it (fuName).
 const fuLabel = (d) => (d.stage === 'confirm' ? `FU${d.fuNo}` : d.stage === 'pending' ? `Day ${d.fuNo}` : d.stage === 'partialq' ? `PP${d.fuNo}` : '');
-const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', partialq: 'Partial-pay queue', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
+const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', cancelq: 'Cancel queue', partialq: 'Partial-pay queue', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
 function statusLabel(d, labels) {
   const n = (k) => L.labelOf(labels, k);
   if (!d || d.stage === 'none') return n('stageNone');
   if (d.stage === 'confirm') return `${n('stageConfirm')} · ${L.fuName(labels, `FU${d.fuNo}`)}`;
   if (d.stage === 'pending') return `${n('stagePending')} · ${L.fuName(labels, `Day ${d.fuNo}`)}`;
+  if (d.stage === 'cancelq') return n('stageCancelq');
   if (d.stage === 'partialq') return `Partial-pay queue · FU${d.fuNo}`;
   if (d.stage === 'dispatch' && d.replacementOf) return `Auto-confirmed (${OK.suffixOf(d.orderId) || '-C'}) · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatch') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatch').toLowerCase()}` : `${n('actConfirm')} · ${n('stageDispatch').toLowerCase()}`;
@@ -165,7 +174,16 @@ function initialState(order, config, now = new Date()) {
 const isActive = (d) => d.stage === 'confirm' || d.stage === 'pending';
 // The Partial-Pay queue is worked by hand like the hold queue: three logged follow-up calls, then the order is confirmed automatically.
 // A person can still decide earlier (confirmed, partial paid, cancelled) from there.
-const canDecide = (d) => isActive(d) || d.stage === 'partialq';
+const canDecide = (d) => isActive(d) || d.stage === 'partialq' || d.stage === 'cancelq';
+// Pending orders that nobody decided on within cancelQueueHours of moving to Pending go to the Cancel queue (the service sweeps for them).
+function cancelQueueDue(d, config = DEFAULT_CONFIG, now = new Date()) {
+  if (!d || d.stage !== 'pending') return false;
+  const since = d.pendingSince || d.lastDnpAt; // never guess from the order date: an order with no Pending time is left alone
+  if (!since) return false;
+  const hours = Number(config.cancelQueueHours) > 0 ? Number(config.cancelQueueHours) : DEFAULT_CONFIG.cancelQueueHours;
+  return now.getTime() - new Date(since).getTime() >= hours * HOUR;
+}
+const cancelQueueSet = (doc, fu, now) => ({ stage: 'cancelq', fuNo: 0, dueAt: null, cancelQueue: { at: now, fromStage: doc.stage, fromFu: fu } });
 const PP_MAX = 3;
 
 // Returns { set, entries } for one person's action, or throws an error with a plain-language message.
@@ -198,10 +216,19 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
       const dueAt = deferAfterHours(new Date(now.getTime() + config.pendingHours[doc.fuNo] * HOUR)); // Day 2 uses pendingHours[1], Day 3 uses [2]: hours after the previous no-answer
       return { set: { ...bumped, fuNo: doc.fuNo + 1, dueAt }, entries: [entry] };
     }
-    const reason = 'No response after 6 follow-ups (DNP)'; // the last pending follow-up was also DNP: auto-cancel
+    // The last pending follow-up also got no answer: the order goes to the Cancel queue, where the team decides. The system never cancels it.
     return {
-      set: { ...bumped, stage: 'cancelled', dueAt: null, cancel: { reason, note: `Auto-cancelled by the system after the ${L.fuName(config.labels, 'Day 3')} follow-up got no answer`, at: now, byName: 'System', auto: true, fromStage: 'pending' } },
-      entries: [entry, { at: new Date(now.getTime() + 1), by: 'System', stage: 'cancelled', fu: '', action: 'auto_cancel', label: `Auto-cancelled: ${reason}` }],
+      set: { ...bumped, ...cancelQueueSet(doc, fu, now) },
+      entries: [entry, { at: new Date(now.getTime() + 1), by: 'System', byId: 'system', stage: 'cancelq', fu: '', action: 'to_cancelq', label: `No answer after 6 follow-ups: moved to ${L.labelOf(config.labels, 'tabCancelq')} for a final decision` }],
+    };
+  }
+
+  // The 48-hour rule (run by the service's sweep, not by a person): still in Pending, nobody decided.
+  if (action === 'to_cancelq') {
+    if (doc.stage !== 'pending') throw wrong();
+    return {
+      set: cancelQueueSet(doc, fu, now),
+      entries: [{ at: now, by: 'System', byId: 'system', stage: 'cancelq', fu: '', action: 'to_cancelq', label: `Not confirmed or cancelled within ${config.cancelQueueHours || DEFAULT_CONFIG.cancelQueueHours} hours of moving to ${L.labelOf(config.labels, 'tabPending')}: moved to ${L.labelOf(config.labels, 'tabCancelq')} for a final decision` }],
     };
   }
 
@@ -296,7 +323,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
 // ------------------------------------------------------------------------------------------------ analytics
 // rows: [{ desk, total }] for orders placed in the window. Returns every number the Overview tab shows.
 function overviewStats(rows, now = new Date()) {
-  const stageCount = { none: 0, confirm: 0, pending: 0, partialq: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
+  const stageCount = { none: 0, confirm: 0, pending: 0, cancelq: 0, partialq: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
   const money = { all: 0, confirmed: 0, cancelled: 0, open: 0, collected: 0, balance: 0 };
   const byFu = {}; const ensure = (k) => (byFu[k] = byFu[k] || { fu: k, confirmed: 0, partial: 0, cancelled: 0, dnp: 0, whatsappYes: 0, whatsappNo: 0 });
   ['FU1', 'FU2', 'FU3', 'Day 1', 'Day 2', 'Day 3'].forEach(ensure);
@@ -353,6 +380,6 @@ function overviewStats(rows, now = new Date()) {
 module.exports = {
   HOUR, DAY, STAGES, ACTIONS, MAX_FU, DEFAULT_CONFIG, DEFAULT_CANCEL_REASONS, DEFAULT_TEMPLATE, STAGE_LABEL,
   httpErr, normaliseConfig, tenDigits, dialNumber, renderTemplate, waLink, firstName, rupees, collectAmount,
-  fuLabel, hasPartial, statusLabel, initialState, transition, isActive, overviewStats, migrateConfig,
+  fuLabel, hasPartial, statusLabel, initialState, transition, isActive, cancelQueueDue, overviewStats, migrateConfig,
   DEFAULT_LABELS: L.DEFAULT_LABELS, LABEL_GROUPS: L.GROUPS, labelOf: L.labelOf, fuName: L.fuName,
 };

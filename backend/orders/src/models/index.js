@@ -184,10 +184,12 @@ const FlowProof = conn.model('FlowProof', new Schema({
 const deskOrderSchema = new Schema({
   orderId: { type: Number, unique: true },
   orderAt: { type: Date, index: true }, // Shopify created time
-  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | partialq | dispatch | dispatched | cancelled
+  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | cancelq | partialq | dispatch | dispatched | cancelled
   fuNo: { type: Number, default: 1 }, // 1..3 inside confirm (FU1-3) and pending (Day 1-3)
   dueAt: { type: Date, index: true },
   pendingSince: Date,
+  // Cancel queue (stage 'cancelq'): the team takes the final decision (confirm / partial paid / cancel). Nothing here is cancelled automatically.
+  cancelQueue: { at: Date, fromStage: String, fromFu: String },
   dnpCount: { type: Number, default: 0 },
   lastDnpAt: Date,
   confirmedAt: Date, confirmedAtFu: String, confirmedBy: String, confirmedVia: String, // confirmedVia: 'team_whatsapp' | 'partialq_auto' | ''

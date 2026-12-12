@@ -466,3 +466,15 @@ test('a cancelled order can be brought back straight to Generate label', async (
   assert.match(get1(1).log.at(-1).label, /Brought back/);
   await rejects(svc.restoreToDispatch(1), 409, /not cancelled/);
 });
+
+test('Cancel queue: a Pending order older than 48 h moves there by itself, a newer one stays, and the team can then confirm it', async () => {
+  reset(); const a = staff('Asha', 'confirmation');
+  const old = new Date(Date.now() - 49 * 3600 * 1000); const fresh = new Date(Date.now() - 5 * 3600 * 1000);
+  desk(1, { stage: 'pending', fuNo: 2, pendingSince: old }); desk(2, { stage: 'pending', fuNo: 1, pendingSince: fresh });
+  assert.equal(await svc.sweepCancelQueue(), 1);
+  const board = await svc.callBoard('cancelq', { viewer: { id: 'adm', role: 'admin' } });
+  assert.deepEqual(board.columns[0].map((c) => c.orderId), [1]);
+  assert.equal((await svc.callBoard('pending', {})).shown, 1);
+  await rejects(svc.act(a, 1, 'to_cancelq', {}), 400);
+  assert.equal((await svc.act(a, 1, 'confirm', {})).stage, 'dispatch');
+});

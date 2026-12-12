@@ -8,7 +8,7 @@ const GROUPS = [
   ] },
   { title: 'Tabs', items: [
     ['tabOverview', 'Overview', ''], ['tabOrders', 'Shopify orders', ''], ['tabAnalysis', 'Order analysis', ''], ['tabFunnel', 'Order funnel', ''],
-    ['tabConfirm', 'Confirm queue', ''], ['tabPending', 'Pending orders', ''], ['tabPartialq', 'Partial-Pay queue', ''], ['tabDispatch', 'Dispatch queue', ''],
+    ['tabConfirm', 'Confirm queue', ''], ['tabPending', 'Pending orders', ''], ['tabPartialq', 'Partial-Pay queue', ''], ['tabCancelq', 'Cancel Queue', ''], ['tabDispatch', 'Dispatch queue', ''],
     ['tabTransit', 'In-transit orders', ''], ['tabPartial', 'Partial paid', ''], ['tabCancelled', 'Cancelled orders', ''], ['tabSettings', 'Settings', ''],
   ] },
   { title: 'Confirm queue columns', items: [
@@ -26,7 +26,7 @@ const GROUPS = [
     ['actConfirmWa', 'Confirmed via Team WhatsApp', ''], ['actToPartialq', 'Send to Partial Pay Queue', ''],
   ] },
   { title: 'Stage names', items: [
-    ['stageConfirm', 'Confirm queue', ''], ['stagePending', 'Pending', ''], ['stagePartialq', 'Partial-pay queue', ''], ['stageDispatch', 'To dispatch', ''],
+    ['stageConfirm', 'Confirm queue', ''], ['stagePending', 'Pending', ''], ['stagePartialq', 'Partial-pay queue', ''], ['stageCancelq', 'Cancel queue', ''], ['stageDispatch', 'To dispatch', ''],
     ['stageDispatched', 'Dispatched', ''], ['stageCancelled', 'Cancelled', ''], ['stageNone', 'Not in queue', ''],
   ] },
   { title: 'Payment tags', items: [

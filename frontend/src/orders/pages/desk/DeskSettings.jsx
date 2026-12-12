@@ -76,7 +76,7 @@ export default function DeskSettings() {
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, show] = useToast();
-  useEffect(() => { if (data) setF({ names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, partialVia: data.partialVia || 'shopify', template: data.whatsappTemplate, startFrom: data.startFrom }); }, [data]);
+  useEffect(() => { if (data) setF({ names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), cancelQueueHours: String(data.cancelQueueHours || 48), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, partialVia: data.partialVia || 'shopify', template: data.whatsappTemplate, startFrom: data.startFrom }); }, [data]);
   useEffect(() => {
     const d = dqData.data; if (!d) return;
     setDq({ allowManualAwb: d.allowManualAwb !== false, workingDays: d.workingDays, holidays: d.holidays.join('\n'), stages: Object.fromEntries(Object.entries(d.stages).map(([k, v]) => [k, { ...v, dayOffset: String(v.dayOffset) }])) });
@@ -91,7 +91,7 @@ export default function DeskSettings() {
     setBusy(true);
     try {
       const labels = Object.fromEntries(Object.keys(data.labelDefaults).map((k) => [k, f.names[k] || '']));
-      await api.put('/desk/config', { labels, confirmHours: f.confirmHours.map(Number), pendingHours: f.pendingHours.map(Number), cancelReasons: f.reasons.split('\n'), requireScreenshot: f.requireScreenshot, partialVia: f.partialVia, whatsappTemplate: f.template, startFrom: f.startFrom });
+      await api.put('/desk/config', { labels, confirmHours: f.confirmHours.map(Number), pendingHours: f.pendingHours.map(Number), cancelQueueHours: Number(f.cancelQueueHours), cancelReasons: f.reasons.split('\n'), requireScreenshot: f.requireScreenshot, partialVia: f.partialVia, whatsappTemplate: f.template, startFrom: f.startFrom });
       await api.put('/desk/dispatch/config', {
         workingDays: dq.workingDays, holidays: dq.holidays.split(/[\s,]+/).filter(Boolean),
         allowManualAwb: dq.allowManualAwb,
@@ -121,11 +121,12 @@ export default function DeskSettings() {
       </div>
       <div className="sd-set-card">
         <h2 className="sd-rowname"><NameEdit {...rn('tabPending')} /> <i>follow-ups</i></h2>
-        <p className="cap">Also in hours, and counted the same way as above: each follow-up is due this many hours after the one before it was marked {L('actDnp')}. For example 48, 24, 24 means the first call two days after the order moved here, then a day later, then a day later. A {L('actDnp')} on {L('day3')} cancels the order automatically and moves it to {L('tabCancelled')}.</p>
+        <p className="cap">Also in hours, and counted the same way as above: each follow-up is due this many hours after the one before it was marked {L('actDnp')}. For example 48, 24, 24 means the first call two days after the order moved here, then a day later, then a day later. Orders are never cancelled automatically: an order nobody decided on goes to the {L('tabCancelq')} (see below).</p>
         <NumRow label={`${L('day1')} is due`} rename={rn('day1')} hint={`After it moved to ${L('tabPending')} (the last ${L('fu3')} ${L('actDnp')}).`} value={f.pendingHours[0]} onChange={(v) => setAt('pendingHours', 0, v)} unit="hours" />
         <NumRow label={`${L('day2')} is due`} rename={rn('day2')} hint={`After ${L('day1')} was marked ${L('actDnp')}.`} value={f.pendingHours[1]} onChange={(v) => setAt('pendingHours', 1, v)} unit="hours" />
         <NumRow label={`${L('day3')} is due`} rename={rn('day3')} hint={`After ${L('day2')} was marked ${L('actDnp')}.`} value={f.pendingHours[2]} onChange={(v) => setAt('pendingHours', 2, v)} unit="hours" />
-        <p className="sd-sum">Auto-cancel happens after the last call gets no answer: about {(p1 || 0) + (p2 || 0) + (p3 || 0)} hours after the order moved to {L('tabPending')} if every call is answered on time with {L('actDnp')}.</p>
+        <NumRow label={`Move to ${L('tabCancelq')} after`} hint={`Counted from the moment the order moved to ${L('tabPending')}. The team then has to confirm or cancel it: nothing is cancelled automatically.`} value={f.cancelQueueHours} onChange={(v) => set('cancelQueueHours', v)} unit="hours" />
+        <p className="sd-sum">An order still in {L('tabPending')} {f.cancelQueueHours || 48} hours after it moved there goes to the {L('tabCancelq')}. A {L('actDnp')} on {L('day3')} sends it there too, if that comes first.</p>
       </div>
       <AssignSettings />
       <div className="sd-set-card">

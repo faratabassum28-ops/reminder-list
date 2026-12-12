@@ -39,7 +39,7 @@ function CallBoard({ kind }) {
     return h === 0 ? 'Due right after a no-answer' : `Due ${h} h after a no-answer`;
   };
   const share = (n, d) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '0%'); // share of everything waiting in this queue
-  const hint = (i) => (i < 2 ? `Call the customer, then press ${L('btnUpdate')}.` : kind === 'confirm' ? `A ${L('actDnp')} here moves the order to ${L('tabPending')}.` : `A ${L('actDnp')} here cancels the order automatically.`);
+  const hint = (i) => (i < 2 ? `Call the customer, then press ${L('btnUpdate')}.` : kind === 'confirm' ? `A ${L('actDnp')} here moves the order to ${L('tabPending')}.` : `A ${L('actDnp')} here moves the order to ${L('tabCancelq')} for a final decision.`);
   const modeOf = (i) => (data && data.assign ? data.assign.modes[`${kind}${i + 1}`] : 'off');
   const anyAssign = data && Object.values(data.assign.modes).some((m) => m !== 'off');
   const all = useMemo(() => (data ? [1, 2, 3].flatMap((n) => data.columns[n]) : []), [data]);

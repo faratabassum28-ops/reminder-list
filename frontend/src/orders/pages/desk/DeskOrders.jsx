@@ -6,7 +6,7 @@ import { useFilters } from '../../filters.jsx';
 import { inr, int } from '../../format.js';
 import { fmtPhone, Empty, OrderDrawer, PayTag, StageTag, useDebounced, useLabels } from './shared.jsx';
 
-const FILTER_KEYS = [['', null], ['confirm', 'stageConfirm'], ['pending', 'stagePending'], ['dispatch', 'stageDispatch'], ['dispatched', 'stageDispatched'], ['partial', 'payPartial'], ['cancelled', 'stageCancelled'], ['none', 'stageNone']];
+const FILTER_KEYS = [['', null], ['confirm', 'stageConfirm'], ['pending', 'stagePending'], ['cancelq', 'stageCancelq'], ['dispatch', 'stageDispatch'], ['dispatched', 'stageDispatched'], ['partial', 'payPartial'], ['cancelled', 'stageCancelled'], ['none', 'stageNone']];
 const fmtDT = (s) => (s ? new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }) : '—');
 
 // Every order Shopify has, with the desk status next to it. Click one to see everything about it.

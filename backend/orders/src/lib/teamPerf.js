@@ -37,7 +37,7 @@ const DEPARTMENTS = [
   { key: 'confirmation', label: 'Confirmation team', role: 'confirmation', areas: ['FU1', 'FU2', 'FU3', 'Day 1', 'Day 2', 'Day 3'] },
   { key: 'dispatch', label: 'Dispatch team', role: 'packing', areas: ['slip', 'manifest', 'packed', 'handover'] },
 ];
-const deptOfStage = (stage) => (stage === 'dispatch' ? 'dispatch' : stage === 'confirm' || stage === 'pending' ? 'confirmation' : null);
+const deptOfStage = (stage) => (stage === 'dispatch' ? 'dispatch' : stage === 'confirm' || stage === 'pending' || stage === 'cancelq' ? 'confirmation' : null);
 const areaOfOpen = (d) => (d.stage === 'dispatch' ? areaKey((d.dq && d.dq.step) || 'slip') : areaKey(DK.fuLabel(d)));
 // Lines in an order's history that hand an order to a person, with the name they carry.
 const ASSIGN_LINES = [/^Assigned to (.+?) \(auto\)$/, /^Assigned to (.+?) by .+$/, /^(.+) took this order$/, /^Re-shared to (.+?) by .+$/];
@@ -289,7 +289,7 @@ function teamTasks(book) {
 // Everything is cut down BEFORE anything is counted, so no other person's name or figure can reach the screen.
 // A person on both teams (Confirmation + Dispatch) sees both kinds of work: the lists below are joined across all their roles.
 const ROLE_KINDS = { confirmation: CALL_KINDS, packing: DISPATCH_KINDS };
-const ROLE_STAGES = { confirmation: ['confirm', 'pending'], packing: ['dispatch'] };
+const ROLE_STAGES = { confirmation: ['confirm', 'pending', 'cancelq'], packing: ['dispatch'] };
 const joinFor = (viewer, table) => [...new Set(rolesOf(viewer).flatMap((r) => table[r] || []))];
 function scopeInput(viewer, input) {
   const resolve = makeResolver(input.users);
