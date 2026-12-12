@@ -143,7 +143,7 @@ test('partial pay: amount required and capped at the order amount; goes to Dispa
   assert.equal(events(41)[0].meta.previousMode, 'COD');
 });
 
-test('no answer: attempts 1, 2, 3 then auto-cancel (with a gap between attempts)', async () => {
+test('no answer: attempts 1, 2, 3 then escalate, never auto-cancel (with a gap between attempts)', async () => {
   reset(); models.Order.docs.push(mkOrder(51, 6));
   let r = await svc.confirmAction(asha, 51, 'no_answer', {}, NOW);
   assert.equal(r.noAnswerAttempts, 1); assert.equal(r.confirmStatus, 'no_answer');
@@ -155,12 +155,11 @@ test('no answer: attempts 1, 2, 3 then auto-cancel (with a gap between attempts)
   assert.equal(q.items[0].attempts, 2); assert.ok(q.items[0].nextAttemptAt);
   const t3 = new Date(t2.getTime() + 31 * 60000);
   r = await svc.confirmAction(asha, 51, 'no_answer', {}, t3);
-  assert.equal(r.outcome, 'cancel'); assert.equal(r.confirmStatus, 'cancelled');
+  assert.equal(r.outcome, 'escalate'); assert.notEqual(r.confirmStatus, 'cancelled');
   const f = models.OrderFlow.docs[0];
-  assert.equal(f.cancelReason, 'no_answer_x3'); assert.equal(f.noAnswerAttempts, 3);
-  assert.deepEqual(events(51).map((e) => e.action), ['no_answer', 'no_answer', 'no_answer', 'auto_cancel']);
-  assert.equal(events(51)[3].byName, 'System');
-  assert.equal(models.Order.docs[0].confirmed, 'Cancel');
+  assert.ok(!f.cancelReason); assert.equal(f.noAnswerAttempts, 3);
+  assert.ok(!events(51).some((e) => e.action === 'auto_cancel'));
+  assert.notEqual(models.Order.docs[0].confirmed, 'Cancel');
 });
 
 test('no answer: escalate option keeps the order in the queue, flagged, and blocks a 4th attempt', async () => {

@@ -25,12 +25,12 @@ const PLANNED_HOURS = 24; // every dispatch section is planned for 24 h after co
 const MAX_ATTEMPTS = 3;
 // A person may not log the next attempt immediately: gap in minutes between attempts (stops three taps in a row).
 const MIN_ATTEMPT_GAP_MIN = 30;
-function nextNoAnswer(attempts, afterThree = 'cancel') {
+// Nothing is ever cancelled by the system: after the third no-answer the order is escalated and the team takes the final decision.
+// (The old 'cancel' setting is ignored.)
+function nextNoAnswer(attempts) {
   const n = (attempts || 0) + 1;
   if (n < MAX_ATTEMPTS) return { attempts: n, outcome: 'retry', label: `No answer, attempt ${n} of ${MAX_ATTEMPTS}` };
-  return afterThree === 'escalate'
-    ? { attempts: n, outcome: 'escalate', label: `No answer, attempt ${n} of ${MAX_ATTEMPTS}: escalated` }
-    : { attempts: n, outcome: 'cancel', label: `No answer, attempt ${n} of ${MAX_ATTEMPTS}: auto-cancelled` };
+  return { attempts: n, outcome: 'escalate', label: `No answer, attempt ${n} of ${MAX_ATTEMPTS}: escalated` };
 }
 
 // ---- Fixed choices: there is no free typing anywhere in the flow ----

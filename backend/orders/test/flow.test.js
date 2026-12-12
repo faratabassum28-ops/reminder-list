@@ -16,12 +16,13 @@ test('SLA bands: green under 2 h, amber 2 to 4 h, red after 4 h', () => {
   assert.equal(F.slaBand(30 * H), 'red');
 });
 
-test('No Answer ladder: attempts 1, 2 retry; attempt 3 cancels or escalates', () => {
+test('No Answer ladder: attempts 1, 2 retry; attempt 3 escalates (never cancels)', () => {
   assert.deepEqual(F.nextNoAnswer(0).outcome, 'retry');
   assert.equal(F.nextNoAnswer(0).attempts, 1);
   assert.equal(F.nextNoAnswer(1).outcome, 'retry');
   assert.equal(F.nextNoAnswer(1).attempts, 2);
-  assert.equal(F.nextNoAnswer(2).outcome, 'cancel');
+  assert.equal(F.nextNoAnswer(2).outcome, 'escalate');
+  assert.equal(F.nextNoAnswer(2, 'cancel').outcome, 'escalate'); // the old 'cancel' setting no longer cancels
   assert.equal(F.nextNoAnswer(2, 'escalate').outcome, 'escalate');
   assert.equal(F.nextNoAnswer(2, 'escalate').attempts, 3);
 });

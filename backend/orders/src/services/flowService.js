@@ -11,7 +11,7 @@ const httpErr = (status, message, extra = {}) => Object.assign(new Error(message
 const SYSTEM = { id: 'system', name: 'System', role: 'system' };
 
 // ---------------- settings ----------------
-const DEFAULT_CONFIG = { afterThree: 'cancel', startFrom: null, partialLinkUrl: '' };
+const DEFAULT_CONFIG = { afterThree: 'escalate', startFrom: null, partialLinkUrl: '' };
 async function getConfig() {
   const s = await Setting.findOne({ key: 'flow.config' }).lean();
   return { ...DEFAULT_CONFIG, ...((s && s.value) || {}) };
