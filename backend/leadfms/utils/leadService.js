@@ -226,7 +226,7 @@ export async function addStepsToExistingLeads(cfg) {
         return;
       }
       if (cur.length === target) return;
-      const closed = cur.some((f) => f.skipped); // auto-closed lead (Not interested / Wrong number): new steps stay closed
+      const closed = isTmrWorkshop(l.workshop) || cur.some((f) => f.skipped); // auto-closed lead (Not interested / Wrong number): new steps stay closed
       const slots = planFor(base, cfg, plan);
       $push[set] = { $each: slots.slice(cur.length, target).map((x) => ({ planned: fresh(x.planned, cfg, now), ...(closed ? { skipped: true } : {}) })) };
       steps += target - cur.length;
@@ -640,6 +640,24 @@ export async function markTmrDeadline() {
   return n;
 }
 
+// The retreat is OVER: close every pending call on every TMR lead (all tracks), so nothing shows in Today / Delayed / Attendee
+// follow-ups, nothing is escalated, nothing counts against anyone's score, and no later step can "trigger". Calls already made stay as history.
+// Runs at start-up and every few minutes (catches rows written by bulk updates; the Lead model also closes them on every save).
+export async function closeTmrCalls() {
+  const names = (await Lead.distinct("workshop")).filter((w) => isTmrWorkshop(w)); // every spelling of the retreat in use
+  if (!names.length) return 0;
+  let n = 0;
+  for (const set of ALLSETS) {
+    const r = await Lead.updateMany(
+      { workshop: { $in: names }, [set]: { $elemMatch: { actual: null, skipped: { $ne: true } } } },
+      { $set: { [`${set}.$[e].skipped`]: true } },
+      { arrayFilters: [{ "e.actual": null, "e.skipped": { $ne: true } }] }
+    );
+    n += r.modifiedCount || 0;
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------------------
 // Activity log
 // ---------------------------------------------------------------------------
@@ -768,9 +786,9 @@ export function startJobs() {
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
-  const tmr = () => markTmrDeadline().then((n) => n && console.log(`[leads] TMR deadline set on ${n} calls`)).catch((e) => console.error("[leads] TMR deadline failed:", e.message));
+  const tmr = () => closeTmrCalls().then((n) => n && console.log(`[leads] TMR is over: closed pending calls on ${n} lead(s)`)).catch((e) => console.error("[leads] TMR close failed:", e.message));
   const guard = () => guardTmrWelcome().then((n) => n && console.log(`[leads] retreat leads: generic welcome switched off for ${n} lead(s)`)).catch((e) => console.error("[leads] retreat guard failed:", e.message));
-  tmr(); guard(); setInterval(tmr, 5 * 60000); setInterval(guard, 2 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
+  tmr(); guard(); setInterval(tmr, 2 * 60000); setInterval(guard, 2 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
   cron.schedule("55 23 * * *", () => snapshot().catch((e) => console.error("[leads] snapshot failed:", e.message)), { timezone }); // nightly snapshot, kept forever
   // the sheet import, write-back, daily share and WhatsApp retries run every minute — see startSheetJobs() in sheetSync.js
