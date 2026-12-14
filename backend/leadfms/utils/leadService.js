@@ -1,6 +1,5 @@
 import cron from "node-cron";
 import { Team } from "../team.js";
-import { db } from "../db.js";
 import { isTmrWorkshop } from "./aisensy.js";
 import { Lead, LeadActivity, LeadConfig, LeadImportLog, LeadSnapshot } from "../models/Lead.js";
 
@@ -641,19 +640,23 @@ export async function markTmrDeadline() {
   return n;
 }
 
-// TMR leads are called like any other lead again (calls only - no WhatsApp message goes out for them, see waService.sendTmr).
-// One-time repair (runs once, then never again): an earlier release closed the pending calls of every TMR lead, so TMR leads
-// assigned in the sheet never reached Today Follow-ups. Re-open those calls for assigned TMR leads that were NOT really finished
-// (no call saved as Connected / Not interested / Wrong number, not paid) and plan them from now, so they are not a wall of "overdue".
+// TMR leads are called like any other lead (calls only - no WhatsApp message goes out for them, see waService.sendTmr).
+// Self-healing repair, runs at start-up and every few minutes: an earlier release closed the pending calls of TMR leads, so TMR leads
+// assigned in the sheet never reached Today Follow-ups. A call is only ever closed on purpose by a call saved as Connected / Not
+// interested / Wrong number (routes/leads.js), so a closed step on a TMR lead WITHOUT such a call was closed by that old rule: re-open it
+// and plan it from now (not a wall of "overdue"). Only leads that arrived / were assigned in the last 2 days are touched, so old
+// finished TMR history is never dragged back into the lists.
 export async function reopenTmrCalls() {
-  const flag = await db().collection("leadfms_migrations").updateOne({ _id: "reopen-tmr-calls-2026-12-14" }, { $setOnInsert: { at: new Date() } }, { upsert: true });
-  if (!flag.upsertedCount) return 0; // already done
-  const cfg = await getCfg(), now = new Date();
+  const cfg = await getCfg(), now = new Date(), since = new Date(+now - 2 * 864e5);
   const stop = new Set(["Connected", ...(cfg.closeStatuses || [])]);
   const names = (await Lead.distinct("workshop")).filter((w) => isTmrWorkshop(w));
   if (!names.length) return 0;
   const plan = planNew(null, cfg, now), ops = [];
-  const leads = await Lead.find({ workshop: { $in: names }, paid: { $ne: true }, assignedTo: { $nin: [null, ""] }, fus: { $elemMatch: { actual: null, skipped: true } } }).select("fus").lean();
+  const leads = await Lead.find({
+    workshop: { $in: names }, assignedTo: { $nin: [null, ""] },
+    $or: [{ ts: { $gte: since } }, { assignedAt: { $gte: since } }],
+    fus: { $elemMatch: { actual: null, skipped: true } },
+  }).select("fus").lean();
   for (const l of leads) {
     if ((l.fus || []).some((f) => f.actual && stop.has(f.status))) continue; // a real outcome: leave it closed
     const $set = {};
@@ -797,7 +800,7 @@ export function startJobs() {
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
   const tmr = () => reopenTmrCalls().then((n) => n && console.log(`[leads] TMR calls re-opened on ${n} lead(s)`)).catch((e) => console.error("[leads] TMR re-open failed:", e.message));
   const guard = () => guardTmrWelcome().then((n) => n && console.log(`[leads] retreat leads: generic welcome switched off for ${n} lead(s)`)).catch((e) => console.error("[leads] retreat guard failed:", e.message));
-  tmr(); guard(); setInterval(guard, 2 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
+  tmr(); guard(); setInterval(tmr, 2 * 60000); setInterval(guard, 2 * 60000); // new TMR leads / new steps pick the deadline up within 5 minutes
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
   cron.schedule("55 23 * * *", () => snapshot().catch((e) => console.error("[leads] snapshot failed:", e.message)), { timezone }); // nightly snapshot, kept forever
   // the sheet import, write-back, daily share and WhatsApp retries run every minute — see startSheetJobs() in sheetSync.js
