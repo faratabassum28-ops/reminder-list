@@ -3,7 +3,7 @@ import { useLeads } from "./LeadsContext.jsx";
 import { NO_WS } from "./leadUtils.js";
 
 // One chip per workshop, built from the sheet's "Workshop Name" column — type a new workshop name in the sheet and its
-// chip appears here by itself. `items` = the leads to count (pass the page's own list so the numbers match the cards).
+// chip appears here by itself. A workshop with 0 leads / calls on the page gets no chip (unless it is the one currently selected). `items` = the leads to count (pass the page's own list so the numbers match the cards).
 export default function WorkshopBar({ items }) {
   const { workshops, workshop, setWorkshop, leads } = useLeads();
   if (!workshops.length) return null;
@@ -18,7 +18,7 @@ export default function WorkshopBar({ items }) {
       <span className="ld-small">Workshop</span>
       <div className="ld-wsbar-scroll">
         {chip("", "All", list.length)}
-        {workshops.map((w) => chip(w.name, w.name, cnt.get(w.name) || 0))}
+        {workshops.filter((w) => (cnt.get(w.name) || 0) > 0 || workshop === w.name).map((w) => chip(w.name, w.name, cnt.get(w.name) || 0))}
         {none > 0 && chip(NO_WS, "No workshop", none)}
       </div>
     </div>
