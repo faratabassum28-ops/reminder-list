@@ -4,7 +4,7 @@ import { getSettings } from "../models/Settings.js";
 import { clearAuthCache } from "../middleware/auth.js";
 import { ALL_APPS, storedAppsOf, cleanOrdersRoles, cleanEmiRole, certRoleOf, fmsRoleOf, setDisabledApps, getDisabledApps } from "../utils/access.js";
 
-// Overall (all eight apps) admin settings. Mounted behind requireAuth + requireAdmin in server.js, so nothing here is reachable by a
+// Overall (all nine apps) admin settings. Mounted behind requireAuth + requireAdmin in server.js, so nothing here is reachable by a
 // non-admin, whatever the frontend shows.
 const router = express.Router();
 
@@ -42,6 +42,7 @@ router.get("/overview", async (req, res) => {
     apps.workshop.roles["Task owner"] = members("workshop").length - apps.workshop.roles.Coordinator;
     apps.reminder.roles = { Admin: apps.reminder.admins, Member: members("reminder").length };
     apps.tickets.roles = { Admin: apps.tickets.admins, Member: members("tickets").length };
+    apps.helpslip.roles = { Admin: apps.helpslip.admins, Member: members("helpslip").length };
     const themes = { dark: 0, light: 0, notAsked: 0 };
     for (const u of active) themes[u.theme === "dark" ? "dark" : u.theme === "light" ? "light" : "notAsked"] += 1;
     res.json({ totalPeople: users.length, activePeople: active.length, apps, themes });

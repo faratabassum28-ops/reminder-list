@@ -36,7 +36,7 @@ mern-reminder-app/
 ## Admin Settings, per-app roles and light/dark choice
 
 - **Admin Settings** (`/admin`, admins only: the "⚙ Admin settings" button on the app chooser and "Admin Settings" in the Reminder List sidebar). Four tabs:
-  **Apps** (all eight apps, people per role, global on/off switch), **People & access** (who gets which app and which role inside it),
+  **Apps** (all nine apps, people per role, global on/off switch), **People & access** (who gets which app and which role inside it),
   **App settings** (Reminder List settings inline, deep links to the others) and **Appearance** (everyone's light/dark choice; set it or ask again).
 - **Roles per app**: Order Analytics = Confirmation team / Dispatch team / Admin; Certificate Studio = Certificate admin / Certificate issuer-creator
   (`certRole` on the user); EMI Manager = Admin / Manager / CRM / Viewer (+ verifies payments); Lead FMS and Sales FMS = Admin / Caller plus a caller name (`leadFmsRole`/`leadFmsName`, `salesFmsRole`/`salesFmsName`). Hub admins are admins everywhere.
@@ -76,6 +76,26 @@ claimed atomically per ticket, so it can never double-send. Admins can also trig
 4. Make sure every person has their **Slack ID** in the Doer List (needed both for the @ping and to know who clicked).
 5. Free-tier hosting that sleeps: add a cron-job.org job (every 30 min) calling
    `GET https://<your-backend>/api/slack/reminders?key=<TICKET_CRON_SECRET>`.
+
+## Help Slip (9th app)
+
+Same workflow as Help Tickets, on its own collection (`HelpSlip`), its own API (`/api/help-slips`) and its own Slack channel (**#help-slip**).
+Fields follow the Help-Slip form: **Submitted By, Department** (filled from the Doer List), **Raised To, Query, 1st / 2nd / 3rd Best Solution**,
+plus optional **PC Accountable** and **Planned Resolution** (these drive the reminders).
+
+- **Who sees what**: the person it is raised to (Inbox), the person who submitted it (Submitted by me), and admins (**All Help Slips**). Only the person it is raised to can change the status (website or Slack button) — admins cannot, exactly like Help Tickets. A submitter can withdraw a slip while it is still Open.
+- **Access**: tick **Help Slip** per person on Users / Admin Settings. Admins always have it. It is never implied for existing accounts.
+- **Slack**: a new slip posts "New Help-Slip is Filled" (PC + assignee pinged) with **In Progress** / **Resolved** buttons. Reminders (day before, then daily while overdue, 09:00–21:00 IST) reuse the Help Tickets schedule and post to the same #help-slip channel. Website status changes are echoed there too.
+- **Safety**: Help Slip never falls back to `SLACK_WEBHOOK_URL`; with no `SLACK_HELPSLIP_WEBHOOK_URL` it simply skips Slack (website + email still work), so slips cannot land in the Help Tickets channel.
+
+### One-time Slack setup for #help-slip
+1. api.slack.com/apps -> the same app that owns `SLACK_WEBHOOK_URL` -> **Incoming Webhooks** -> *Add New Webhook to Workspace* -> choose **#help-slip** -> copy the URL into `SLACK_HELPSLIP_WEBHOOK_URL` (backend env) and redeploy.
+2. Invite the app to the channel: in #help-slip type `/invite @YourApp`.
+3. Nothing else for buttons: the existing **Interactivity** Request URL (`/api/slack/interactions`) and `SLACK_SIGNING_SECRET` already cover them (Help Slip buttons use the `slip_*` action ids).
+4. Everyone needs their **Slack ID** in the Doer List (same as Help Tickets) to be pinged and to be recognised when they press a button.
+5. Optional: `HELPSLIP_PC_NAMES` (first names allowed as PC; default = `TICKET_PC_NAMES`). The existing cron-job.org URL (`/api/slack/reminders?key=...`) now runs Help Slip reminders too.
+
+Note: the old Pabbly Connect automation that posts "New Help-Slip is Filled" into #help-slip can keep running side by side, but once people submit through this app you will want to switch the Pabbly flow off to avoid double posts.
 
 ## Certificate Studio (5th app)
 

@@ -1,8 +1,8 @@
 // Which apps a user may open. Admins always get every app; legacy accounts with no `apps` value keep the
 // first three so nothing breaks for existing people. Order Analytics ("orders"), Certificate Studio
-// ("certificates"), EMI Manager ("emi"), Lead FMS ("leadfms") and Sales FMS ("salesfms") are NEVER implied: a non-admin only has them
+// ("certificates"), EMI Manager ("emi"), Lead FMS ("leadfms"), Sales FMS ("salesfms") and Help Slip ("helpslip") are NEVER implied: a non-admin only has them
 // when an admin ticked them on the Users page (Order Analytics also needs a desk team).
-export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms"];
+export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip"];
 const LEGACY_APPS = ["reminder", "workshop", "tickets"];
 
 // The desk teams inside Order Analytics. Admins see everything there; everyone else needs one or both.

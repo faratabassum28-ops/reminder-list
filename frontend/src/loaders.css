@@ -284,3 +284,5 @@ html[data-offline-screen] .net-banner { display: none; }
 }
 .ls-leadfms { --ls-a: #8b7bf5; --ls-b: #2a5fd6; }
 .ls-salesfms { --ls-a: #2dd4bf; --ls-b: #0d9488; }
+
+.ls-helpslip { --ls-a: #f59a62; --ls-b: #c2491a; }

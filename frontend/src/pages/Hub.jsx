@@ -15,6 +15,7 @@ import { api as emiApi } from "../emi/api.js";
 import EmiLogo from "../components/EmiLogo.jsx";
 import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
+import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
 import CompanyPulse from "./CompanyPulse.jsx";
 import { canViewCompany } from "../utils/companyView.js";
 import "./hub.css";
@@ -25,11 +26,12 @@ const greeting = () => {
 };
 
 export default function Hub() {
-  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms } = useAuth();
+  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip } = useAuth();
   const navigate = useNavigate();
   const [wsStats, setWsStats] = useState(null);
   const [remStats, setRemStats] = useState(null);
   const [tkCount, setTkCount] = useState(null);
+  const [hsCount, setHsCount] = useState(null);
   const [orderCount, setOrderCount] = useState(null);
   const [certSummary, setCertSummary] = useState(null);
   const [emiPulse, setEmiPulse] = useState(null);
@@ -40,6 +42,7 @@ export default function Hub() {
     if (hasWorkshop) api.wsStats().then(setWsStats).catch(() => {});
     if (hasReminder) api.getMyPerformance?.().then(setRemStats).catch(() => {});
     if (hasTickets) api.getTicketCount().then(setTkCount).catch(() => {});
+    if (hasHelpSlip) api.getHelpSlipCount().then(setHsCount).catch(() => {});
     if (hasOrders) ordersApi.get("/desk/counts").then(setOrderCount).catch(() => {});
     if (hasCertificates) certApi.summary().then(setCertSummary).catch(() => {});
     if (hasEmi) emiApi.get("/pulse").then(setEmiPulse).catch(() => {});
@@ -62,7 +65,7 @@ export default function Hub() {
           <span className="hub-user-name">{user?.name}</span>
           <span className="hub-user-role">{isAdmin ? "Admin" : "Member"}</span>
         </div>
-        {isAdmin && <button type="button" className="hub-ghost" onClick={() => navigate("/admin/apps")} title="Apps, people, roles and settings for all six apps (admins only)">⚙ Admin settings</button>}
+        {isAdmin && <button type="button" className="hub-ghost" onClick={() => navigate("/admin/apps")} title="Apps, people, roles and settings for all nine apps (admins only)">⚙ Admin settings</button>}
         <button type="button" className="hub-ghost" onClick={toggleTheme} aria-label="Toggle theme">
           {theme === "dark" ? "☀ Light" : "☾ Dark"}
         </button>
@@ -227,6 +230,25 @@ export default function Hub() {
               <li>Revenue and collections, refreshed every morning</li>
             </ul>
             <div className="hub-card-foot"><span className="hub-pill hub-pill-quiet">Open</span></div>
+          </button>}
+          {hasHelpSlip && <button type="button" className="hub-card hub-card-helpslip" onClick={() => open("/help-slip")}>
+            <div className="hub-card-head">
+              <HelpSlipLogo size={54} />
+              <span className="hub-card-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2>Help Slip</h2>
+            <p>Raise a query to a teammate with your best solutions. It's posted to the #help-slip channel and tracked until it's resolved.</p>
+            <ul className="hub-card-points">
+              <li>Submit a slip to any doer, with up to 3 solutions</li>
+              <li>Your inbox — only you see slips raised to you</li>
+              {isAdmin && <li>All Help Slips overview (admin)</li>}
+            </ul>
+            <div className="hub-card-foot">
+              {hsCount?.inbox > 0 && <span className="hub-pill hub-pill-bad">{hsCount.inbox} waiting on you</span>}
+              {isAdmin && hsCount?.open > 0 && <span className="hub-pill hub-pill-alert">{hsCount.open} open across the team</span>}
+              {hsCount && !hsCount.inbox && !(isAdmin && hsCount.open > 0) && <span className="hub-pill">Nothing waiting on you</span>}
+              {!hsCount && <span className="hub-pill hub-pill-quiet">Open</span>}
+            </div>
           </button>}
         </div>
       </main>

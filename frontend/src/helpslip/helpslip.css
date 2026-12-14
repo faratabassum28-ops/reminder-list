@@ -1,0 +1,47 @@
+/* ---------------------------------------------------------------------
+   Help Slip app (9th app) — reuses the app's tokens, table, card and modal
+   styles (the .ticket-* rules in index.css are shared with Help Tickets).
+   `.hs-scope` re-tints the accent to terracotta so it reads as its own
+   place next to the teal Help Tickets and the purple Reminder List.
+------------------------------------------------------------------------*/
+.hs-scope {
+  --accent: #c2491a;
+  --accent-dark: #93360f;
+  --accent-light: #fbe6db;
+  --accent-2: #d9622b;
+}
+:root[data-theme="dark"] .hs-scope {
+  --accent: #f08a5d;
+  --accent-dark: #f7b08f;
+  --accent-light: rgba(240, 138, 93, 0.16);
+  --accent-2: #f39a72;
+}
+.hs-scope .sidebar { background: linear-gradient(190deg, #2b1710, #170c08); }
+.hs-scope .nav-link.active { background: rgba(245, 154, 98, 0.22); }
+.hs-scope .nav-link.hs-switch { width: 100%; background: none; border: none; font: inherit; text-align: left; cursor: pointer; margin-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); border-radius: 0 0 8px 8px; padding-top: 12px; opacity: 0.85; }
+
+/* "New Help Slip" — an indigo call-to-action that stands out against the terracotta app. */
+.btn-slip,
+.btn-slip:not(:disabled):hover {
+  background: linear-gradient(135deg, #6a5cf0, #3b82f6);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+  padding: 9px 20px;
+  box-shadow: 0 3px 12px rgba(59, 100, 246, 0.35);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+.btn-slip:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(59, 100, 246, 0.45); filter: brightness(1.04); }
+.btn-slip:not(:disabled):active { transform: translateY(0); }
+.btn-slip:disabled { opacity: 0.6; cursor: wait; box-shadow: none; }
+
+/* Clickable Open / In progress cards on the All Help Slips page act as status filters. */
+.hs-scope .card-filter { cursor: pointer; font: inherit; color: inherit; text-align: left; }
+.hs-scope .card-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hs-scope .card-filter-active { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-light); }
+
+/* The three "best solution" lines inside an opened slip. */
+.hs-solutions { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--panel-alt); display: grid; gap: 6px; font-size: 13.5px; }
+.hs-solutions b { color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 8px; }
+.hs-solutions .hs-empty { color: var(--faint); }

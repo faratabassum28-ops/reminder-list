@@ -1,0 +1,38 @@
+diff -ru a/backend/orders/src/services/recancelSweep.js b/backend/orders/src/services/recancelSweep.js
+--- a/backend/orders/src/services/recancelSweep.js	2026-12-11 05:34:42.164031437 +0000
++++ b/backend/orders/src/services/recancelSweep.js	2026-12-11 05:34:42.432453684 +0000
+@@ -83,8 +83,11 @@
+           if (live) await svc.restoreToDispatch(d.orderId, { id: 'system', name: 'System' }, 'low RTO risk' + (needs ? '; already cancelled in Shopify/Shiprocket: re-create it there' : ''));
+           if (needs) recreate.push(d.orderId);
+           count(needs ? 'back_needs_recreate' : 'back_to_dispatch');
++        } else if (!risk) {
++          // The risk level is filled in later by the Shiprocket sync. A Shopify cancel cannot be undone, so an order whose risk is not known yet is left alone; the next sweep looks at it again.
++          say(`${tag}  left alone (risk not known yet: checked again at the next sweep)`); count('keep_unknown');
+         } else {
+-          await cancelEverywhere(d.orderId, tag, `risk: ${risk || 'unknown'}`); count('stay_cancelled');
++          await cancelEverywhere(d.orderId, tag, `risk: ${risk}`); count('stay_cancelled');
+         }
+       } catch (e) {
+         say(`${tag}  FAILED: ${e.message}`); count('failed'); failed.push({ orderId: d.orderId, error: e.message });
+@@ -105,6 +108,7 @@
+   out.push(`• Back to Dispatch, must be re-created in Shopify/Shiprocket first: ${t.back_needs_recreate || 0}${r.recreate.length ? `\n   ${ids(r.recreate)}` : ''}`);
+   out.push(`• Kept cancelled, cancelled in Shiprocket + Shopify: ${(t.stay_cancelled || 0) + (t.stay_cancelled_declined || 0)}`);
+   out.push(`• Left alone (Shopify-side or partial-payment cancels): ${t.keep_special || 0}`);
++  if (t.keep_unknown) out.push(`• Risk not known yet, left alone for now: ${t.keep_unknown}`);
+   if (t.failed) out.push(`• *Failed: ${t.failed}*  ${ids(r.failed.map((f) => f.orderId))}`);
+   if (!r.live) out.push('Dry run only. Set RECANCEL_SWEEP_LIVE=1 on the server to apply.');
+   return out.join('\n');
+diff -ru a/backend/orders/test/recancelSweep.test.js b/backend/orders/test/recancelSweep.test.js
+--- a/backend/orders/test/recancelSweep.test.js	2026-12-11 05:34:42.165362176 +0000
++++ b/backend/orders/test/recancelSweep.test.js	2026-12-11 05:34:42.433467629 +0000
+@@ -27,8 +27,8 @@
+   const f = fakes([mk(1, 'low'), mk(2, 'medium'), mk(3, 'high'), mk(4, null)]);
+   const r = await go(f);
+   assert.deepEqual(f.calls.restore.map((x) => x.id), [1]);
+-  assert.deepEqual(f.calls.cancel, [2, 3, 4]);
+-  assert.deepEqual(r.tally, { back_to_dispatch: 1, stay_cancelled: 3 });
++  assert.deepEqual(f.calls.cancel, [2, 3]); // #4 has no risk level yet: left alone, never cancelled in Shopify
++  assert.deepEqual(r.tally, { back_to_dispatch: 1, stay_cancelled: 2, keep_unknown: 1 });
+ });
+ 
+ test('a dry run changes nothing', async () => {

@@ -7,6 +7,7 @@ import CertificatesLogo from "./CertificatesLogo.jsx";
 import EmiLogo from "./EmiLogo.jsx";
 import LeadFmsLogo from "./LeadFmsLogo.jsx";
 import SalesFmsLogo from "./SalesFmsLogo.jsx";
+import HelpSlipLogo from "./HelpSlipLogo.jsx";
 import OfflineScreen from "./OfflineScreen.jsx";
 import { useNetwork } from "../context/NetworkContext.jsx";
 
@@ -28,6 +29,7 @@ const APPS = {
   emi: { Mark: EmiLogo, name: "EMI Manager", cls: "ls-emi" },
   leadfms: { Mark: LeadFmsLogo, name: "Lead FMS", cls: "ls-leadfms" },
   salesfms: { Mark: SalesFmsLogo, name: "Sales FMS", cls: "ls-salesfms" },
+  helpslip: { Mark: HelpSlipLogo, name: "Help Slip", cls: "ls-helpslip" },
 };
 
 const STEPS = ["Getting things ready", "Checking your session", "Loading your workspace", "Almost there"];

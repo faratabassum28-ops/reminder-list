@@ -493,6 +493,19 @@ export const api = {
   deleteTicket: (id) => request(`/tickets/${id}`, { method: "DELETE" }),
 
   // ============================================================
+  // HELP SLIP (9th app — same flow as Help Tickets, own channel)
+  // ============================================================
+
+  getHelpSlipMeta: () => request("/help-slips/meta"),
+  getHelpSlipCount: () => request("/help-slips/count"),
+  getHelpSlipAlerts: () => request("/help-slips/alerts"),
+  // params: "?box=inbox|sent|all&status=&q=&page=&limit="
+  getHelpSlips: (params = "") => request(`/help-slips${params}`),
+  createHelpSlip: (data) => request("/help-slips", { method: "POST", body: JSON.stringify(data) }),
+  updateHelpSlip: (id, data) => request(`/help-slips/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteHelpSlip: (id) => request(`/help-slips/${id}`, { method: "DELETE" }),
+
+  // ============================================================
   // MESSAGES
   // ============================================================
 

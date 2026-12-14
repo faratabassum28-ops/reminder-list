@@ -22,6 +22,7 @@ import chatbotRoutes from "./routes/chatbot.js";
 import messageRoutes from "./routes/messages.js";
 import workshopRoutes from "./routes/workshops.js";
 import ticketRoutes from "./routes/tickets.js";
+import helpSlipRoutes from "./routes/helpSlips.js";
 import slackRoutes from "./routes/slack.js";
 import orders from "./orders/index.js";
 import atwaaOrders from "./orders/brands.js";
@@ -32,6 +33,7 @@ import salesfms from "./salesfms/index.js";
 import { syncOrdersTeam } from "./utils/ordersTeam.js";
 import { syncEmiTeam } from "./utils/emiTeam.js";
 import { runTicketReminders, inReminderWindow } from "./utils/ticketReminders.js";
+import { runSlipReminders } from "./utils/slipReminders.js";
 import { getSettings } from "./models/Settings.js";
 import { sendDailyReminders } from "./utils/sendDailyReminders.js";
 import { requireAuth, requireAdmin, requireApp } from "./middleware/auth.js";
@@ -194,6 +196,10 @@ app.use("/api/messages", requireAuth, requireApp("reminder"), messageRoutes);
 // Who may see a given ticket is enforced inside the router: only the doer
 // it is assigned to, the doer who raised it, and admins.
 app.use("/api/tickets", requireAuth, requireApp("tickets"), ticketRoutes);
+// Help Slip — the 9th app ("helpslip" access). Same flow as Help Tickets on its own collection, with Slack posts going to
+// its own channel (SLACK_HELPSLIP_WEBHOOK_URL). Who may see a given slip is enforced inside the router: only the doer it
+// is raised to, the doer who submitted it, and admins.
+app.use("/api/help-slips", requireAuth, requireApp("helpslip"), helpSlipRoutes);
 // Workshop PMS sub-site. Member-level (anyone signed in can submit a workshop
 // request and complete their own tasks); approving, rejecting, deleting,
 // templates and the Launch Verification hand-off are admin-only inside the
@@ -282,6 +288,8 @@ cron.schedule("0 * * * *", () => {
 async function ticketReminderTick() {
   if (!inReminderWindow()) return;
   try { await runTicketReminders(); } catch (err) { console.error("[ticket-reminders] failed:", err.message); }
+  // Help Slip reminders go to their own channel, on the same schedule. A failure in one never blocks the other.
+  try { await runSlipReminders(); } catch (err) { console.error("[slip-reminders] failed:", err.message); }
 }
 cron.schedule("*/30 * * * *", ticketReminderTick, { timezone: "Asia/Kolkata" });
 

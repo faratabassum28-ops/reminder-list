@@ -8,7 +8,7 @@ export function useAuth() {
   const admin = user?.role === "admin" || user?.salesFmsRole === "admin";
   return {
     user, loading: false, slow: false, logout: hub.logout, updateProfile: hub.updateProfile,
-    appCount: [hub.hasReminder, hub.hasWorkshop, hub.hasTickets, hub.hasOrders, hub.hasCertificates, hub.hasEmi, hub.hasLeadFms, hub.hasSalesFms].filter(Boolean).length,
+    appCount: [hub.hasReminder, hub.hasWorkshop, hub.hasTickets, hub.hasOrders, hub.hasCertificates, hub.hasEmi, hub.hasLeadFms, hub.hasSalesFms, hub.hasHelpSlip].filter(Boolean).length,
     isAdmin: admin, isLeadAdmin: admin, leadName: user?.salesFmsName || user?.name || "",
   };
 }

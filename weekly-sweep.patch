@@ -1,0 +1,348 @@
+diff -ruN a/backend/orders/src/routes/desk.js b/backend/orders/src/routes/desk.js
+--- a/backend/orders/src/routes/desk.js	2026-12-11 03:42:34.170382958 +0000
++++ b/backend/orders/src/routes/desk.js	2026-12-11 03:42:34.171515477 +0000
+@@ -113,6 +113,17 @@
+ }));
+ 
+ // Admin: send every partial-paid order (and any whose last try failed) to Shopify as "paid X, Y remaining". Safe to press again.
++// Cancelled-orders sweep (last N days): low-risk orders back to Dispatch, the rest cancelled in Shiprocket + Shopify. A dry run answers at once with the full list;
++// a live run takes about a second per order, so it carries on in the background and posts its summary to Slack when it is done.
++router.post('/recancel-sweep', adminOnly, wrap(async (req, res) => {
++  const sweep = require('../services/recancelSweep');
++  const b = req.body || {};
++  const opts = { live: b.live === true, days: Number(b.days) || 7 };
++  if (sweep.isRunning()) throw httpErr(409, 'A sweep is already running');
++  if (!opts.live) return res.json(await sweep.run(opts));
++  sweep.runAndReport(opts);
++  res.status(202).json({ started: true, note: 'Running in the background. The summary is posted to Slack when it finishes.' });
++}));
+ router.post('/partials/sync-shopify', adminOnly, wrap(async (req, res) => res.json(await svc.syncPartialsToShopify({ limit: 2000 }))));
+ router.post('/orders/:orderId/partial/sync-shiprocket', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
+ router.post('/orders/:orderId/partial/sync-shopify', need('confirmation'), wrap(async (req, res) => res.json(await require('../services/shopifyPartial').syncDesk(orderIdOf(req)))));
+diff -ruN a/backend/orders/src/services/deskService.js b/backend/orders/src/services/deskService.js
+--- a/backend/orders/src/services/deskService.js	2026-12-11 03:42:34.165195406 +0000
++++ b/backend/orders/src/services/deskService.js	2026-12-11 03:42:34.166304074 +0000
+@@ -1514,6 +1514,7 @@
+     setTimeout(tick, 45000);
+     setInterval(tick, every * 60 * 1000);
+   }
++  try { require('./recancelSweep').start(); } catch (e) { console.warn('[desk] weekly cancelled-orders sweep did not start:', e.message); } // off unless RECANCEL_SWEEP=1
+ }
+ 
+ module.exports = { restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+diff -ruN a/backend/orders/src/services/recancelSweep.js b/backend/orders/src/services/recancelSweep.js
+--- a/backend/orders/src/services/recancelSweep.js	1970-01-01 00:00:00.000000000 +0000
++++ b/backend/orders/src/services/recancelSweep.js	2026-12-11 03:42:34.156849196 +0000
+@@ -0,0 +1,153 @@
++// Cancelled-orders sweep (last N days, default 7):
++//   LOW Shiprocket RTO risk  -> brought back to the Dispatch queue (Generate label).
++//   everything else          -> stays cancelled, and is cancelled in Shiprocket and Shopify too (so all three systems agree).
++// NOT touched (stay cancelled, nothing sent anywhere): cancelled in Shopify by someone else, partial-payment originals ("replaced by -C"), orders with no risk level.
++// A low-risk order the CUSTOMER turned down (reason in KEEP_REASONS below) is NOT brought back: it is cancelled everywhere like the rest.
++// A low-risk order that is already cancelled in Shiprocket or Shopify CANNOT be reopened by this app (Shopify cancels are final): it is still brought
++// back here but flagged "NEEDS RE-CREATE" so the team re-creates it in Shopify / Shiprocket.
++// Safe to run again and again: a restored order leaves the Cancelled stage, and a cancel that already happened comes back as "already".
++//
++// Three ways to run it:
++//   * weekly by itself on the server    RECANCEL_SWEEP=1 (+ RECANCEL_SWEEP_LIVE=1 to apply; without it the weekly run is a dry run that only reports)
++//   * from the desk API                 POST /api/orders/desk/recancel-sweep   (admins only)  { live, days }
++//   * by hand                           node recancel-sweep.mjs [--live] [--days 7] [--limit 20] [--only 3427,3446]
++//
++// Server settings (all optional):
++//   RECANCEL_SWEEP=1                    switch the weekly run on (default: off)
++//   RECANCEL_SWEEP_LIVE=1               apply the changes (default: dry run, report only)
++//   RECANCEL_SWEEP_DAY=1                0 = Sunday ... 6 = Saturday (default 1, Monday), India time
++//   RECANCEL_SWEEP_HOUR=12              0-23, India time (default 12)
++//   RECANCEL_SWEEP_KEEP_REASONS=...     comma list of cancel reasons that are never brought back; "-" = bring back every low-risk order
++//   SLACK_WEBHOOK_URL                   the summary is posted here when it is set
++
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++let running = false;
++
++const DEFAULT_KEEP_REASONS = ['customer not interested', 'ordered by mistake', 'wrong number / fake order', 'duplicate order'];
++function keepReasons() {
++  const raw = process.env.RECANCEL_SWEEP_KEEP_REASONS;
++  if (raw === undefined) return DEFAULT_KEEP_REASONS;
++  if (raw.trim() === '-') return [];
++  return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
++}
++
++function realDeps() {
++  const { DeskOrder, ShopifyOrder } = require('../models');
++  return { DeskOrder, ShopifyOrder, svc: require('./deskService'), SR: require('./shiprocketClient') };
++}
++
++const isRunning = () => running;
++
++// opts: { live, days, limit, only: [orderIds], sleepMs, keepReasons, onStart(total), onLine(text) }.  inject: the four helpers (tests pass fakes).
++async function run(opts = {}, inject = null) {
++  const live = opts.live === true;
++  const days = Math.min(60, Math.max(1, Number(opts.days) || 7));
++  const limit = Number(opts.limit) || 0;
++  const only = Array.isArray(opts.only) ? opts.only : [];
++  const pause = opts.sleepMs !== undefined ? opts.sleepMs : (live ? 500 : 0);
++  const keep = opts.keepReasons || keepReasons();
++  const onStart = opts.onStart || (() => {});
++  const lines = [];
++  const say = (s) => { lines.push(s); if (opts.onLine) opts.onLine(s); };
++  if (running) throw Object.assign(new Error('A sweep is already running'), { status: 409 });
++  running = true;
++  try {
++    const { DeskOrder, ShopifyOrder, svc, SR } = inject || realDeps();
++    const since = new Date(Date.now() - days * 864e5);
++    let q = DeskOrder.find({ stage: 'cancelled', 'cancel.at': { $gte: since }, ...(only.length ? { orderId: { $in: only } } : {}) }).select('orderId cancel rtoRisk').sort({ 'cancel.at': 1 }).lean();
++    if (limit) q = q.limit(limit);
++    const orders = await q;
++    onStart(orders.length);
++
++    const tally = {}; const recreate = []; const failed = [];
++    const count = (k) => { tally[k] = (tally[k] || 0) + 1; };
++    const cancelEverywhere = async (id, tag, why) => {
++      say(`${tag}  keep cancelled (${why}) -> cancel in Shiprocket + Shopify`);
++      if (live) { const r = await svc.propagateCancel(id); say(`        Shipway:${(r.shipway && r.shipway.state) || '-'}  Shiprocket:${r.shiprocket.state}  Shopify:${r.shopify.state}`); }
++    };
++    for (const d of orders) {
++      const c = d.cancel || {};
++      const risk = d.rtoRisk && d.rtoRisk.level;
++      const tag = `#${d.orderId}`;
++      try {
++        if (c.byName === 'Shopify' || c.replaced) { say(`${tag}  keep cancelled (${c.replaced ? 'partial-payment original' : 'cancelled in Shopify by someone else'})`); count('keep_special'); continue; }
++        if (risk === 'low' && keep.includes(String(c.reason || '').trim().toLowerCase())) {
++          await cancelEverywhere(d.orderId, tag, `low risk, but the customer turned it down: ${c.reason}`); count('stay_cancelled_declined');
++        } else if (risk === 'low') {
++          const so = await ShopifyOrder.findOne({ orderId: d.orderId }).select('cancelledAt').lean();
++          let srCancelled = false; let srNote = '';
++          if (SR.isConfigured()) { try { const f = await SR.getOrderShipment(d.orderId); if (f.found) srCancelled = /cancel/i.test(String(f.response.order.status || '')); else srNote = 'not in Shiprocket'; } catch (e) { srNote = `Shiprocket check failed: ${e.message}`; } }
++          const shopCancelled = Boolean(so && so.cancelledAt);
++          const needs = shopCancelled || srCancelled;
++          say(`${tag}  LOW risk -> back to Dispatch${needs ? `  *** NEEDS RE-CREATE (${shopCancelled ? 'cancelled in Shopify' : ''}${shopCancelled && srCancelled ? ' + ' : ''}${srCancelled ? 'cancelled in Shiprocket' : ''}) ***` : ''}${srNote ? `  (${srNote})` : ''}`);
++          if (live) await svc.restoreToDispatch(d.orderId, { id: 'system', name: 'System' }, 'low RTO risk' + (needs ? '; already cancelled in Shopify/Shiprocket: re-create it there' : ''));
++          if (needs) recreate.push(d.orderId);
++          count(needs ? 'back_needs_recreate' : 'back_to_dispatch');
++        } else {
++          await cancelEverywhere(d.orderId, tag, `risk: ${risk || 'unknown'}`); count('stay_cancelled');
++        }
++      } catch (e) {
++        say(`${tag}  FAILED: ${e.message}`); count('failed'); failed.push({ orderId: d.orderId, error: e.message });
++        if (e.code === 'auth') break; // Shopify / Shiprocket login problem: every next order would fail the same way
++      }
++      if (live && pause) await sleep(pause);
++    }
++    return { live, days, total: orders.length, tally, recreate, failed, lines };
++  } finally { running = false; }
++}
++
++// One Slack message with the counts, and the order numbers somebody still has to re-create.
++function summaryText(r) {
++  const t = r.tally || {};
++  const ids = (a) => (a.length > 40 ? `${a.slice(0, 40).map((n) => `#${n}`).join(', ')} +${a.length - 40} more` : a.map((n) => `#${n}`).join(', '));
++  const out = [`*Cancelled-orders sweep* (${r.live ? 'LIVE' : 'DRY RUN: nothing changed'}, last ${r.days} days): ${r.total} orders`];
++  out.push(`• Back to Dispatch, ready to ship: ${t.back_to_dispatch || 0}`);
++  out.push(`• Back to Dispatch, must be re-created in Shopify/Shiprocket first: ${t.back_needs_recreate || 0}${r.recreate.length ? `\n   ${ids(r.recreate)}` : ''}`);
++  out.push(`• Kept cancelled, cancelled in Shiprocket + Shopify: ${(t.stay_cancelled || 0) + (t.stay_cancelled_declined || 0)}`);
++  out.push(`• Left alone (Shopify-side or partial-payment cancels): ${t.keep_special || 0}`);
++  if (t.failed) out.push(`• *Failed: ${t.failed}*  ${ids(r.failed.map((f) => f.orderId))}`);
++  if (!r.live) out.push('Dry run only. Set RECANCEL_SWEEP_LIVE=1 on the server to apply.');
++  return out.join('\n');
++}
++async function notify(text) {
++  const url = process.env.SLACK_WEBHOOK_URL;
++  if (!url) return false;
++  try { const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(10000) }); return res.ok; }
++  catch (e) { console.warn('[sweep] Slack post failed:', e.message); return false; }
++}
++
++// Run once, log it, post it. Never throws (it runs inside a timer).
++async function runAndReport(opts) {
++  try {
++    const r = await run(opts);
++    console.log(`[sweep] ${r.live ? 'live' : 'dry run'}: ${r.total} orders`, r.tally);
++    await notify(summaryText(r));
++    return r;
++  } catch (e) {
++    console.warn('[sweep] failed:', e.message);
++    if (e.status !== 409) await notify(`*Cancelled-orders sweep FAILED:* ${e.message}`);
++    return null;
++  }
++}
++
++// Weekly timer. Off unless RECANCEL_SWEEP=1. Checks every 5 minutes whether it is the chosen day and hour in India time.
++function start() {
++  if (process.env.RECANCEL_SWEEP !== '1') return;
++  const num = (v, d, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : d; };
++  const day = num(process.env.RECANCEL_SWEEP_DAY, 1, 0, 6);
++  const hour = num(process.env.RECANCEL_SWEEP_HOUR, 12, 0, 23);
++  const live = process.env.RECANCEL_SWEEP_LIVE === '1';
++  let lastDone = '';
++  const tick = () => {
++    const ist = new Date(Date.now() + 330 * 60000); // India time = UTC + 5:30
++    if (ist.getUTCDay() !== day || ist.getUTCHours() !== hour) return;
++    const key = ist.toISOString().slice(0, 10);
++    if (key === lastDone) return; // once per day, even though the timer fires 12 times in that hour
++    lastDone = key;
++    runAndReport({ live });
++  };
++  setInterval(tick, 5 * 60 * 1000);
++  console.log(`[sweep] weekly cancelled-orders sweep is on: day ${day}, ${hour}:00 India time, ${live ? 'LIVE' : 'dry run (report only)'}`);
++}
++
++module.exports = { run, runAndReport, summaryText, notify, start, isRunning, keepReasons, DEFAULT_KEEP_REASONS };
+diff -ruN a/backend/orders/test/recancelSweep.test.js b/backend/orders/test/recancelSweep.test.js
+--- a/backend/orders/test/recancelSweep.test.js	1970-01-01 00:00:00.000000000 +0000
++++ b/backend/orders/test/recancelSweep.test.js	2026-12-11 03:42:34.160876835 +0000
+@@ -0,0 +1,84 @@
++// The cancelled-orders sweep against plain fakes (no database): who is brought back, who is cancelled everywhere, who is left alone.
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const sweep = require('../src/services/recancelSweep');
++
++const NOW = Date.now();
++const mk = (orderId, risk, cancel = {}) => ({ orderId, rtoRisk: risk ? { level: risk } : null, cancel: { reason: 'Other', at: new Date(NOW - 864e5), byName: 'Asha', ...cancel } });
++function fakes(orders, { shopifyCancelled = [], srCancelled = [], boom = {} } = {}) {
++  const calls = { restore: [], cancel: [] };
++  const chain = (rows) => { const q = { select: () => q, sort: () => q, limit: (n) => { rows = rows.slice(0, n); return q; }, lean: () => q, then: (res, rej) => Promise.resolve(rows).then(res, rej) }; return q; };
++  return {
++    calls,
++    inject: {
++      DeskOrder: { find: (f) => chain(orders.filter((o) => !f.orderId || f.orderId.$in.includes(o.orderId))) },
++      ShopifyOrder: { findOne: ({ orderId }) => chain(shopifyCancelled.includes(orderId) ? { cancelledAt: new Date() } : null) },
++      svc: {
++        restoreToDispatch: async (id, who, note) => { if (boom[id]) throw new Error(boom[id]); calls.restore.push({ id, note }); },
++        propagateCancel: async (id) => { calls.cancel.push(id); return { shiprocket: { state: 'cancelled' }, shopify: { state: 'cancelled' } }; },
++      },
++      SR: { isConfigured: () => true, getOrderShipment: async (id) => ({ found: true, response: { order: { status: srCancelled.includes(id) ? 'CANCELED' : 'NEW' } } }) },
++    },
++  };
++}
++const go = (f, opts = {}) => sweep.run({ live: true, sleepMs: 0, keepReasons: sweep.DEFAULT_KEEP_REASONS, ...opts }, f.inject);
++
++test('low risk goes back to Dispatch, every other risk is cancelled in Shiprocket + Shopify', async () => {
++  const f = fakes([mk(1, 'low'), mk(2, 'medium'), mk(3, 'high'), mk(4, null)]);
++  const r = await go(f);
++  assert.deepEqual(f.calls.restore.map((x) => x.id), [1]);
++  assert.deepEqual(f.calls.cancel, [2, 3, 4]);
++  assert.deepEqual(r.tally, { back_to_dispatch: 1, stay_cancelled: 3 });
++});
++
++test('a dry run changes nothing', async () => {
++  const f = fakes([mk(1, 'low'), mk(2, 'high')]);
++  const r = await go(f, { live: false });
++  assert.equal(f.calls.restore.length + f.calls.cancel.length, 0);
++  assert.equal(r.live, false); assert.equal(r.total, 2);
++});
++
++test('low risk already cancelled in Shopify or Shiprocket is restored but flagged to re-create', async () => {
++  const f = fakes([mk(1, 'low'), mk(2, 'low'), mk(3, 'low')], { shopifyCancelled: [1], srCancelled: [2] });
++  const r = await go(f);
++  assert.deepEqual(r.recreate, [1, 2]);
++  assert.deepEqual(r.tally, { back_needs_recreate: 2, back_to_dispatch: 1 });
++  assert.match(f.calls.restore[0].note, /re-create/); assert.doesNotMatch(f.calls.restore[2].note, /re-create/);
++});
++
++test('Shopify-side cancels and partial-payment originals are left alone', async () => {
++  const f = fakes([mk(1, 'low', { byName: 'Shopify' }), mk(2, 'low', { replaced: true }), mk(3, 'high', { byName: 'Shopify' })]);
++  const r = await go(f);
++  assert.equal(f.calls.restore.length + f.calls.cancel.length, 0);
++  assert.deepEqual(r.tally, { keep_special: 3 });
++});
++
++test('a low-risk order the customer turned down is cancelled everywhere, not brought back', async () => {
++  const f = fakes([mk(1, 'low', { reason: 'Duplicate order' }), mk(2, 'low', { reason: 'Wrong number / fake order' }), mk(3, 'low', { reason: 'Other' })]);
++  const r = await go(f);
++  assert.deepEqual(f.calls.cancel, [1, 2]); assert.deepEqual(f.calls.restore.map((x) => x.id), [3]);
++  assert.deepEqual(r.tally, { stay_cancelled_declined: 2, back_to_dispatch: 1 });
++});
++
++test('one failing order does not stop the rest, and is reported', async () => {
++  const f = fakes([mk(1, 'low'), mk(2, 'low')], { boom: { 1: 'db down' } });
++  const r = await go(f);
++  assert.deepEqual(f.calls.restore.map((x) => x.id), [2]);
++  assert.deepEqual(r.failed, [{ orderId: 1, error: 'db down' }]); assert.equal(r.tally.failed, 1);
++});
++
++test('only / limit narrow the run, and a second run at the same time is refused', async () => {
++  const f = fakes([mk(1, 'low'), mk(2, 'low'), mk(3, 'low')]);
++  assert.equal((await go(f, { only: [2] })).total, 1);
++  assert.equal((await go(f, { limit: 2 })).total, 2);
++  const slow = go(f); // started, not finished
++  await assert.rejects(go(f), (e) => e.status === 409);
++  await slow;
++  assert.equal(sweep.isRunning(), false);
++});
++
++test('the Slack summary names the orders that still need re-creating', async () => {
++  const f = fakes([mk(7, 'low'), mk(8, 'high')], { shopifyCancelled: [7] });
++  const text = sweep.summaryText(await go(f));
++  assert.match(text, /LIVE/); assert.match(text, /#7/); assert.match(text, /re-created in Shopify\/Shiprocket first: 1/);
++});
+diff -ruN a/backend/recancel-sweep.mjs b/backend/recancel-sweep.mjs
+--- a/backend/recancel-sweep.mjs	2026-12-11 03:42:34.150707992 +0000
++++ b/backend/recancel-sweep.mjs	2026-12-11 03:42:34.152256566 +0000
+@@ -1,11 +1,8 @@
+-// One-off: orders cancelled in the LAST 7 DAYS.
++// Run the cancelled-orders sweep by hand. The logic lives in orders/src/services/recancelSweep.js (the server also runs it weekly, see the top of that file).
+ //   LOW Shiprocket RTO risk  -> brought back to the Dispatch queue (Generate label).
+-//   everything else          -> stays cancelled, and is cancelled in Shiprocket and Shopify too (so all three systems agree).
++//   everything else          -> stays cancelled, and is cancelled in Shiprocket and Shopify too.
+ //   node recancel-sweep.mjs              -> DRY RUN: only lists what it would do. Changes nothing.
+-//   node recancel-sweep.mjs --live       -> does it.   Optional: --days 7  --limit 20
+-// NOT touched (stay cancelled, nothing sent anywhere): cancelled in Shopify by someone else, partial-payment originals ("replaced by -C"), orders with no risk level.
+-// A low-risk order that is already cancelled in Shiprocket or Shopify CANNOT be reopened by this app (Shopify cancels are final): it is still brought back here
+-// but listed as "NEEDS RE-CREATE" so the team re-creates it in Shopify / Shiprocket. The dry run shows those first.
++//   node recancel-sweep.mjs --live       -> does it.   Optional: --days 7  --limit 20  --only 3427,3446
+ import "dotenv/config";
+ import mongoose from "mongoose";
+ import { createRequire } from "module";
+@@ -15,44 +12,15 @@
+ const days = arg("--days", 7); const limit = arg("--limit", 0);
+ const oi = process.argv.indexOf("--only"); const only = oi > -1 ? String(process.argv[oi + 1] || "").split(",").map((x) => Number(x.trim().replace("#", ""))).filter((n) => Number.isInteger(n) && n > 0) : [];
+ if (oi > -1 && !only.length) { console.error("--only needs order numbers, e.g.  --only 3427  or  --only 3427,3446"); process.exit(1); }
+-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+ 
+ await mongoose.connect(process.env.MONGO_URI);
+-const { DeskOrder, ShopifyOrder } = require("./orders/src/models");
+-const svc = require("./orders/src/services/deskService");
+-const SR = require("./orders/src/services/shiprocketClient");
+-require("./orders/src/services/shopifyAuth"); // registers the stored "Connect Shopify" token, same as the live server (without it the script only tries the client-credentials login, which fails for stores outside the Dev Dashboard organization)
+-
+-const since = new Date(Date.now() - days * 864e5);
+-let q = DeskOrder.find({ stage: "cancelled", "cancel.at": { $gte: since }, ...(only.length ? { orderId: { $in: only } } : {}) }).select("orderId cancel rtoRisk").sort({ "cancel.at": 1 }).lean();
+-if (limit) q = q.limit(limit);
+-const orders = await q;
+-console.log(`${live ? "LIVE" : "DRY RUN"}: ${orders.length} order(s) cancelled in the last ${days} days\n`);
+-
+-const tally = {};
+-const count = (k) => { tally[k] = (tally[k] || 0) + 1; };
+-for (const d of orders) {
+-  const c = d.cancel || {};
+-  const risk = d.rtoRisk && d.rtoRisk.level;
+-  const tag = `#${d.orderId}`;
+-  try {
+-    if (c.byName === "Shopify" || c.replaced) { console.log(`${tag}  keep cancelled (${c.replaced ? "partial-payment original" : "cancelled in Shopify by someone else"})`); count("keep_special"); continue; }
+-    if (risk === "low") {
+-      const so = await ShopifyOrder.findOne({ orderId: d.orderId }).select("cancelledAt").lean();
+-      let srCancelled = false; let srNote = "";
+-      if (SR.isConfigured()) { try { const f = await SR.getOrderShipment(d.orderId); if (f.found) srCancelled = /cancel/i.test(String(f.response.order.status || "")); else srNote = "not in Shiprocket"; } catch (e) { srNote = `Shiprocket check failed: ${e.message}`; } }
+-      const needs = (so && so.cancelledAt) || srCancelled;
+-      console.log(`${tag}  LOW risk -> back to Dispatch${needs ? `  *** NEEDS RE-CREATE (${so && so.cancelledAt ? "cancelled in Shopify" : ""}${so && so.cancelledAt && srCancelled ? " + " : ""}${srCancelled ? "cancelled in Shiprocket" : ""}) ***` : ""}${srNote ? `  (${srNote})` : ""}`);
+-      if (live) await svc.restoreToDispatch(d.orderId, { id: "system", name: "System" }, "low RTO risk" + (needs ? "; already cancelled in Shopify/Shiprocket: re-create it there" : ""));
+-      count(needs ? "back_needs_recreate" : "back_to_dispatch");
+-    } else {
+-      console.log(`${tag}  keep cancelled (risk: ${risk || "unknown"}) -> cancel in Shiprocket + Shopify`);
+-      if (live) { const r = await svc.propagateCancel(d.orderId); console.log(`        Shipway:${r.shipway && r.shipway.state || "-"}  Shiprocket:${r.shiprocket.state}  Shopify:${r.shopify.state}`); }
+-      count("stay_cancelled");
+-    }
+-  } catch (e) { console.log(`${tag}  FAILED: ${e.message}`); count("failed"); if (e.code === "auth") break; }
+-  if (live) await sleep(500);
+-}
+-console.log("\nSummary:", tally);
++require("./orders/src/services/shopifyAuth"); // registers the stored "Connect Shopify" token, same as the live server
++const sweep = require("./orders/src/services/recancelSweep");
++const r = await sweep.run({
++  live, days, limit, only,
++  onStart: (n) => console.log(`${live ? "LIVE" : "DRY RUN"}: ${n} order(s) cancelled in the last ${days} days\n`),
++  onLine: (s) => console.log(s),
++});
++console.log("\nSummary:", r.tally);
+ if (!live) console.log("Nothing was changed. Run again with --live to apply.");
+ process.exit(0);

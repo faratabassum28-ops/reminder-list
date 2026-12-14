@@ -13,6 +13,7 @@ import CertificatesLogo from "../components/CertificatesLogo.jsx";
 import EmiLogo from "../components/EmiLogo.jsx";
 import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
+import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
 import ToggleSwitch from "../components/ToggleSwitch.jsx";
 import PageLoader from "../components/PageLoader.jsx";
 import { lazyRetry } from "../utils/lazyRetry.js";
@@ -23,7 +24,7 @@ import "./admin.css";
 
 const ReminderSettings = lazyRetry(() => import("./Settings.jsx"));
 
-// Everything an admin controls across ALL SIX apps, in one place: which apps exist for people, who gets which app and which role
+// Everything an admin controls across ALL NINE apps, in one place: which apps exist for people, who gets which app and which role
 // inside it, each app's own settings, and the light/dark choice people made. Admins only (the server enforces it as well).
 const APPS = [
   {
@@ -67,6 +68,11 @@ const APPS = [
     id: "salesfms", name: "Sales FMS", tone: "#0d9488", Logo: SalesFmsLogo, home: "/sales-fms", settings: "/sales-fms/settings",
     blurb: "Sales leads and closers with follow-ups, plus the enrollments and revenue dashboard.",
     roles: [["Admin", "Daily board, reports, revenue dashboard, team, settings (hub admins are always admins)"], ["Caller", "Works only the leads assigned to their caller name"]],
+  },
+  {
+    id: "helpslip", name: "Help Slip", tone: "#c2491a", Logo: HelpSlipLogo, home: "/help-slip", settings: null,
+    blurb: "Raise a query to a teammate (posted to the #help-slip Slack channel) and track it until it's resolved.",
+    roles: [["Admin", "Sees All Help Slips across the whole team"], ["Member", "Submits Help Slips and sees only the ones raised to them"]],
   },
 ];
 
@@ -250,7 +256,7 @@ export default function AdminSettings() {
       <main className="adm-main">
         <p className="hub-eyebrow">Admins only</p>
         <h1 className="hub-title">Admin Settings</h1>
-        <p className="hub-sub adm-sub">One place for all six apps: who gets which app, what role they have inside it, each app's own settings, and how it looks for them.</p>
+        <p className="hub-sub adm-sub">One place for all nine apps: who gets which app, what role they have inside it, each app's own settings, and how it looks for them.</p>
         <nav className="adm-tabs" role="tablist" aria-label="Admin settings sections">
           {TABS.map(([id, label]) => (
             <Link key={id} to={`/admin/${id}`} role="tab" aria-selected={tab === id} className={"adm-tab" + (tab === id ? " on" : "")}>{label}</Link>

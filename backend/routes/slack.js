@@ -2,9 +2,12 @@ import express from "express";
 import crypto from "crypto";
 import { URLSearchParams } from "url";
 import Ticket from "../models/Ticket.js";
+import HelpSlip from "../models/HelpSlip.js";
 import Doer from "../models/Doer.js";
 import { resolveSlackId, respondToInteraction, buildUpdatedMessage, buildClosedNote } from "../utils/slack.js";
 import { runTicketReminders, inReminderWindow } from "../utils/ticketReminders.js";
+import { buildUpdatedSlipMessage } from "../utils/slipSlack.js";
+import { runSlipReminders } from "../utils/slipReminders.js";
 
 // Mounted in server.js BEFORE express.json(), because Slack signs the exact
 // raw request body and we must verify those bytes untouched.
@@ -91,6 +94,62 @@ async function handleAction(payload) {
   });
 }
 
+// Help Slip buttons (9th app) — same rules as the ticket buttons, own collection + messages.
+async function handleSlipAction(payload) {
+  const responseUrl = payload.response_url;
+  const action = (payload.actions || [])[0];
+  if (!action || !responseUrl) return;
+  const kind = action.action_id === "slip_resolved" ? "Resolved" : action.action_id === "slip_ongoing" ? "In Progress" : null;
+  if (!kind) return;
+
+  const clicker = await doerForSlackUser(payload.user?.id);
+  if (!clicker) {
+    return respondToInteraction(responseUrl, ephemeral("I can't tell who you are — ask an admin to add your Slack ID in the Doer List, then try again."));
+  }
+
+  if (!/^[a-f0-9]{24}$/i.test(String(action.value))) return;
+  const slip = await HelpSlip.findById(action.value);
+  if (!slip) {
+    return respondToInteraction(responseUrl, { replace_original: true, ...buildClosedNote("This Help Slip no longer exists.") });
+  }
+
+  // Same rule as the website: ONLY the person it was raised to may update it (not admins).
+  if (String(slip.raisedTo) !== String(clicker._id)) {
+    return respondToInteraction(responseUrl, ephemeral(`Only ${slip.raisedToName || "the person it was raised to"} can update Help Slip #${slip.slipNo}.`));
+  }
+
+  // Already closed on the website? Don't reopen it from a stale Slack button.
+  if (slip.status === "Resolved" && kind !== "Resolved") {
+    return respondToInteraction(responseUrl, {
+      replace_original: true,
+      ...buildUpdatedSlipMessage({ slip: slip.toObject(), raisedTo: { name: slip.raisedToName }, pc: { name: slip.pcAccountableName }, status: "Resolved", actorName: "" }),
+    });
+  }
+
+  if (slip.status !== kind) {
+    slip.status = kind;
+    slip.resolvedAt = kind === "Resolved" ? new Date() : null;
+    if (kind === "Resolved" && !slip.resolutionNote) slip.resolutionNote = `Marked resolved from Slack by ${clicker.name}.`;
+  }
+  slip.lastUpdatedVia = `Slack (${clicker.name})`;
+  await slip.save();
+
+  const [assignee, pc] = await Promise.all([
+    Doer.findById(slip.raisedTo).lean(),
+    slip.pcAccountable ? Doer.findById(slip.pcAccountable).lean() : null,
+  ]);
+  await respondToInteraction(responseUrl, {
+    replace_original: true,
+    ...buildUpdatedSlipMessage({
+      slip: slip.toObject(),
+      raisedTo: { name: assignee?.name || slip.raisedToName, slackId: assignee?.slackId },
+      pc: pc ? { name: pc.name, slackId: pc.slackId } : { name: slip.pcAccountableName },
+      status: kind,
+      actorName: clicker.name,
+    }),
+  });
+}
+
 // Slack posts button clicks here (Interactivity -> Request URL).
 router.post("/interactions", (req, res) => {
   const v = verifySlack(req);
@@ -105,7 +164,9 @@ router.post("/interactions", (req, res) => {
   // Slack requires an answer within 3 seconds — acknowledge now, work after.
   res.status(200).end();
   if (payload.type !== "block_actions") return;
-  handleAction(payload).catch((err) => console.error("[slack/interactions]", err));
+  // Help Slip buttons have action ids slip_*, Help Ticket buttons ticket_*.
+  const isSlip = String((payload.actions || [])[0]?.action_id || "").startsWith("slip_");
+  (isSlip ? handleSlipAction(payload) : handleAction(payload)).catch((err) => console.error("[slack/interactions]", err));
 });
 
 // For an external scheduler (Render free tier sleeps, so in-process cron can
@@ -118,7 +179,10 @@ router.all("/reminders", async (req, res) => {
   if (!safeEqual(key, secret)) return res.status(401).json({ error: "Bad key" });
   try {
     if (req.query.force !== "1" && !inReminderWindow()) return res.json({ skipped: "outside reminder hours" });
-    res.json(await runTicketReminders());
+    // Help Tickets first, then Help Slips (own channel). One failing must not hide the other's result.
+    const tickets = await runTicketReminders();
+    const slips = await runSlipReminders().catch((err) => ({ error: err.message }));
+    res.json({ ...tickets, slips });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
