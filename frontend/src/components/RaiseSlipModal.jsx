@@ -105,11 +105,8 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
           <label className="modal-field">Submitted By *
             {meta.canPickSubmitter ? (
               <>
-                <input list="slip-submitter-options" value={submitterName} onChange={(e) => setSubmitterName(e.target.value)}
+                <input value={submitterName} onChange={(e) => setSubmitterName(e.target.value)}
                   placeholder="Type a name" autoComplete="off" required />
-                <datalist id="slip-submitter-options">
-                  {meta.doers.map((d) => <option key={d._id} value={d.name} />)}
-                </datalist>
               </>
             ) : (
               <input value={meta.me?.name || ""} disabled readOnly />
@@ -121,11 +118,8 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
           </label>
 
           <label className="modal-field">Raised To *
-            <input list="slip-raised-options" value={raisedName} onChange={(e) => setRaisedName(e.target.value)}
+            <input value={raisedName} onChange={(e) => setRaisedName(e.target.value)}
               placeholder="Type a name" autoComplete="off" required />
-            <datalist id="slip-raised-options">
-              {meta.doers.filter((d) => d._id !== submitter?._id).map((d) => <option key={d._id} value={d.name}>{d.department || ""}</option>)}
-            </datalist>
           </label>
 
           <label className="modal-field">Query *
@@ -144,10 +138,7 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
           </label>
 
           <label className="modal-field">PC Accountable
-            <input list="slip-pc-options" value={pcName} onChange={(e) => setPcName(e.target.value)} placeholder="Type a name (optional)" autoComplete="off" />
-            <datalist id="slip-pc-options">
-              {meta.pcDoers.map((d) => <option key={d._id} value={d.name} />)}
-            </datalist>
+            <input value={pcName} onChange={(e) => setPcName(e.target.value)} placeholder="Type a name (optional)" autoComplete="off" />
           </label>
 
           <div className="ticket-when">
