@@ -206,7 +206,7 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   // AiSensy: the first time one of the lead's own calls is saved as "Connected", WhatsApp the welcome message
   const ai = W.aiCfg(cfg), tmr = W.tmrHandles(l, ai);
   // Tarot Mastery Retreat lead (Workshop Name = Tarot Mastery Retreat / TMR) whose own call is saved as Connected -> the retreat invitation INSTEAD of the generic welcome
-  const sendTmr = set === "fus" && b.status === "Connected" && tmr && !l.waTmrAt;
+  const sendTmr = false; // retreat leads are call-only: no automatic retreat WhatsApp (an admin can still send one by hand)
   const sendWelcome = !tmr && set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;
   // Day 1 attendee call saved as Connected -> WhatsApp the "Day 2 invitation + replay" message (once per lead, Day 2 only — see waService)
   const sendDay1 = set === "d1Fus" && b.status === "Connected" && W.d1Cfg({ aisensy: ai }).enabled && !l.waD1At;

@@ -405,14 +405,14 @@ export function tmrProblems(cfg) {
   return out;
 }
 // true when this lead's invitation is the retreat message (so the generic welcome must stay quiet for them)
-export const tmrHandles = (lead, a) => { const t = tmrCfg({ aisensy: a }); return t.enabled && isTmrWorkshop(lead?.workshop, t.workshopNames); };
+export const tmrHandles = (lead, a) => { const t = tmrCfg({ aisensy: a }); return isTmrWorkshop(lead?.workshop, t.workshopNames); }; // always: retreat leads get no generic welcome either
 // A template with an image, video or document header needs that file's link in the request ("Media URL Missing" otherwise).
 const tmrMedia = (t) => (t.mediaUrl ? { url: t.mediaUrl, filename: "retreat" } : undefined);
 const tmrVars = (t, name) => tmrParams({ name, workshop: t.workshopName, date: t.dateText, time: t.timeText, link: t.communityLink });
 
 export async function sendTmr(leadId, { by = "System", force = false, now = new Date() } = {}) {
   const a = aiCfg(await S.getCfg()), t = tmrCfg({ aisensy: a });
-  if (!force && !t.enabled) return { status: "skipped", reason: "Tarot Mastery Retreat WhatsApp message is switched off in Settings" };
+  if (!force) return { status: "skipped", reason: "Tarot Mastery Retreat leads are call-only - no WhatsApp message is sent automatically" };
   const lead = await Lead.findById(leadId);
   if (!lead) throw fail("Lead not found", 404);
   const base = { kind: "tmr", leadId: String(lead._id), leadKey: lead.key, name: lead.name, phone: lead.phone, campaign: t.campaignName, by };

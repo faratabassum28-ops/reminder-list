@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import { db } from "../db.js";
-import { isTmrWorkshop } from "../utils/aisensy.js";
 
 // Lead FMS data — replaces the Google-Sheet lead tracker.
 // People are NOT stored here: callers and admins are User accounts (see models/User.js).
@@ -90,13 +89,6 @@ for (const op of ["updateOne", "updateMany", "deleteOne", "deleteMany", "findOne
 LeadSchema.pre("save", function () {
   if (this.phone) this.phone10 = this.phone.replace(/\D/g, "").slice(-10);
   this.emailKey = (this.email || "").trim().toLowerCase();
-  // The Tarot Mastery Retreat is over: a TMR lead never gets follow-up calls. Every pending call (FU / Day 1-3 FU) is closed
-  // the moment the lead is saved - new sheet rows, manual adds, a workshop changed to TMR, or a caller re-opening old steps.
-  if (isTmrWorkshop(this.workshop)) {
-    for (const set of ["fus", "d1Fus", "d2Fus", "d3Fus"]) {
-      for (const f of this[set] || []) if (!f.actual && !f.skipped) f.skipped = true;
-    }
-  }
 });
 
 export const Lead = db().model("Lead", LeadSchema, "leads");
