@@ -284,4 +284,33 @@ shipCaseSchema.index({ type: 1, orderId: 1, status: 1 });
 shipCaseSchema.index({ type: 1, status: 1, step: 1, dueAt: 1 });
 const ShipCase = conn.model('ShipCase', shipCaseSchema);
 
-module.exports = { deskBus, ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };
+
+// ---------------------------------------------------------------------------------------------
+// Wholesale workspace: orders read from the Wholesale Google Sheet, and the customers (names) stored from them.
+// ---------------------------------------------------------------------------------------------
+const WholesaleOrder = conn.model('WholesaleOrder', (() => { const sc = new Schema({
+  sheetRow: { type: Number, unique: true }, // row in the sheet = the order number used everywhere (WH-<row>)
+  slNo: String, ref: String, // "Sl.No" and "Order ID / PI No" as typed in the sheet
+  name: String, customerKey: { type: String, index: true },
+  address: String, pincode: String, phone: String,
+  amountText: String, amount: Number,
+  piLink: String,
+  sheetStatus: String, statusKind: { type: String, index: true }, // open | dispatched | delivered | cancelled
+  awb: String, feedback: String,
+  missing: [String], // what the row still needs before it can join the Dispatch queue
+  queued: { type: Boolean, default: false }, // has been put in the Dispatch queue
+  queuedAt: Date,
+  firstSeenAt: Date, syncedAt: Date,
+  removed: { type: Boolean, default: false }, // the row is no longer in the sheet
+}, { minimize: false }); sc.index({ customerKey: 1, sheetRow: -1 }); return sc; })());
+
+const WholesaleCustomer = conn.model('WholesaleCustomer', new Schema({
+  key: { type: String, unique: true }, // lower-case name
+  name: String, // the name as first written in the sheet
+  phones: [String],
+  orders: { type: Number, default: 0 }, totalAmount: { type: Number, default: 0 },
+  lastRow: Number, lastStatus: String,
+  firstSeenAt: Date, updatedAt: Date,
+}, { minimize: false }));
+
+module.exports = { WholesaleOrder, WholesaleCustomer, deskBus, ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };

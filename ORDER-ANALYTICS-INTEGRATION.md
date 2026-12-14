@@ -125,3 +125,30 @@ Per product, from an **opening stock** (default 100; admins change the default, 
 - Period filter is by order date. "By variant" splits a product by size / language etc.
 - Open to Admin, Confirmation and Dispatch teams; only admins change opening stock. Works in both MySoulOrders and Atwaa Orders.
 - Code: `backend/orders/src/lib/inventory.js` (rules), `services/inventoryService.js`, routes `/desk/inventory*`, tests `test/inventory.test.js`, page `frontend/src/orders/pages/Inventory.jsx`.
+
+## Wholesale workspace (third tab: MySoulOrders · Atwaa Orders · Wholesale)
+
+A small workspace for **wholesale orders**, whose data comes from the *Wholesale orders* Google Sheet instead of Shopify. It is a third copy of the same code with its **own database** (`/api/orders-wholesale/*`, see `backend/orders/wholesale.js`).
+
+**Sidebar (deliberately small)**
+
+| Item | What it is |
+|---|---|
+| **Overview** | Orders, order value, customers, how many are waiting at each Dispatch step, latest orders, top customers, the sheet's Feedback column, and rows still missing details. |
+| **Shopify desk** | **Only the Dispatch queue**, with the same four steps as always: Generate label, Create manifest, Pack Orders, Handover Orders (also Hold / Resume / Cancel, photos, Shipway / Shiprocket choice). The tab bar has no other tabs. |
+| **Customers** | The **customer names stored from the sheet** (name, phones, number of orders, total value, last status; click a name for all its orders). The latest names are also listed in the sidebar under *Customers*. |
+
+**How the sheet becomes orders**
+- Read-only: the app never writes to the sheet. It is read every 10 minutes (`WHOLESALE_SYNC_INTERVAL_MIN`), by **Refresh from sheet** (Overview, Customers, desk), and instantly if you add the Apps Script from `backend/orders/apps-script/` with `SERVER_URL` = `<hub backend>/api/orders-wholesale/webhook/sheet?key=<WHOLESALE_CRON_SECRET>`.
+- **One order = one sheet row.** The order number is the **row number** (`WH-12` = row 12), because *Sl.No* repeats and is often empty. Add new orders at the bottom; do not insert rows above existing ones.
+- A row **joins the Dispatch queue** (at Generate label, already confirmed, prepaid, nothing to collect) when its **Status is blank** (or anything other than Dispatched / Delivered / Cancelled / RTO / Returned) **and it has a name, an amount and an address**. Rows missing an amount or address wait and are listed on the Overview; they join on the next check once filled in.
+- Rows already marked Dispatched / Delivered / Cancelled in the sheet are stored and counted but never enter the queue.
+- Amounts like `13323+827` are added (14150); `1200 ( for shipping label)` is read as 1200. A phone cell holding a name is ignored; the first 10-digit number is used.
+- **Customers** are keyed by name (case and spaces ignored). A name is stored the first time it appears and is kept even if its rows are later removed from the sheet.
+- The sheet must be shared as **Anyone with the link can view** (it is read as CSV), or use `WHOLESALE_SHEET_SOURCE=api` with a service account.
+
+**Shipping accounts.** Wholesale uses the same Shipway / Shiprocket flow. By default it has **no** shipping accounts of its own; set `WHOLESALE_SHIPWAY_*` / `WHOLESALE_SHIPROCKET_*` to use them. Shiprocket / Shipway look an order up by its number (here the row number, e.g. `8`); if the order is not found there, the packing team types the AWB and courier on the card (existing feature).
+
+**Environment (all optional)**: `WHOLESALE_ORDERS=0` hides the tab · `WHOLESALE_SYNC=0` stops its jobs · `WHOLESALE_DB_NAME` (default `wholesale_orders`) / `WHOLESALE_MONGO_URI` · `WHOLESALE_SHEET_ID` (default: the Wholesale orders sheet) · `WHOLESALE_SHEET_ORDER_GID` (default `0`) · `WHOLESALE_SYNC_INTERVAL_MIN` (default `10`) · `WHOLESALE_CRON_SECRET`. Who may use it is unchanged: the Users page (Order Analytics + Dispatch team / Admin). The Confirmation team sees Overview and Customers only.
+
+Tests: `cd backend && node --test orders/test/wholesale.test.js orders/test/wholesaleSync.test.js orders/test/brands.test.js`.

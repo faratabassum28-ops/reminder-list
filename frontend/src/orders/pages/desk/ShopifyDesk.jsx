@@ -4,6 +4,7 @@ import { api } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { useStaff } from '../../staff.jsx';
 import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
+import { isWholesale } from '../../brand.js';
 import { deskHome } from './deskHome.js';
 import { Info, LabelsProvider, notifyDesk, useDeskCounts, useLabels } from './shared.jsx';
 import { ConfirmQueue, PendingQueue } from './DeskQueue.jsx';
@@ -31,6 +32,8 @@ function tabsFor(user, c, L, heldSeen) {
     ['settings', L('tabSettings'), null, ['admin']],
   ];
   const mine = rolesOf(user);
+  // Wholesale: the desk is the Dispatch queue and nothing else (the same 4 steps).
+  if (isWholesale()) return all.filter((t) => t[0] === 'dispatch' && t[3].some((r) => mine.includes(r)));
   return all.filter((t) => t[3].some((r) => mine.includes(r)));
 }
 
@@ -76,12 +79,19 @@ function More({ user, counts, L }) {
 function Refresh() {
   const [busy, setBusy] = useState(false);
   const [toast, show] = useToast();
+  const wholesale = isWholesale();
   const go = async () => {
     setBusy(true);
-    try { const r = await api.post('/desk/refresh'); notifyDesk(); window.dispatchEvent(new Event('desk-refresh')); show(r.added ? `${r.added} new order${r.added === 1 ? '' : 's'} added.` : 'Shopify checked. No new orders.'); }
+    try {
+      if (wholesale) { // Wholesale orders come from the sheet, not from Shopify
+        const w = await api.post('/wholesale/sync'); notifyDesk(); window.dispatchEvent(new Event('desk-refresh'));
+        show(w.queuedNow ? `${w.queuedNow} new order${w.queuedNow === 1 ? '' : 's'} added.` : 'Sheet checked. No new orders.');
+        return;
+      }
+      const r = await api.post('/desk/refresh'); notifyDesk(); window.dispatchEvent(new Event('desk-refresh')); show(r.added ? `${r.added} new order${r.added === 1 ? '' : 's'} added.` : 'Shopify checked. No new orders.'); }
     catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
   };
-  return <><button className="btn ghost" onClick={go} disabled={busy}>{busy ? 'Checking Shopify…' : 'Refresh from Shopify'}</button>{toast}</>;
+  return <><button className="btn ghost" onClick={go} disabled={busy}>{wholesale ? (busy ? 'Reading the sheet…' : 'Refresh from sheet') : (busy ? 'Checking Shopify…' : 'Refresh from Shopify')}</button>{toast}</>;
 }
 
 export default function ShopifyDesk() { return <LabelsProvider><DeskInner /></LabelsProvider>; }
@@ -94,13 +104,14 @@ function DeskInner() {
   useEffect(() => { const on = (e) => setHeldSeen(e.detail); window.addEventListener('desk-hold-count', on); return () => window.removeEventListener('desk-hold-count', on); }, []);
   const tabs = tabsFor(user, counts, L, heldSeen);
   const allowed = new Set(tabs.map((t) => t[0]));
+  if (isWholesale() && allowed.has('dispatch')) allowed.add('hold'); // held orders are reached from the Dispatch queue ("N on hold"), not from a tab
   const guard = (key, el) => (allowed.has(key) ? el : <Navigate to={deskHome(user)} replace />);
   return (
     <div className="sd">
       <div className="sd-top">
         <div className="sd-titleline">
           <h1>{L('deskTitle')}</h1>
-          <Info>{L('deskSubtitle')}</Info>
+          <Info>{isWholesale() ? 'Wholesale orders from the sheet join the Dispatch queue at the first step. The packing team works them through the same four steps as a Shopify order: Generate label, Create manifest, Pack Orders, Handover Orders.' : L('deskSubtitle')}</Info>
         </div>
         <Refresh />
       </div>

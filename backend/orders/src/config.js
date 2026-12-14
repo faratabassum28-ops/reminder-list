@@ -1,6 +1,8 @@
 require('dotenv').config();
 const env = process.env;
 module.exports = {
+  // Which kind of workspace this copy is: "standard" (MySoulOrders, Atwaa Orders) or "wholesale" (orders come from the Wholesale sheet, see ../wholesale.js).
+  kind: (env.ORDERS_KIND || 'standard').toLowerCase() === 'wholesale' ? 'wholesale' : 'standard',
   // Where this copy of Order Analytics is mounted on the server (Atwaa Orders runs as a second copy under /api/orders-atwaa, see ../brands.js).
   mountPath: (env.ORDERS_MOUNT_PATH || '/api/orders').replace(/\/+$/, ''),
   sheet: {

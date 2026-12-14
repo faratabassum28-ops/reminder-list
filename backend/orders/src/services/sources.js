@@ -88,4 +88,13 @@ async function fetchSheets(sc) {
   return { orderRows, masterRows, warnings };
 }
 
-module.exports = { fetchSheets, parseCsv, assertLooksLikeOrderSheet };
+// The Wholesale sheet: one tab of plain rows (the first rows hold a title and the headers, see lib/wholesale.js). Never writes to the sheet.
+async function fetchWholesaleRows(sc) {
+  if (sc.source === 'api') {
+    const token = await accessToken(sc);
+    return fetchApiRange(sc, token, `'${sc.orderTab}'!A:Z`);
+  }
+  return fetchCsvUrl(csvUrl(sc, sc.orderTab, sc.orderGid), sc.orderTab);
+}
+
+module.exports = { fetchSheets, fetchWholesaleRows, parseCsv, assertLooksLikeOrderSheet };

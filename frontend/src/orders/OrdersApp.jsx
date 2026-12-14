@@ -10,7 +10,7 @@ import { api, useApi } from "./api.js";
 import { StaffProvider, useStaff } from "./staff.jsx";
 import { FilterProvider } from "./filters.jsx";
 import { isAdmin, rolesOf, ROLE_LABEL } from "./flowUi.js";
-import { BRANDS, getBrand, getBrandId, setBrandId } from "./brand.js";
+import { BRANDS, getBrand, getBrandId, isWholesale, setBrandId } from "./brand.js";
 import { deskHome } from "./pages/desk/deskHome.js";
 import { LabelsProvider, useLabels } from "./pages/desk/shared.jsx";
 import "./orders.css";
@@ -34,9 +34,12 @@ const Reasons = lazyRetry(() => import("./pages/Reasons.jsx"));
 const Issues = lazyRetry(() => import("./pages/Issues.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Compare = lazyRetry(() => import("./pages/Compare.jsx"));
+// Wholesale workspace (orders from the Wholesale sheet): its own two screens; the Dispatch queue is the same Shopify desk.
+const WholesaleOverview = lazyRetry(() => import("./pages/wholesale/WholesaleOverview.jsx"));
+const WholesaleCustomers = lazyRetry(() => import("./pages/wholesale/WholesaleCustomers.jsx"));
 
 // Once the first screen is up, quietly download the other pages in the background so a click never waits for a file.
-const warmPages = () => [
+const warmPages = () => isWholesale() ? [import("./pages/wholesale/WholesaleOverview.jsx"), import("./pages/wholesale/WholesaleCustomers.jsx"), import("./pages/desk/ShopifyDesk.jsx")].forEach((p) => p.catch(() => {})) : [
   import("./pages/Overview.jsx"), import("./pages/desk/DeskOverview.jsx"), import("./pages/desk/OrderFunnel.jsx"), import("./pages/desk/DeskOrders.jsx"),
   import("./pages/desk/OrderAnalysis.jsx"), import("./pages/TeamDashboard.jsx"), import("./pages/courier/NdrPage.jsx"), import("./pages/courier/RtoPage.jsx"),
   import("./pages/Inventory.jsx"), import("./pages/courier/WeightPage.jsx"), import("./pages/Trends.jsx"), import("./pages/PaymentMode.jsx"), import("./pages/Campaigns.jsx"),
@@ -65,6 +68,14 @@ const NAV = [
   ["/settings", "Settings", "settings"],
 ];
 
+// The Wholesale workspace has a deliberately small sidebar: Overview, Shopify desk (Dispatch queue only) and Customers (the names stored from the sheet).
+const WH_NAV = [
+  ["", "Overview", "overview"],
+  ["/shopify-desk", "Shopify desk", "desk"],
+  ["/customers", "Customers", "customers"],
+];
+const WH_ROLE_PAGES = { confirmation: ["overview", "customers"], packing: ["overview", "desk", "deskDispatch", "customers"] };
+
 // Which pages each team may open. Admin sees all of NAV; the others get exactly these (the server enforces the same rules).
 const ROLE_PAGES = {
   confirmation: ["overview", "desk", "deskConfirm", "deskPending", "deskTransit", "deskPartial", "deskCancelled", "deskOrders", "deskAnalysis", "ndr", "rto", "inventory"],
@@ -72,7 +83,7 @@ const ROLE_PAGES = {
 };
 // These pages read the desk's own labels, so each one is wrapped in the same provider the desk uses.
 const Desk = ({ title, children }) => <LabelsProvider><div className="sd"><div className="sd-top"><h1>{title}</h1></div><div className="sd-body">{children}</div></div></LabelsProvider>;
-const pagesFor = (user) => (isAdmin(user) ? null : [...new Set(["overview", ...rolesOf(user).flatMap((r) => ROLE_PAGES[r] || [])])]);
+const pagesFor = (user) => (isAdmin(user) ? null : [...new Set(["overview", ...rolesOf(user).flatMap((r) => (isWholesale() ? WH_ROLE_PAGES : ROLE_PAGES)[r] || [])])]);
 
 // Small live counts next to the two desks: what is waiting, and what is overdue.
 function useBadges() {
@@ -154,6 +165,45 @@ function SyncNote() {
   );
 }
 
+// Wholesale sidebar: "Customers" with the stored names under it (the latest few; the Customers page has all of them).
+function CustomerNames({ onPick }) {
+  const { data } = useApi("/wholesale/customers", { limit: 8, sort: "recent" });
+  const names = (data && data.customers) || [];
+  return (
+    <>
+      <NavLink to={O + "/customers"} end className={({ isActive }) => (isActive ? "active" : "")} onClick={onPick}>
+        <span>Customers</span>{data && data.total > 0 ? <span className="nav-badge" title={`${data.total} names stored`}>{data.total}</span> : null}
+      </NavLink>
+      {names.map((c) => (
+        <NavLink key={c.key} to={`${O}/customers/${encodeURIComponent(c.key)}`} className={({ isActive }) => `sub wh-name ${isActive ? "active" : ""}`} onClick={onPick} title={`${c.name} · ${c.orders} ${c.orders === 1 ? "order" : "orders"}`}>
+          <span>{c.name}</span>
+        </NavLink>
+      ))}
+    </>
+  );
+}
+
+// "Sheet checked N min ago" for the Wholesale workspace.
+function WholesaleSyncNote() {
+  const { data, reload } = useApi("/wholesale/sync");
+  useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let seen = null;
+    const poll = async () => {
+      if (document.hidden) return;
+      try { const s = await api.get("/wholesale/sync"); const at = s.last && s.last.at; if (seen && at && at !== seen) window.dispatchEvent(new Event("data-updated")); if (at) seen = at; } catch (e) { /* offline: try again next tick */ }
+    };
+    poll();
+    const t = setInterval(poll, 15000);
+    return () => clearInterval(t);
+  }, []);
+  const last = data && data.last;
+  if (!last) return <div className="sync-note">Sheet not read yet</div>;
+  const mins = Math.max(0, Math.round((Date.now() - new Date(last.at).getTime()) / 60000));
+  const ago = mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+  return <div className="sync-note" style={!last.ok ? { color: "#b42318" } : undefined}>{last.ok ? `Sheet checked ${ago}` : `Sheet check failed ${ago}`}</div>;
+}
+
 // The desk pages in the sidebar use the names the admin chose in Settings (Names & labels).
 function NavLabel({ text }) { const { L } = useLabels(); return <>{/^tab[A-Z]/.test(text) ? L(text) : text}</>; }
 
@@ -189,7 +239,8 @@ function Shell({ user }) {
   const allowed = pagesFor(user); // null = admin: everything
   const ok = (key) => !allowed || allowed.includes(key);
   const guard = (key, el) => (ok(key) ? el : <Navigate to={O} replace />);
-  const nav = NAV.filter(([, , key]) => ok(key)).map(([to, label, key, kind]) => [key === "desk" ? deskHome(user) : O + to, label, key, kind]);
+  const wh = isWholesale();
+  const nav = (wh ? WH_NAV : NAV).filter(([, , key]) => ok(key)).map(([to, label, key, kind]) => [key === "desk" ? deskHome(user) : O + to, label, key, kind]);
   const switchApp = hasReminder || hasWorkshop || hasTickets || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasHelpSlip;
   const roleText = isAdmin(user) ? "Admin" : rolesOf(user).map((r) => ROLE_LABEL[r].replace(" team", "")).join(" + ");
   const toApps = (e) => { e.preventDefault(); sessionStorage.removeItem("hubChosen"); navigate("/hub"); };
@@ -214,7 +265,7 @@ function Shell({ user }) {
               {nav.map(([to, label, key, kind]) => (kind === "head" ? (
                 <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
               ) : (
-                <NavLink
+                key === "customers" ? <CustomerNames key={key} onPick={() => setCollapsed(true)} /> : <NavLink
                   key={key}
                   to={to}
                   end={key === "overview"}
@@ -226,7 +277,7 @@ function Shell({ user }) {
               )))}
             </LabelsProvider>
             <div className="spacer" />
-            {isAdmin(user) && <SyncNote />}
+            {wh ? <WholesaleSyncNote /> : isAdmin(user) && <SyncNote />}
             <div className="oa-foot">
               <div className="sync-note">Signed in as <b>{user.name}</b> · {roleText}</div>
               {switchApp && <a href="#apps" onClick={toApps}>← All apps</a>}
@@ -237,6 +288,15 @@ function Shell({ user }) {
         <div className="main">
           <RouteBoundary>
             <Suspense fallback={<PageLoader />}>
+              {wh ? (
+                <Routes>
+                  <Route path="/" element={<WholesaleOverview />} />
+                  <Route path="/shopify-desk/*" element={guard("desk", <ShopifyDesk />)} />
+                  <Route path="/customers" element={guard("customers", <WholesaleCustomers />)} />
+                  <Route path="/customers/:key" element={guard("customers", <WholesaleCustomers />)} />
+                  <Route path="*" element={<Navigate to={O} replace />} />
+                </Routes>
+              ) : (
               <Routes>
                 <Route path="/" element={<Overview />} />
                 <Route path="/team-performance" element={guard("team", <TeamDashboard />)} />
@@ -258,6 +318,7 @@ function Shell({ user }) {
                 <Route path="/compare" element={isAdmin(user) ? <Compare /> : <Navigate to={O} replace />} />
                 <Route path="*" element={<Navigate to={O} replace />} />
               </Routes>
+              )}
             </Suspense>
           </RouteBoundary>
         </div>

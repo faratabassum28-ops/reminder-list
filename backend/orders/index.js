@@ -8,7 +8,9 @@ const crypto = require('crypto');
 const cfg = require('./src/config');
 const api = require('./src/routes/api');
 const teamRoutes = require('./src/routes/flow');
-const sync = require('./src/services/sync');
+// A Wholesale workspace reads the Wholesale sheet (src/services/wholesaleSync.js); every other workspace reads the Order Sheet (src/services/sync.js).
+const WHOLESALE = cfg.kind === 'wholesale';
+const sync = WHOLESALE ? require('./src/services/wholesaleSync') : require('./src/services/sync');
 const { StaffUser } = require('./src/models');
 const H = require('./src/lib/hubUsers');
 const A = require('./src/lib/staffAuth');
@@ -79,6 +81,7 @@ publicRouter.use(['/webhook', '/cron', '/shopify/callback'], errorHandler);
 const router = express.Router();
 router.use('/staff', teamRoutes.staff);
 router.use('/flow', teamRoutes.flow);
+router.use('/wholesale', require('./src/routes/wholesale')); // Wholesale screens (404 outside the Wholesale workspace)
 router.use('/desk/stale-queue', require('./src/routes/staleQueue'));
 router.use('/desk', require('./src/routes/desk'));
 // Everything else (the analytics dashboard) is for admins.
@@ -98,7 +101,8 @@ function start() {
   if (started) return;
   started = true;
   sync.startAutoSync();
-  require('./src/services/shopifySync').start();
+  // Wholesale orders do not come from Shopify: no Shopify pull there. Tracking (Shipway / Shiprocket) and the desk timers run as everywhere else.
+  if (!WHOLESALE) require('./src/services/shopifySync').start();
   require('./src/services/shipwaySync').start();
   require('./src/services/deskService').start();
   require('./src/services/caseService').start();

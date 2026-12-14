@@ -1,6 +1,7 @@
 import User from "../models/User.js";
 import orders from "../orders/index.js";
 import atwaaOrders from "../orders/brands.js";
+import wholesaleOrders from "../orders/wholesale.js";
 
 // Order Analytics keeps a mirror of the people who may use it (so every action and assignment can name a person).
 // The Users page is the only place they are managed; whenever accounts change we bring the mirror in line.
@@ -22,6 +23,11 @@ export function syncOrdersTeam({ delayMs = 800 } = {}) {
       if (atwaaOrders.enabled()) {
         const a = await atwaaOrders.syncTeam(users);
         if (a.upserted || a.switchedOff) console.log(`[orders-atwaa] team synced (${a.upserted} on, ${a.switchedOff} switched off)`);
+      }
+      // Wholesale keeps its own mirror too (same people, same roles).
+      if (wholesaleOrders.enabled()) {
+        const w = await wholesaleOrders.syncTeam(users);
+        if (w.upserted || w.switchedOff) console.log(`[orders-wholesale] team synced (${w.upserted} on, ${w.switchedOff} switched off)`);
       }
     } catch (e) {
       console.warn("[orders] team sync failed:", e.message);
