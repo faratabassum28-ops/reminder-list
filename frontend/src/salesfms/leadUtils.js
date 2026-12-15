@@ -9,16 +9,71 @@ export const hm = (ms) => {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${Math.floor((ms % 36e5) / 6e4)}m`;
 };
 
-// how late a follow-up is (still running if not done yet)
+// ---------------------------------------------------------------------------
+// WHEN A CALL IS REALLY DUE.
+// A lead that arrives at 06:03 is planned for 06:03, but nobody works then — the call is due when the working day opens.
+// So "due" = the planned time pulled into Settings → Working hours (India time, Sundays skipped), plus a short grace
+// (same 30 minutes the server's scorecard uses). A call made at 09:53 for a call due at 10:00 is ON TIME — never "3h 49m late".
+// A time the caller chose themselves (Call Later = fixed) is exact and never moved.
+// ---------------------------------------------------------------------------
+export const GRACE_MIN = 30;
+const IST_MS = 330 * 60000;
+let WORK = { workStart: "10:00", workEnd: "19:00", skipSunday: true };
+const okT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+const tmin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
+// called once from LeadsContext whenever Settings load, so every page uses the same working hours
+export const setWork = (cfg) => {
+  const okH = okT(cfg?.workStart) && okT(cfg?.workEnd) && tmin(cfg.workEnd) > tmin(cfg.workStart); // a broken window (end before start) is ignored, exactly like the server
+  WORK = { workStart: okH ? cfg.workStart : "10:00", workEnd: okH ? cfg.workEnd : "19:00", skipSunday: cfg?.skipSunday !== false };
+};
+export const workHours = () => WORK;
+function intoHours(d) {
+  const l = new Date(+d + IST_MS), [sh, sm] = WORK.workStart.split(":").map(Number), [eh, em] = WORK.workEnd.split(":").map(Number), m = l.getUTCHours() * 60 + l.getUTCMinutes();
+  if (m > eh * 60 + em) { l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0); }
+  else if (m < sh * 60 + sm) l.setUTCHours(sh, sm, 0, 0);
+  if (WORK.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
+  return new Date(+l - IST_MS);
+}
+export const dueAt = (f) => (!f?.planned ? null : f.fixed ? new Date(f.planned) : intoHours(new Date(f.planned)));
+const graceMs = GRACE_MIN * 60000;
+
+// how late a follow-up is (still running if not done yet). Nothing is "late" until the grace after its due time has passed.
 export const delay = (f, now) => {
-  if (f.skipped) return "";
-  const ms = (f.actual ? new Date(f.actual) : now) - new Date(f.planned);
-  return ms > 0 ? hm(ms) : "";
+  if (f.skipped || !f.planned) return "";
+  const ms = (f.actual ? new Date(f.actual) : now) - dueAt(f);
+  return ms > graceMs ? hm(ms) : "";
 };
 
 // skip = auto-closed, done, over = overdue, wait = upcoming
-export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : new Date(f.planned) < now ? "over" : "wait");
+export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : dueAt(f) && +dueAt(f) + graceMs < now ? "over" : "wait");
 export const LBL = { skip: "Auto-closed", done: "Done", over: "Overdue", wait: "Upcoming" };
+
+// ---- traffic light: what a caller needs to see at a glance ----
+//   red    overdue (past its due time + grace and still not called)                                        · done late
+//   yellow due now, or due later today (get ready)
+//   green  on track: due after today, or already called on time
+//   grey   closed (lead enrolled / not interested …)
+export const TL = {
+  red: { label: "Overdue", hint: "Past its time and not called yet" },
+  yellow: { label: "Due today", hint: "Due now or later today" },
+  green: { label: "On track", hint: "Called on time, or due after today" },
+  grey: { label: "Closed", hint: "No call needed any more" },
+};
+export function tone(f, now = new Date()) {
+  if (!f || f.skipped) return "grey";
+  const due = dueAt(f);
+  if (f.actual) return !due || new Date(f.actual) <= +due + graceMs ? "green" : "red";
+  if (!due) return "grey";
+  if (+due + graceMs < now) return "red";
+  const eod = new Date(now); eod.setHours(23, 59, 59, 999);
+  return due <= eod ? "yellow" : "green";
+}
+// "in 12 min" / "in 3 h" / "tomorrow 11:00 am"
+export const until = (d, now = new Date()) => {
+  const ms = new Date(d) - now, m = Math.round(Math.abs(ms) / 6e4);
+  const t = m < 1 ? "now" : m < 60 ? m + " min" : m < 1440 ? Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " m" : "") : Math.floor(m / 1440) + " d";
+  return m < 1 ? "now" : ms < 0 ? t + " ago" : "in " + t;
+};
 
 // statuses that need a date AND time for the next call (same list as the server)
 export const CALL_LATER = ["Call Later", "Callback"];
@@ -71,7 +126,7 @@ export const daysAgo = (planned, today = new Date()) => {
 // Delayed Follow-ups are triaged by how long they have waited; Today Follow-ups by "due now" vs "later today"
 export const DELAY_BUCKETS = [["1", "Yesterday", (d) => d <= 1], ["2-3", "2–3 days", (d) => d >= 2 && d <= 3], ["4-7", "4–7 days", (d) => d >= 4 && d <= 7], ["8+", "Over a week", (d) => d >= 8]];
 export const TODAY_BUCKETS = [["now", "Due now"], ["later", "Later today"]];
-export const bucketOf = (t, now, delayed) => (delayed ? (DELAY_BUCKETS.find(([, , fn]) => fn(daysAgo(t.f.planned, now))) || DELAY_BUCKETS[3])[0] : new Date(t.f.planned) <= now ? "now" : "later");
+export const bucketOf = (t, now, delayed) => (delayed ? (DELAY_BUCKETS.find(([, , fn]) => fn(daysAgo(dueAt(t.f), now))) || DELAY_BUCKETS[3])[0] : dueAt(t.f) <= now ? "now" : "later");
 export const shortDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 // a lead can have only an email (no phone): never crash on it
@@ -83,7 +138,7 @@ export const endOfToday = () => { const d = new Date(); d.setHours(23, 59, 59, 9
 // "Today Follow-ups": planned for today (any follow-up step). Planned before today -> "Delayed Follow-ups".
 export const isDueToday = (t) => {
   const a = new Date(); a.setHours(0, 0, 0, 0);
-  return new Date(t.f.planned) >= a;
+  return dueAt(t.f) >= a;
 };
 
 // Follow-up steps are configured in Settings (up to 10). These helpers keep every page in step with that plan.

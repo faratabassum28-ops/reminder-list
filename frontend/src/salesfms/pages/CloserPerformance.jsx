@@ -5,6 +5,7 @@ import { api } from "../api.js";
 import { avatarStyleFromString, initials } from "../../utils/colorFromString.js";
 import { useLeads } from "../LeadsContext.jsx";
 import { Stats, Panel } from "../ui.jsx";
+import { downloadCsv } from "../leadUtils.js";
 
 // Closer performance — everybody on the team can see it. Weekly view: weeks run TUESDAY to MONDAY. Monthly view: calendar months (1st to last day).
 // assigned = leads handed to the closer · connected = somebody picked up · converted / money = enrollments tagged to the closer in the revenue sheet.
@@ -27,8 +28,81 @@ const METRICS = [
   ["reached", "Connected", num],
 ];
 
+// ---- one closer, line by line: every enrollment behind the Revenue / Converted numbers + every lead handed to them ----
+function CloserDetail({ target, week, mode, label, admin, onClose }) {
+  const { toast } = useLeads();
+  const [d, setD] = useState(null), [tab, setTab] = useState("enroll");
+  useEffect(() => { let live = true; api.ldCloserDetail(target, week, mode).then((x) => live && setD(x)).catch((e) => { toast(e.message, "bad"); onClose(); }); return () => { live = false; }; }, [target, week, mode]);
+  useEffect(() => { const k = (e) => e.key === "Escape" && onClose(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
+  const exportCsv = () => downloadCsv(`closer-${(d.name || "closer").replace(/\W+/g, "-").toLowerCase()}-${d.from}.csv`, [
+    ["ENROLLMENTS", d.name, d.from + " to " + d.to], ["Enrolled on", "S No", "Student", ...(admin ? ["Phone", "Email"] : []), "Programme", "Closed By (as in sheet)", "Payment status", "Programme fee", "Amount received", "Amount due"],
+    ...d.enrollments.map((e) => [e.date, e.sNo, e.student, ...(admin ? [e.phone, e.email] : []), e.program, e.closedBy, e.pymtStatus, e.programFee, e.received, e.due]),
+    ["TOTAL", "", "", ...(admin ? ["", ""] : []), "", "", "", d.enrollments.reduce((s, e) => s + e.programFee, 0), d.enrollments.reduce((s, e) => s + e.received, 0), d.enrollments.reduce((s, e) => s + e.due, 0)],
+    [], ["LEADS ASSIGNED"], ["Assigned on", "Lead", ...(admin ? ["Phone"] : []), "Connected", "Calls", "Last status", "Workshop"],
+    ...d.leads.map((l) => [l.date, l.name, ...(admin ? [l.phone] : []), l.connected ? "Yes" : "No", l.calls, l.lastStatus, l.workshop]),
+  ]);
+  return (
+    <div className="modal-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal cp-detail" role="dialog" aria-modal="true" aria-label="Closer details">
+        <div className="modal-head">
+          <div><h3>{d ? d.name : "Loading…"}</h3><p className="modal-sub">{label} · everything behind this person's numbers</p></div>
+          <button type="button" className="modal-x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        {!d ? <PageLoader /> : (
+          <>
+            <div className="cp-sum">
+              <div><b>{lakh(d.summary.received)}</b><span>Revenue Gen</span></div>
+              <div><b>{num(d.summary.converted)}</b><span>Converted</span></div>
+              <div><b>{lakh(d.summary.fee)}</b><span>Programme fee</span></div>
+              <div><b>{lakh(d.summary.due)}</b><span>Amount due</span></div>
+              {!d.other && <div><b>{num(d.summary.assigned)}</b><span>Leads assigned</span></div>}
+              {!d.other && <div><b>{num(d.summary.reached)}</b><span>Connected</span></div>}
+            </div>
+            <div className="pf-bar" style={{ margin: "10px 0" }}>
+              <button type="button" className={"pf-pill" + (tab === "enroll" ? " on" : "")} onClick={() => setTab("enroll")}>Enrollments ({d.enrollments.length})</button>
+              {!d.other && <button type="button" className={"pf-pill" + (tab === "leads" ? " on" : "")} onClick={() => setTab("leads")}>Leads assigned ({d.leads.length})</button>}
+              <button type="button" className="ld-btn" style={{ marginLeft: "auto" }} onClick={exportCsv}>⬇ Download to cross-check</button>
+            </div>
+            {tab === "enroll" && (
+              <div className="table-wrap ld-flush cp-detail-table"><table className="table pf-table cp-table">
+                <thead><tr><th>Enrolled</th><th>S No</th><th>Student</th><th>Programme</th><th>Closed By in sheet</th><th>Status</th><th className="n">Fee</th><th className="n">Received</th><th className="n">Due</th></tr></thead>
+                <tbody>
+                  {d.enrollments.map((e, i) => (
+                    <tr key={i}><td>{shortLabel(e.date)}</td><td>{e.sNo || "—"}</td><td><b>{e.student || "—"}</b>{admin && e.phone && <small className="cp-sub">{e.phone}</small>}</td><td>{e.program}</td><td>{e.closedBy}</td><td>{e.pymtStatus || "—"}</td><td className="n">{inr(e.programFee)}</td><td className="n"><b>{inr(e.received)}</b></td><td className="n">{inr(e.due)}</td></tr>
+                  ))}
+                  {!d.enrollments.length && <tr><td colSpan={9} className="ld-small">No enrollments are tagged to this {d.other ? "group" : "closer"} in this period.</td></tr>}
+                  {!!d.enrollments.length && <tr className="team"><td colSpan={6}>Total ({d.enrollments.length})</td><td className="n">{inr(d.enrollments.reduce((s, e) => s + e.programFee, 0))}</td><td className="n">{inr(d.enrollments.reduce((s, e) => s + e.received, 0))}</td><td className="n">{inr(d.enrollments.reduce((s, e) => s + e.due, 0))}</td></tr>}
+                </tbody>
+              </table></div>
+            )}
+            {tab === "leads" && (
+              <div className="table-wrap ld-flush cp-detail-table"><table className="table pf-table cp-table">
+                <thead><tr><th>Assigned</th><th>Lead</th>{admin && <th>Phone</th>}<th>Workshop</th><th>Connected</th><th className="n">Calls</th><th>Last status</th></tr></thead>
+                <tbody>
+                  {d.leads.map((l, i) => <tr key={i}><td>{shortLabel(l.date)}</td><td><b>{l.name}</b></td>{admin && <td>{l.phone}</td>}<td>{l.workshop || "—"}</td><td>{l.connected ? <span className="ld-ontime">Yes</span> : <span className="cp-zero">No</span>}</td><td className="n">{l.calls}</td><td>{l.lastStatus || "—"}</td></tr>)}
+                  {!d.leads.length && <tr><td colSpan={admin ? 7 : 6} className="ld-small">No leads were assigned in this period.</td></tr>}
+                </tbody>
+              </table></div>
+            )}
+            <details className="pf-how" style={{ marginTop: 12 }}>
+              <summary>Numbers don't match your own list? Check these</summary>
+              <ul>
+                <li><b>Period</b>: {d.from} → {d.to} (IST). An enrollment counts on the day in the sheet's “Enrolled On Date” column.</li>
+                <li><b>Name match</b>: the sheet's “Closed By” must be this person's name (or their unique first name). {d.closedByNames.length > 0 && <>Names found here: <b>{d.closedByNames.join(", ")}</b>.</>} A different spelling goes to “Not matched to a closer” — an admin can map it in Settings → Closer names.</li>
+                <li><b>Left out of the revenue sheet import</b>: {d.excluded ? <>duplicates <b>{d.excluded.duplicate || 0}</b> · blocklist <b>{d.excluded.blocklist || 0}</b> · test entries <b>{d.excluded.testEntry || 0}</b> · no name <b>{d.excluded.noFirstName || 0}</b> · bad date <b>{d.excluded.badDate || 0}</b> (of {d.totalSheetRows} sheet rows).</> : "not available yet."} A repeat of the same email / phone for the same programme counts once.</li>
+                <li><b>Amount</b>: “Received” is the sheet's “Amount Received” for that row. Last read from the sheet: {d.revenueSync ? new Date(d.revenueSync).toLocaleString("en-IN") : "never"}.</li>
+              </ul>
+            </details>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function CloserPerformance() {
-  const { toast, who } = useLeads();
+  const { toast, who, admin } = useLeads();
+  const [open, setOpen] = useState(null); // { target, label } — the closer whose details are open
   const [mode, setMode] = useState("week"); // "week" | "month"
   const [week, setWeek] = useState(""); // "" = this week / this month (any date inside the period otherwise)
   const [d, setD] = useState(null);
@@ -79,15 +153,16 @@ export default function CloserPerformance() {
         ["Revenue Gen", lakh(t.received), "good", `${lakh(t.fee)} programme fee`],
       ]} />
 
+      {open && <CloserDetail target={open.target} week={week || d.from} mode={mode} label={`${open.label} · ${isMonth ? monthLabel(d.from) : weekLabel(d.from, d.to)}`} admin={admin} onClose={() => setOpen(null)} />}
       <Panel title={`Closers — this ${unit}`}>
-        <p className="ld-small" style={{ margin: "0 0 10px" }}>{d.reachedNote}. Converted and Revenue Gen are the enrollments tagged to the closer (“Closed By”) in the revenue sheet, counted on the day they enrolled.</p>
+        <p className="ld-small" style={{ margin: "0 0 10px" }}><b>Click any closer</b> to see every enrollment and lead behind their numbers, and download the list to cross-check. {d.reachedNote}. Converted and Revenue Gen are the enrollments tagged to the closer (“Closed By”) in the revenue sheet, counted on the day they enrolled.</p>
         <div className="table-wrap ld-flush"><table className="table pf-table cp-table">
           <thead><tr><th>#</th><th>Closer</th><th className="n">Assigned</th><th className="n">Connected</th><th className="n">Connected %</th><th className="n">Converted</th><th className="n">Converted %</th><th className="n">Revenue Gen</th><th className="n">Programme fee</th></tr></thead>
           <tbody>
             {d.rows.map((r, i) => (
               <tr key={r.name} className={r.name.toLowerCase() === me ? "cp-me" : ""}>
                 <td>{i + 1}</td>
-                <td><span className="cp-name"><span className="avatar" style={avatarStyleFromString(r.name)}>{initials(r.name)}</span><b>{r.name}</b>{r.name.toLowerCase() === me && <em> (you)</em>}</span></td>
+                <td><button type="button" className="cp-name cp-open" onClick={() => setOpen({ target: r.name, label: r.name })} title="Click to see every enrollment and lead behind these numbers"><span className="avatar" style={avatarStyleFromString(r.name)}>{initials(r.name)}</span><b>{r.name}</b>{r.name.toLowerCase() === me && <em> (you)</em>}<span className="cp-chev">View all ›</span></button></td>
                 <td className="n">{num(r.assigned)}</td><td className="n">{num(r.reached)}</td><td className="n">{pc(r.reachedPct)}</td>
                 <td className="n">{num(r.converted)}</td><td className="n">{pc(r.convertedPct)}</td>
                 <td className="n"><b>{inr(r.received)}</b><i className="cp-bar" style={{ width: Math.round((r.received / maxMoney) * 100) + "%" }} /></td>
@@ -95,7 +170,7 @@ export default function CloserPerformance() {
               </tr>
             ))}
             {!d.rows.length && <tr><td colSpan={9} className="ld-small">No closers yet.</td></tr>}
-            {o && <tr className="cp-other"><td /><td title={o.names.join(", ")}>Not matched to a closer <span className="ld-small">({o.names.slice(0, 3).join(", ")}{o.names.length > 3 ? " …" : ""})</span></td><td className="n">—</td><td className="n">—</td><td className="n">—</td><td className="n">{num(o.converted)}</td><td className="n">—</td><td className="n">{inr(o.received)}</td><td className="n">{inr(o.fee)}</td></tr>}
+            {o && <tr className="cp-other"><td /><td title={o.names.join(", ")}><button type="button" className="cp-name cp-open" onClick={() => setOpen({ target: "__other", label: "Not matched to a closer" })}>Not matched to a closer <span className="ld-small">({o.names.slice(0, 3).join(", ")}{o.names.length > 3 ? " …" : ""})</span><span className="cp-chev">View all ›</span></button></td><td className="n">—</td><td className="n">—</td><td className="n">—</td><td className="n">{num(o.converted)}</td><td className="n">—</td><td className="n">{inr(o.received)}</td><td className="n">{inr(o.fee)}</td></tr>}
             <tr className="team"><td /><td>Team</td><td className="n">{num(t.assigned)}</td><td className="n">{num(t.reached)}</td><td className="n">{pc(t.reachedPct)}</td><td className="n">{num(t.converted)}</td><td className="n">{pc(t.convertedPct)}</td><td className="n">{inr(t.received)}</td><td className="n">{inr(t.fee)}</td></tr>
           </tbody>
         </table></div>

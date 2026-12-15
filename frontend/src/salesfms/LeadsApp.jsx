@@ -11,9 +11,10 @@ import RouteBoundary from "../components/RouteBoundary.jsx";
 import { LeadsProvider, useLeads } from "./LeadsContext.jsx";
 import ShortcutsHelp from "./ShortcutsHelp.jsx";
 import { useSlashToFocusSearch } from "../hooks/useSlashToFocusSearch.js";
-import { isDueToday, tasksOf } from "./leadUtils.js";
+import { dueAt, isDueToday, tasksOf } from "./leadUtils.js";
 import "./leads.css";
 import "./sales-theme.css";
+import "./planner.css";
 
 const Board = lazyRetry(() => import("./pages/Board.jsx"));
 const Reports = lazyRetry(() => import("./pages/Reports.jsx"));
@@ -22,9 +23,9 @@ const Tasks = lazyRetry(() => import("./pages/Tasks.jsx"));
 const FollowUps = lazyRetry(() => import("./pages/FollowUps.jsx"));
 const LeadList = lazyRetry(() => import("./pages/LeadList.jsx"));
 const Activity = lazyRetry(() => import("./pages/Activity.jsx"));
-const Performance = lazyRetry(() => import("./pages/Performance.jsx"));
+const Planner = lazyRetry(() => import("./pages/Planner.jsx"));
+const TeamHub = lazyRetry(() => import("./pages/TeamHub.jsx"));
 const Team = lazyRetry(() => import("./pages/Team.jsx"));
-const Assignments = lazyRetry(() => import("./pages/Assignments.jsx"));
 const CloserPerformance = lazyRetry(() => import("./pages/CloserPerformance.jsx"));
 const SalesDashboard = lazyRetry(() => import("./dashboard/SalesDashboard.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
@@ -34,10 +35,12 @@ const Account = lazyRetry(() => import("../pages/Account.jsx"));
 // between pages feels instant.
 const prefetchPages = () => {
   import("./pages/Tasks.jsx"); import("./pages/FollowUps.jsx"); import("./pages/LeadList.jsx");
-  import("./pages/Reports.jsx"); import("./pages/Performance.jsx");
+  import("./pages/Planner.jsx"); import("./pages/Reports.jsx");
 };
 
 const I = {
+  planner: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 14h2M14 14h2M8 18h2",
+  hub: "M3 3h8v8H3V3Zm10 0h8v5h-8V3Zm0 7h8v11h-8V10ZM3 13h8v8H3v-8Z",
   board: "M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM8 14h3",
   reports: "M4 19h16M7 16V9M12 16V5M17 16v-4",
   perf: "M4 20V10M10 20V4M16 20v-7M22 20H2",
@@ -78,18 +81,17 @@ function Shell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggleCollapsed = () => setCollapsed((v) => { localStorage.setItem("ld-sidebar-collapsed", v ? "0" : "1"); return !v; });
 
-  const overdue = tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) < now).length;
+  const overdue = tasksOf(leads, who, cfg, now).filter((t) => dueAt(t.f) < now).length;
   const eod = new Date(now); eod.setHours(23, 59, 59, 999);
-  const pending = tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) <= eod);
+  const pending = tasksOf(leads, who, cfg, now).filter((t) => dueAt(t.f) <= eod);
   const todayCount = pending.filter(isDueToday).length, followCount = pending.length - todayCount;
   // Sales FMS: every lead lands in FU1 straight from the sheet — no Day 1 / Day 2 attendee stages.
   const links = [
     { section: admin ? "Command centre" : "My work" },
     ...(admin ? [{ to: "/board", label: "Daily Board", icon: "board" }] : []),
-    ...(admin ? [{ to: "/assignments", label: "Assignments", icon: "team" }] : []),
-    ...(admin ? [{ to: "/performance", label: "Team Performance", icon: "perf" }] : []),
-    ...(admin ? [{ to: "/reports", label: "Reports", icon: "reports" }] : []),
+    ...(admin ? [{ to: "/hub", label: "Team Hub", icon: "hub" }] : []), // Assignments + Team Performance + Reports, one place
     ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }] : []),
+    { to: "/planner", label: "Call Planner", icon: "planner", badge: overdue, tone: "bad" },
     { to: "/tasks", label: "Today Follow-ups", icon: "tasks", badge: todayCount },
     { to: "/followups", label: "Delayed Follow-ups", icon: "followups", badge: followCount, tone: "bad" },
     { to: "/closers", label: "Closer Performance", icon: "perf" }, // everyone can see it
@@ -186,11 +188,13 @@ function Shell() {
             <Routes>
               <Route index element={<Navigate to={BASE + "/" + home} replace />} />
               <Route path="board" element={guard(<Board />)} />
-              <Route path="performance" element={guard(<Performance />)} />
-              <Route path="assignments" element={guard(<Assignments />)} />
+              <Route path="hub" element={guard(<TeamHub />)} />
+              <Route path="planner" element={<Planner />} />
+              <Route path="performance" element={<Navigate to={BASE + "/hub"} replace />} />
+              <Route path="assignments" element={<Navigate to={BASE + "/hub"} replace />} />
               <Route path="closers" element={<CloserPerformance />} />
               <Route path="revenue/*" element={guard(<SalesDashboard />)} />
-              <Route path="reports" element={<Reports />} />
+              <Route path="reports" element={admin ? <Navigate to={BASE + "/hub"} replace /> : <Reports />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="tasks" element={<Tasks />} />
               <Route path="followups" element={<FollowUps />} />

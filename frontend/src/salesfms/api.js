@@ -68,6 +68,8 @@ export const api = {
   ldProgress: () => request("/progress"),
   ldAssignments: (from, to) => request(`/assignments?from=${from || ""}&to=${to || ""}`),
   ldCloserPerformance: (week, mode) => request(`/closer-performance?week=${week || ""}&mode=${mode === "month" ? "month" : "week"}`), // visible to everyone
+  ldCloserDetail: (name, week, mode) => request(`/closer-performance/detail?name=${encodeURIComponent(name)}&week=${week || ""}&mode=${mode === "month" ? "month" : "week"}`), // one closer, line by line (everyone)
+  ldTeamHub: (from, to, gran) => request(`/team-hub?from=${from || ""}&to=${to || ""}&gran=${gran === "week" ? "week" : "day"}`), // admin
   ldPerformance: (from, to) => request(`/performance?from=${from}&to=${to}`),
   ldHistory: (id) => request(`/leads/${id}/history`),
   ldShare: () => request("/share"),

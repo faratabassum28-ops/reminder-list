@@ -35,7 +35,7 @@ const done = (t) => ({ ...t, received: r2(t.received), fee: r2(t.fee), reachedPc
  * @param weeks     how many weeks (or months) of history to return (the shown one is the last)
  * @param mode      "week" (Tuesday -> Monday, default) or "month" (1st -> last day of the calendar month)
  */
-export function closerPerformance({ leads = [], people = [], revenue = [], week, today, notReached = [], weeks = 6, offMin = 330, mode = "week" }) {
+export function closerPerformance({ leads = [], people = [], revenue = [], week, today, notReached = [], weeks = 6, offMin = 330, mode = "week", aliases = {} }) {
   today = isYmd(today) ? today : ymdIn(new Date(), offMin);
   const month = mode === "month";
   const startOf = month ? monthStart : weekStart;
@@ -78,9 +78,11 @@ export function closerPerformance({ leads = [], people = [], revenue = [], week,
   const firstOf = (n) => String(n).trim().toLowerCase().split(/\s+/)[0];
   const byFirst = new Map();
   for (const c of closers.values()) { const f = firstOf(c.name); byFirst.set(f, [...(byFirst.get(f) || []), c]); }
+  const alias = new Map(Object.entries(aliases || {}).map(([a, b]) => [String(a).trim().toLowerCase(), String(b).trim().toLowerCase()]));
   const match = (name) => {
-    const k = String(name || "").trim().toLowerCase();
+    let k = String(name || "").trim().toLowerCase();
     if (!k) return null;
+    if (alias.has(k) && closers.has(alias.get(k))) return closers.get(alias.get(k)); // Settings → "Sheet name = team member" (spelling differences)
     if (closers.has(k)) return closers.get(k);
     const hit = byFirst.get(firstOf(k));
     return hit && hit.length === 1 ? hit[0] : null;
@@ -121,5 +123,71 @@ export function closerPerformance({ leads = [], people = [], revenue = [], week,
     rows,
     team: shape(everyone),
     other: other.byDay.size ? { names: [...other.names].sort(), ...shape(other.byDay) } : null,
+  };
+}
+
+/**
+ * Everything behind ONE closer's numbers for the period shown, so the team can cross-check the table line by line.
+ * Uses exactly the same period, the same "Closed By" matching and the same "connected" rule as closerPerformance(), so the
+ * lists add up to the figures on the page.
+ *   name = a closer's name, or "__other" for enrollments nobody on the team could be matched to.
+ * @returns { name, from, to, summary, enrollments: [...], leads: [...], closedByNames }
+ */
+export function closerDetail({ name, leads = [], people = [], revenue = [], week, today, notReached = [], offMin = 330, mode = "week", aliases = {} }) {
+  today = isYmd(today) ? today : ymdIn(new Date(), offMin);
+  const month = mode === "month", startOf = month ? monthStart : weekStart, current = startOf(today);
+  let from = startOf(isYmd(week) ? week : today);
+  if (from > current) from = current;
+  const to = month ? monthEnd(from) : addDays(from, 6);
+  const miss = new Set(notReached.map((s) => String(s).toLowerCase()));
+  const want = String(name || "").trim().toLowerCase(), other = want === "__other";
+
+  // the same set of closers as the table (team + anybody handed leads in the period)
+  const closers = new Map();
+  for (const p of people) { const k = String(p.name || "").trim().toLowerCase(); if (k && !closers.has(k)) closers.set(k, { name: String(p.name).trim() }); }
+  const inWindow = (l) => { const at = l.assignedAt || l.ts || l.createdAt; if (!at || !String(l.assignedTo || "").trim()) return null; const d = ymdIn(at, offMin); return d >= from && d <= to ? d : null; };
+  for (const l of leads) if (inWindow(l)) { const k = String(l.assignedTo).trim().toLowerCase(); if (!closers.has(k)) closers.set(k, { name: String(l.assignedTo).trim() }); }
+  const firstOf = (n) => String(n).trim().toLowerCase().split(/\s+/)[0];
+  const byFirst = new Map();
+  for (const [k, c] of closers) { const f = firstOf(c.name); byFirst.set(f, [...(byFirst.get(f) || []), k]); }
+  const alias = new Map(Object.entries(aliases || {}).map(([a, b]) => [String(a).trim().toLowerCase(), String(b).trim().toLowerCase()]));
+  const matchKey = (n) => {
+    const k = String(n || "").trim().toLowerCase();
+    if (!k) return null;
+    if (alias.has(k) && closers.has(alias.get(k))) return alias.get(k);
+    if (closers.has(k)) return k;
+    const hit = byFirst.get(firstOf(k));
+    return hit && hit.length === 1 ? hit[0] : null;
+  };
+
+  const enrollments = [], closedByNames = new Set();
+  for (const r of revenue) {
+    if (!r.date || r.date < from || r.date > to) continue;
+    const k = r.notTagged ? null : matchKey(r.closedBy);
+    if (other ? k !== null : k !== want) continue;
+    closedByNames.add(r.notTagged ? "Not tagged" : r.closedBy);
+    enrollments.push({
+      date: r.date, sNo: r.sNo || "", student: r.raw?.["First Name"] || "", email: r.raw?.Email || "", phone: r.raw?.Phone || "", program: r.program,
+      pymtStatus: r.pymtStatus || "", closedBy: r.notTagged ? "(blank)" : r.closedBy, programFee: r2(Number(r.programFee) || 0), received: r2(Number(r.amountReceived) || 0), due: r2(Number(r.amountDue) || 0),
+    });
+  }
+  enrollments.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+
+  const mine = [];
+  if (!other) {
+    for (const l of leads) {
+      const d = inWindow(l);
+      if (!d || String(l.assignedTo).trim().toLowerCase() !== want) continue;
+      const done = (l.fus || []).filter((f) => f.actual), picked = done.some((f) => f.status && !miss.has(String(f.status).toLowerCase()));
+      const last = [...done].sort((a, b) => new Date(b.actual) - new Date(a.actual))[0];
+      mine.push({ date: d, name: l.name || "", phone: l.phone || "", connected: picked, calls: done.length, lastStatus: last?.status || "", workshop: l.workshop || "" });
+    }
+    mine.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
+  const totals = enrollments.reduce((s, e) => ({ converted: s.converted + 1, received: s.received + e.received, fee: s.fee + e.programFee, due: s.due + e.due }), { converted: 0, received: 0, fee: 0, due: 0 });
+  return {
+    name: other ? "Not matched to a closer" : closers.get(want)?.name || String(name || ""), other, mode: month ? "month" : "week", from, to,
+    summary: { assigned: mine.length, reached: mine.filter((x) => x.connected).length, converted: totals.converted, received: r2(totals.received), fee: r2(totals.fee), due: r2(totals.due) },
+    enrollments, leads: mine, closedByNames: [...closedByNames].sort(),
   };
 }

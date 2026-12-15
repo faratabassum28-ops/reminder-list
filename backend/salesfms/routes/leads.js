@@ -45,6 +45,13 @@ router.put("/config", adminOnly, wrap(async (req, res) => {
   const prev = await S.getCfg(), next = { ...prev, ...b };
   next.plan = S.cleanPlan(next.plan, "Lead follow-ups");
   next.attPlan = S.cleanPlan(next.attPlan, "Attendee follow-ups");
+  // working hours: a real start and a LATER end (e.g. 10:00 AM to 7:00 PM = "10:00" to "19:00")
+  const tOk = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+  if (!tOk(next.workStart) || !tOk(next.workEnd)) throw fail("Working hours: choose a start and an end time");
+  if (next.workEnd <= next.workStart) throw fail(`Working hours: the end (${next.workEnd}) must be later than the start (${next.workStart}). For 7 in the evening choose 7:00 PM.`);
+  // "Sheet name = team member" for the revenue sheet's Closed By column (spelling differences, nicknames)
+  next.closerAliases = Object.fromEntries(Object.entries(next.closerAliases && typeof next.closerAliases === "object" ? next.closerAliases : {})
+    .map(([a, b]) => [String(a).trim().slice(0, 60), String(b).trim().slice(0, 60)]).filter(([a, b]) => a && b).slice(0, 100));
   next.assign = S.cleanAssign(next.assign);
   next.workshops = S.cleanWorkshops(next.workshops, next.attPlan.length);
   next.wsDefault = S.cleanWsDefault(next.wsDefault);
@@ -76,6 +83,8 @@ router.get("/stats", wrap(async (req, res) => res.json(await S.stats(req.lu))));
 // live race: calls done vs left today, per caller — visible to every signed-in person
 // admin scorecard: tasks due / on time / late / missed per person for a date range (?from=YYYY-MM-DD&to=YYYY-MM-DD)
 router.get("/performance", adminOnly, wrap(async (req, res) => res.json(await S.performance(String(req.query.from || ""), String(req.query.to || "")))));
+// Team Hub: assignments + calls + on-time work per person, per day or per week (Tue → Mon), with the previous period alongside
+router.get("/team-hub", adminOnly, wrap(async (req, res) => res.json(await S.teamHub(String(req.query.from || ""), String(req.query.to || ""), req.query.gran === "week" ? "week" : "day"))));
 router.post("/clear-delayed", adminOnly, wrap(async (_req, res) => res.json(await S.clearDelayed())));
 router.get("/progress", wrap(async (_req, res) => res.json(await S.progress())));
 // "Share out again" in Settings -> Automatic assignment
@@ -196,11 +205,35 @@ router.get("/closer-performance", wrap(async (req, res) => {
   const v = CP.closerPerformance({
     week, weeks: 6, mode, leads, revenue: sales.rows,
     people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
-    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])],
+    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])], aliases: cfg.closerAliases || {},
   });
   const out = { ...v, revenueReady: sales.rows.length > 0, revenueSync: sales.lastSync?.at || null };
   cpCache.set(key, { at: Date.now(), v: out });
   res.json(out);
+}));
+
+// One closer's numbers, line by line (everyone can open it — it is how the team cross-checks the table). Same period and same matching as the table.
+// ?name=<closer> (or __other) &week=YYYY-MM-DD &mode=week|month. Phone numbers and e-mails are for admins only.
+router.get("/closer-performance/detail", wrap(async (req, res) => {
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.week || "")) ? String(req.query.week) : "", mode = req.query.mode === "month" ? "month" : "week", name = String(req.query.name || "").slice(0, 80);
+  if (!name) throw fail("Choose a closer");
+  const cfg = await S.getCfg(), users = await Team.active();
+  const probe = CP.closerPerformance({ week, weeks: 1, mode });
+  const lo = new Date(probe.from + "T00:00:00+05:30"), hi = new Date(probe.to + "T23:59:59.999+05:30");
+  const leads = await Lead.find({ assignedTo: { $nin: [null, ""] }, $or: [{ assignedAt: { $gte: lo, $lte: hi } }, { assignedAt: null, ts: { $gte: lo, $lte: hi } }] })
+    .select("name phone assignedTo assignedAt ts createdAt workshop fus.status fus.actual").lean();
+  const sales = getSalesState();
+  const d = CP.closerDetail({
+    name, week, mode, leads, revenue: sales.rows,
+    people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
+    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])], aliases: cfg.closerAliases || {},
+  });
+  if (!req.lu.leadAdmin) { d.enrollments.forEach((e) => { e.email = ""; e.phone = ""; }); d.leads.forEach((l) => { l.phone = ""; }); }
+  res.json({
+    ...d, revenueSync: sales.lastSync?.at || null, revenueRows: sales.rows.length,
+    // what the revenue sheet import leaves out on purpose — if the team's own count is higher, these are the first places to look
+    excluded: sales.lastSync?.stats?.skipped || null, totalSheetRows: sales.lastSync?.stats?.totalRows ?? null,
+  });
 }));
 
 router.post("/leads/bulk-delete", adminOnly, wrap(async (req, res) => {
@@ -323,7 +356,7 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   }
   l.markModified(set);
   await l.save();
-  if (b.status) await S.logAct(l, n, f, req.user.email, set);
+  if (b.status) await S.logAct(l, n, f, req.user.email, set, cfg);
   S.bustProgress();
   // AiSensy: the first time one of the lead's own calls is saved with the trigger status chosen in Settings, WhatsApp the welcome message
   const ai = W.aiCfg(cfg), sendWelcome = set === "fus" && ai.enabled && ai.trigger === "status" && !!b.status && b.status === ai.triggerStatus && !l.waWelcomeAt;

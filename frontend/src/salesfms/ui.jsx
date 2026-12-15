@@ -117,3 +117,13 @@ function toLocalInput(d) {
   const p = (v) => String(v).padStart(2, "0");
   return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}`;
 }
+
+// Red / yellow / green key — the same colours on every follow-up screen
+export function TrafficLegend({ counts }) {
+  const rows = [["red", "Overdue", "past its time, not called yet"], ["yellow", "Due today", "due now or later today"], ["green", "On track", "called on time, or due later"]];
+  return (
+    <div className="tl-legend" role="group" aria-label="What the colours mean">
+      {rows.map(([k, label, hint]) => <span key={k} className={"tl-key tl-" + k} title={hint}><i />{label}{counts && counts[k] != null && <b>{counts[k]}</b>}<small>{hint}</small></span>)}
+    </div>
+  );
+}

@@ -39,7 +39,8 @@ export const DEF = {
   intakeSheet: "", // legacy: public CSV link of the sheet (read-only)
   bookingUrl: "", bookingFrom: "", // "New Order FMS" Apps Script link + the moment it was connected: only bookings made AFTER it become leads in FU1
   sheetUrl: "", sheetToken: "", // Google Apps Script web-app link + secret: reads the private sheet AND writes Level / Profession / City back
-  workStart: "09:00", workEnd: "19:00", skipSunday: true,
+  workStart: "10:00", workEnd: "19:00", skipSunday: true, // 10:00 AM – 7:00 PM (the end must be later than the start)
+  closerAliases: {}, // revenue sheet "Closed By" spelling -> team member name, e.g. { "faraz": "Fara" }
   plan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }, { days: 2, time: "11:00" }],
   statuses: ["Already enrolled", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Wrong number"],
   attPlan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }], // attendee follow-ups after each workshop day (Day 1 / 2 / 3)
@@ -161,14 +162,27 @@ export async function backfillEmailKeys() {
 // Scheduling
 // ---------------------------------------------------------------------------
 const hm = (t) => t.split(":").map(Number);
+const validT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+const mins = (t) => { const [h, m] = hm(t); return h * 60 + m; };
+// Working hours must start before they end ("10:00" to "19:00"). A saved window that does not (e.g. "10:00" to "07:00" — 7 AM typed
+// instead of 7 PM) used to push every call to the next day, so it is repaired to the default here and refused in Settings.
+export const DEFAULT_HOURS = { workStart: "10:00", workEnd: "19:00" };
+export function hoursOf(cfg) {
+  const s = cfg?.workStart, e = cfg?.workEnd;
+  return validT(s) && validT(e) && mins(e) > mins(s) ? { workStart: s, workEnd: e } : DEFAULT_HOURS;
+}
 // Pull a time into working hours (before start -> start, after end -> next day's start) and skip Sundays.
 export function adj(d, cfg) {
-  const l = L(d), [sh, sm] = hm(cfg.workStart), [eh, em] = hm(cfg.workEnd), m = l.getUTCHours() * 60 + l.getUTCMinutes();
+  const w = hoursOf(cfg), l = L(d), [sh, sm] = hm(w.workStart), [eh, em] = hm(w.workEnd), m = l.getUTCHours() * 60 + l.getUTCMinutes();
   if (m > eh * 60 + em) { l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0); }
   else if (m < sh * 60 + sm) l.setUTCHours(sh, sm, 0, 0);
   if (cfg.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
   return U(l);
 }
+// The moment a call is really DUE: its planned time pulled into working hours. A lead that arrives at 06:03 is planned for 06:03,
+// but nobody works then — the call is due when the day opens (10:00), so a call made at 09:53 / 10:02 is on time, never "3h 49m late".
+// A time the caller chose themselves (Call Later -> fixed) is exact and is never moved.
+export const dueAt = (f, cfg) => (f.fixed ? new Date(f.planned) : adj(new Date(f.planned), cfg));
 export const planFor = (ts, cfg, plan = cfg.plan) =>
   plan.map((p) => {
     const l = L(ts), [h, m] = hm(p.time);
@@ -188,7 +202,7 @@ export const callsToday = (l, now = new Date()) => {
 };
 // the start of the next working day (tomorrow's opening time; Sundays skipped when Settings say so)
 export function nextWorkingStart(cfg, now = new Date()) {
-  const l = L(now), [sh, sm] = hm(cfg.workStart || "09:00");
+  const l = L(now), [sh, sm] = hm(hoursOf(cfg).workStart);
   l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0);
   if (cfg.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
   return U(l);
@@ -730,11 +744,11 @@ export async function syncIntake(by = null) {
 // ---------------------------------------------------------------------------
 // Activity log
 // ---------------------------------------------------------------------------
-export const logAct = (l, step, f, by, set) =>
+export const logAct = (l, step, f, by, set, cfg) =>
   LeadActivity.create({
     stage: set === "fus" ? "Lead" : `Day ${set[1]}`, key: l.key, name: l.name,
     caller: setOwner(l, set) || l.assignedTo,
-    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - f.planned),
+    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - (cfg ? dueAt(f, cfg) : f.planned)),
   });
 
 // ---------------------------------------------------------------------------
@@ -749,7 +763,7 @@ export async function board() {
     const x = r(l.assignedTo); x.leads++; if (l.ts >= sod) newToday++;
     ALLSETS.forEach((set) => (l[set] || []).forEach((f, i, arr) => {
       if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped)) return;
-      const y = r(setOwner(l, set) || l.assignedTo), p = new Date(f.planned);
+      const y = r(setOwner(l, set) || l.assignedTo), p = dueAt(f, cfg);
       if (p <= eod) y.due++;
       if (p < now) {
         y.overdue++;
@@ -837,7 +851,7 @@ export async function stats(user) {
       if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped)) return;
       const who = (setOwner(l, set) || l.assignedTo || "").toLowerCase();
       if (!user.leadAdmin && who !== me) return;
-      const p = new Date(f.planned);
+      const p = dueAt(f, cfg);
       if (p <= eod) due++;
       if (p < now) overdue++;
     }));
@@ -879,7 +893,7 @@ const sumRow = (x) => {
   return { ...x, due, score, rating: rating(score), completed: due ? Math.round(((x.onTime + x.late) / due) * 100) : null };
 };
 async function perfRange(from, to, cfg, users, now) {
-  const inR = { $elemMatch: { planned: { $gte: from, $lte: to } } };
+  const inR = { $elemMatch: { planned: { $gte: new Date(+from - 3 * 864e5), $lte: to } } }; // a call planned after hours / on a Sunday is due later, so look a little earlier
   const leads = await Lead.find({ $or: ALLSETS.map((k) => ({ [k]: inR })) }, "assignedTo d1Assigned d2Assigned d3Assigned fus d1Fus d2Fus d3Fus").lean();
   const show = new Map(users.map((u) => [leadCallerName(u).toLowerCase(), u])), R = {};
   const r = (n) => {
@@ -893,7 +907,7 @@ async function perfRange(from, to, cfg, users, now) {
     for (const set of ALLSETS)
       (l[set] || []).forEach((f, i, arr) => {
         if (f.skipped || !f.planned || i >= planLen(cfg, set)) return;
-        const p = new Date(f.planned);
+        const p = dueAt(f, cfg); // judged against when it was really due (working hours), not the raw planned time
         if (p < from || p > to) return;
         if (!f.actual && i && !arr[i - 1].actual && !arr[i - 1].skipped) return; // not actionable yet (the call before it is still pending)
         const x = r(setOwner(l, set) || l.assignedTo);
@@ -1108,7 +1122,7 @@ export async function assignments(fromYmd, toYmd) {
   if (!ok(fromYmd)) fromYmd = toYmd;
   if (toYmd < fromYmd) [fromYmd, toYmd] = [toYmd, fromYmd];
   const from = dayStart(fromYmd), to = endOfDay(dayStart(toYmd)), now = new Date();
-  const users = await Team.active();
+  const users = await Team.active(), cfg = await getCfg();
   const leads = await Lead.find({}, "assignedTo assignedAt assignedBy ts createdAt fus level").lean();
 
   const blank = (name, admin = false) => ({
@@ -1139,7 +1153,7 @@ export async function assignments(fromYmd, toYmd) {
     for (const x of owner ? [b, team] : [b]) {
       x.total++; x[stage]++;
       if (/hot/i.test(l.level || "")) x.hot++; else if (/warm/i.test(l.level || "")) x.warm++; else if (/cold/i.test(l.level || "")) x.cold++;
-      if (next && new Date(next.planned) < now) x.overdue++;
+      if (next && dueAt(next, cfg) < now) x.overdue++;
       if (!done.length && now - at > 864e5) x.stale++;
       if (done.length) {
         const first = Math.min(...done.map((f) => +new Date(f.actual)));
@@ -1164,4 +1178,86 @@ export async function assignments(fromYmd, toYmd) {
   };
   const rows = [...people.values()].map(fin).sort((a, b) => b.inRange - a.inRange || b.total - a.total || a.name.localeCompare(b.name));
   return { from: fromYmd, to: toYmd, today, at: now, rows, team: fin(team), unassigned: fin(un), daily };
+}
+
+// ---------------------------------------------------------------------------
+// TEAM HUB (admin): assignments + calls + on-time work + outcomes, per person, per DAY or per WEEK (Tuesday → Monday, the same week the
+// Closer Performance page uses), with the period just before it for comparison.
+//   assigned  leads handed to the person in the bucket        calls     calls logged in the bucket
+//   enrolled  calls saved as "Already enrolled"               due / onTime / late / missed / todo  — the task scorecard, judged against the
+//   real due time (working hours), so a call made when the day opened is never "late".
+// ---------------------------------------------------------------------------
+const ymdAdd = (ymd, n) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10) + n)).toISOString().slice(0, 10);
+const ymdDiff = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+const tuesdayOf = (ymd) => ymdAdd(ymd, -((new Date(ymd + "T00:00:00Z").getUTCDay() - 2 + 7) % 7));
+const HUB_BLANK = () => ({ assigned: 0, calls: 0, enrolled: 0, onTime: 0, late: 0, missed: 0, todo: 0 });
+const hubFin = (x) => {
+  const due = x.onTime + x.late + x.missed, score = due ? Math.round(((x.onTime + x.late / 2) / due) * 100) : null;
+  return { ...x, due, score, rating: rating(score), onTimePct: due ? Math.round((x.onTime / due) * 100) : null, enrolledPct: x.calls ? Math.round((x.enrolled / x.calls) * 100) : null };
+};
+const hubAdd = (a, b) => { for (const k of Object.keys(HUB_BLANK())) a[k] += b[k] || 0; return a; };
+
+export async function teamHub(fromYmd, toYmd, gran = "day") {
+  const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
+  const today = dateKey(new Date()), weekly = gran === "week";
+  if (!ok(toYmd)) toYmd = today;
+  if (!ok(fromYmd)) fromYmd = toYmd;
+  if (toYmd < fromYmd) [fromYmd, toYmd] = [toYmd, fromYmd];
+  if (weekly) { fromYmd = tuesdayOf(fromYmd); toYmd = ymdAdd(tuesdayOf(toYmd), 6); } // whole Tuesday → Monday weeks, so they can be compared fairly
+  if (ymdDiff(fromYmd, toYmd) > 90) fromYmd = weekly ? tuesdayOf(ymdAdd(toYmd, -90)) : ymdAdd(toYmd, -90);
+  const span = ymdDiff(fromYmd, toYmd) + 1, prevFromYmd = ymdAdd(fromYmd, -span), prevToYmd = ymdAdd(fromYmd, -1);
+  const step = weekly ? 7 : 1, nB = Math.ceil(span / step);
+  const buckets = Array.from({ length: nB }, (_, i) => { const a = ymdAdd(fromYmd, i * step); return { from: a, to: ymdAdd(a, step - 1), future: a > today }; });
+  const bIndex = (ymd) => { if (ymd < fromYmd || ymd > toYmd) return -1; return Math.floor(ymdDiff(fromYmd, ymd) / step); };
+
+  const cfg = await getCfg(), now = new Date(), users = await Team.active();
+  const pFrom = dayStart(prevFromYmd), to = endOfDay(dayStart(toYmd)), from = dayStart(fromYmd);
+  const [assigned, taskLeads, acts] = await Promise.all([
+    Lead.find({ assignedTo: { $nin: [null, ""] }, $or: [{ assignedAt: { $gte: pFrom, $lte: to } }, { assignedAt: null, ts: { $gte: pFrom, $lte: to } }] }, "assignedTo assignedAt ts createdAt").lean(),
+    Lead.find({ $or: ALLSETS.map((k) => ({ [k]: { $elemMatch: { planned: { $gte: new Date(+pFrom - 3 * 864e5), $lte: to } } } })) }, "assignedTo d1Assigned d2Assigned d3Assigned fus d1Fus d2Fus d3Fus").lean(),
+    LeadActivity.find({ at: { $gte: pFrom, $lte: to } }, "caller status at").lean(),
+  ]);
+
+  const show = new Map(users.map((u) => [leadCallerName(u).toLowerCase(), u])), R = new Map();
+  const person = (n) => {
+    const k = String(n || "").trim().toLowerCase();
+    if (!k) return null;
+    if (!R.has(k)) { const u = show.get(k); R.set(k, { name: u ? leadCallerName(u) : String(n).trim(), admin: u?.role === "admin", cur: HUB_BLANK(), prev: HUB_BLANK(), series: buckets.map(() => HUB_BLANK()) }); }
+    return R.get(k);
+  };
+  users.filter((u) => u.role !== "admin").forEach((u) => person(leadCallerName(u)));
+  // add one event to the person: in the current period (and its bucket), or in the previous period
+  const put = (p, ymd, field) => {
+    if (!p) return;
+    if (ymd >= fromYmd && ymd <= toYmd) { p.cur[field]++; p.series[bIndex(ymd)][field]++; }
+    else if (ymd >= prevFromYmd && ymd <= prevToYmd) p.prev[field]++;
+  };
+  for (const l of assigned) put(person(l.assignedTo), dateKey(l.assignedAt || l.ts || l.createdAt), "assigned");
+  const outcomes = {};
+  for (const a of acts) {
+    const p = person(a.caller), d = dateKey(a.at);
+    put(p, d, "calls");
+    if (a.status === ENROLLED) put(p, d, "enrolled");
+    if (d >= fromYmd && d <= toYmd && a.status) outcomes[a.status] = (outcomes[a.status] || 0) + 1;
+  }
+  for (const l of taskLeads)
+    for (const set of ALLSETS)
+      (l[set] || []).forEach((f, i, arr) => {
+        if (f.skipped || !f.planned || i >= planLen(cfg, set)) return;
+        if (!f.actual && i && !arr[i - 1].actual && !arr[i - 1].skipped) return; // not actionable yet
+        const due = dueAt(f, cfg), d = dateKey(due);
+        const p = person(setOwner(l, set) || l.assignedTo);
+        put(p, d, f.actual ? (new Date(f.actual) <= +due + GRACE ? "onTime" : "late") : due < now ? "missed" : "todo");
+      });
+
+  const rows = [...R.values()].map((p) => ({ name: p.name, admin: p.admin, total: hubFin(p.cur), prev: hubFin(p.prev), series: p.series.map(hubFin) }))
+    .filter((r) => !r.admin || r.total.assigned || r.total.calls || r.total.due || r.prev.calls || r.prev.assigned)
+    .sort((a, b) => b.total.calls - a.total.calls || b.total.assigned - a.total.assigned || a.name.localeCompare(b.name));
+  const sum = (pick) => rows.reduce((s, r) => hubAdd(s, pick(r)), HUB_BLANK());
+  return {
+    from: fromYmd, to: toYmd, today, gran: weekly ? "week" : "day", at: now, inProgress: toYmd >= today,
+    prevFrom: prevFromYmd, prevTo: prevToYmd, buckets, graceMin: GRACE / 60000, hours: hoursOf(cfg),
+    rows, outcomes,
+    team: { total: hubFin(sum((r) => r.total)), prev: hubFin(sum((r) => r.prev)), series: buckets.map((_, i) => hubFin(sum((r) => r.series[i]))) },
+  };
 }

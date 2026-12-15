@@ -5,7 +5,7 @@ import { useToast } from "../components/Toast.jsx";
 import { usePolling } from "../hooks/usePolling.js";
 import { UpdateModal } from "./ui.jsx";
 import LeadDrawer from "./LeadDrawer.jsx";
-import { NO_WS, regsOf } from "./leadUtils.js";
+import { NO_WS, dueAt, planLen, regsOf, setWork, stageWho } from "./leadUtils.js";
 
 const Ctx = createContext(null);
 export const useLeads = () => useContext(Ctx);
@@ -28,6 +28,7 @@ export function LeadsProvider({ children }) {
 
   const load = useCallback(async () => {
     const [l, c] = await Promise.all([api.ldLeads(), api.ldConfig()]);
+    setWork(c); // working hours -> every page judges "on time / overdue" the same way
     setLeads(l);
     setCfg(c);
     if (admin) api.ldCallers().then(setCallers).catch(() => {});
@@ -62,6 +63,22 @@ export function LeadsProvider({ children }) {
     const t = setTimeout(() => setNow(new Date()), Math.min(next - t0 + 400, 2 ** 31 - 1));
     return () => clearTimeout(t);
   }, [leads, now, leadName]);
+
+  // HEADS-UP: "3 calls are due in the next 10 minutes" — so a call never arrives as a surprise.
+  // Looks at each of MY leads' next open follow-up; tells once per call, at most one toast per 30-second tick.
+  const warned = useRef(new Set());
+  useEffect(() => {
+    if (!leads || !cfg || !leadName) return;
+    const me = leadName.toLowerCase(), t0 = +now, soon = [];
+    for (const l of leads) {
+      if (l.source === "razorpay" || stageWho(l, "fus") !== me) continue;
+      const fus = (l.fus || []).slice(0, planLen(cfg, "fus")), f = fus.find((x) => !x.actual && !x.skipped && x.planned);
+      if (!f || f.fixed) continue; // a time the caller chose has its own exact reminder above
+      const at = +dueAt(f), id = l._id + ":" + at;
+      if (at > t0 && at - t0 <= 10 * 60000 && !warned.current.has(id)) { warned.current.add(id); soon.push(l.name); }
+    }
+    if (soon.length) toast(`⏰ ${soon.length === 1 ? "1 call is" : soon.length + " calls are"} due in the next 10 minutes — ${soon.slice(0, 3).join(", ")}${soon.length > 3 ? " …" : ""}`, "good");
+  }, [leads, cfg, now, leadName]);
 
   const replace = (u) => setLeads((p) => p.map((x) => (x._id === u._id ? u : x)));
   const saveFollowUp = async (l, n, body, set) => {

@@ -4,7 +4,8 @@ import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
 import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
-import { LBL, delay, downloadCsv, fmt, fuCount, state } from "../leadUtils.js";
+import { LBL, TL, delay, downloadCsv, dueAt, fmt, fuCount, state, tone } from "../leadUtils.js";
+import { TrafficLegend } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 
 // The sheet view: Lead Qualification + Follow-Up 1/2/3, exactly like the old Google Sheet.
@@ -81,6 +82,7 @@ export default function LeadList() {
           <button type="button" className="ld-btn" onClick={() => setSel({})}>Clear</button>
           <button type="button" className="ld-btn ld-btn-danger" onClick={() => setDel({ sheet: true, busy: false })}>🗑 Delete {ids.length}</button></div>
       )}
+      <TrafficLegend />
       <div className="table-wrap">
         <table className="table ld-sheet">
           <thead>
@@ -88,7 +90,7 @@ export default function LeadList() {
             <tr>
               {admin && <th><input type="checkbox" aria-label="Select all shown" onChange={(e) => setSel(e.target.checked ? Object.fromEntries(rows.slice(0, lim).map((l) => [l._id, 1])) : {})} /></th>}
               {["Timestamp", "Lead Name", "Phone", ...(admin ? ["Email"] : []), "Assigned To", "Workshop", "Workshop Date", "Current Status", "Level", "Profession", "City"].map((h) => <th key={h}>{h}</th>)}
-              {steps.flatMap((n) => ["Planned", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
+              {steps.flatMap((n) => ["Due", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
             </tr>
           </thead>
           <tbody>
@@ -105,13 +107,13 @@ export default function LeadList() {
                   {steps.map((n) => {
                     const i = n - 1, f = l.fus[i];
                     if (!f) return <React.Fragment key={i}><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></React.Fragment>;
-                    const s = state(f, now), d = delay(f, now);
+                    const s = state(f, now), d = delay(f, now), light = tone(f, now);
                     return (
                       <React.Fragment key={i}>
-                        <td>{fmt(f.planned)}</td><td>{fmt(f.actual)}</td>
-                        <td><span className={"ld-pill ld-pill-" + s}>{f.status || (f.skipped && !f.planned ? "—" : LBL[s])}</span></td>
+                        <td className={"tl-cell tl-" + light} title={f.planned && +dueAt(f) !== +new Date(f.planned) ? "Planned " + fmt(f.planned) + " — due when working hours open" : "Due time"}>{fmt(dueAt(f))}</td><td>{fmt(f.actual)}</td>
+                        <td><span className={"ld-pill ld-pill-" + s + " tl-pill tl-" + light}>{f.status || (f.skipped && !f.planned ? "—" : LBL[s])}</span></td>
                         <td><button type="button" className="link-btn" onClick={() => setModal({ l, n: i + 1 })}>📝 Update</button></td>
-                        <td className={d ? "ld-bad" : ""}>{d || "—"}</td>
+                        <td className={d ? "ld-bad" : "ld-ontime"}>{d || (f.actual ? "On time" : "—")}</td>
                       </React.Fragment>
                     );
                   })}

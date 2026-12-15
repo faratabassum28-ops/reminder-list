@@ -1,0 +1,150 @@
+/* =====================================================================
+   Sales FMS — traffic-light colours, Call Planner (kanban), AM/PM time field,
+   Team Hub and the Closer drill-down. Loaded after leads.css / sales-theme.css.
+===================================================================== */
+.salesfms-scope {
+  --tl-red: #dc2626;   --tl-red-bg: #fde8e8;
+  --tl-yellow: #d99a06; --tl-yellow-bg: #fff4cf;
+  --tl-green: #059669; --tl-green-bg: #dcf7ea;
+  --tl-grey: #93a2ac;  --tl-grey-bg: #eef2f4;
+}
+:root[data-theme="dark"] .salesfms-scope {
+  --tl-red: #f87171;   --tl-red-bg: rgba(248, 113, 113, 0.16);
+  --tl-yellow: #fbbf24; --tl-yellow-bg: rgba(251, 191, 36, 0.16);
+  --tl-green: #34d399; --tl-green-bg: rgba(52, 211, 153, 0.15);
+  --tl-grey: #7b8b95;  --tl-grey-bg: rgba(147, 162, 172, 0.12);
+}
+
+/* ---- the three colours, everywhere ---- */
+.salesfms-scope .ld-task.tl-red { border-left-color: var(--tl-red); background: linear-gradient(90deg, var(--tl-red-bg), transparent 46%), var(--panel); }
+.salesfms-scope .ld-task.tl-yellow { border-left-color: var(--tl-yellow); background: linear-gradient(90deg, var(--tl-yellow-bg), transparent 46%), var(--panel); }
+.salesfms-scope .ld-task.tl-green { border-left-color: var(--tl-green); }
+.salesfms-scope .ld-pill.tl-pill.tl-red { background: var(--tl-red-bg); color: var(--tl-red); }
+.salesfms-scope .ld-pill.tl-pill.tl-yellow { background: var(--tl-yellow-bg); color: var(--tl-yellow); }
+.salesfms-scope .ld-pill.tl-pill.tl-green { background: var(--tl-green-bg); color: var(--tl-green); }
+.salesfms-scope .ld-pill.tl-pill.tl-grey { background: var(--tl-grey-bg); color: var(--tl-grey); }
+.salesfms-scope td.tl-cell { font-weight: 600; box-shadow: inset 3px 0 0 var(--tl-grey); }
+.salesfms-scope td.tl-cell.tl-red { box-shadow: inset 3px 0 0 var(--tl-red); background: var(--tl-red-bg); color: var(--tl-red); }
+.salesfms-scope td.tl-cell.tl-yellow { box-shadow: inset 3px 0 0 var(--tl-yellow); background: var(--tl-yellow-bg); }
+.salesfms-scope td.tl-cell.tl-green { box-shadow: inset 3px 0 0 var(--tl-green); }
+.salesfms-scope .ld-ontime { color: var(--tl-green); font-weight: 600; }
+
+.salesfms-scope .tl-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 10px 0 12px; font-size: 12.5px; }
+.salesfms-scope .tl-key { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; padding: 4px 11px 4px 9px; border-radius: 999px; }
+.salesfms-scope .tl-key i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.salesfms-scope .tl-key b { background: rgba(255, 255, 255, 0.55); border-radius: 999px; padding: 0 7px; margin-left: 2px; }
+.salesfms-scope .tl-key small { font-weight: 500; opacity: 0.85; }
+.salesfms-scope .tl-key.tl-red { background: var(--tl-red-bg); color: var(--tl-red); }
+.salesfms-scope .tl-key.tl-yellow { background: var(--tl-yellow-bg); color: var(--tl-yellow); }
+.salesfms-scope .tl-key.tl-green { background: var(--tl-green-bg); color: var(--tl-green); }
+@media (max-width: 640px) { .salesfms-scope .tl-key small { display: none; } }
+
+/* ---- AM / PM time field ---- */
+.salesfms-scope .tf { display: inline-flex; align-items: center; gap: 4px; }
+.salesfms-scope .tf select.ld-input { width: auto; min-width: 58px; padding-right: 22px; }
+.salesfms-scope .tf-ampm { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; margin-left: 4px; }
+.salesfms-scope .tf-ampm button { border: 0; background: var(--panel); color: var(--muted); font-weight: 700; font-size: 12.5px; padding: 8px 11px; cursor: pointer; }
+.salesfms-scope .tf-ampm button.on { background: var(--accent); color: #fff; }
+.salesfms-scope .ld-callout { margin: 10px 0 4px; padding: 10px 13px; border-radius: 12px; font-size: 13px; line-height: 1.45; }
+
+/* ---- Call Planner ---- */
+.salesfms-scope .pl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--tl-grey); flex: none; }
+.salesfms-scope .pl-dot.red { background: var(--tl-red); }
+.salesfms-scope .pl-dot.yellow { background: var(--tl-yellow); }
+.salesfms-scope .pl-dot.green { background: var(--tl-green); }
+.salesfms-scope .pl-next { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-panel); }
+.salesfms-scope .pl-next.has-over { border-color: var(--tl-red); }
+.salesfms-scope .pl-next-over { display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer; font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 999px; background: var(--tl-red-bg); color: var(--tl-red); }
+.salesfms-scope .pl-next-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.salesfms-scope .pl-next-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+.salesfms-scope .pl-next-card em { font-style: normal; font-weight: 700; color: var(--tl-yellow); }
+
+.salesfms-scope .pl-days { display: flex; gap: 8px; margin: 4px 0 14px; overflow-x: auto; padding-bottom: 4px; }
+.salesfms-scope .pl-day { flex: 1 0 64px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.salesfms-scope .pl-day.today { border-color: var(--accent); background: var(--accent-light); }
+.salesfms-scope .pl-day b { font-family: var(--display); font-size: 18px; }
+.salesfms-scope .pl-day small { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.salesfms-scope .pl-bar { height: 48px; display: flex; align-items: flex-end; }
+.salesfms-scope .pl-bar i { display: block; width: 14px; border-radius: 4px 4px 0 0; background: var(--accent); }
+
+.salesfms-scope .pl-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(292px, 1fr); gap: 12px; overflow-x: auto; padding: 2px 2px 14px; scroll-snap-type: x proximity; align-items: start; }
+.salesfms-scope .pl-board[data-cols="1"] { grid-auto-columns: minmax(292px, 560px); }
+.salesfms-scope .pl-col { scroll-snap-align: start; background: var(--panel-alt, var(--panel)); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; min-width: 0; }
+.salesfms-scope .pl-col-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 10px; border-bottom: 2px solid var(--tl-green); margin-bottom: 10px; }
+.salesfms-scope .pl-col-red .pl-col-head { border-bottom-color: var(--tl-red); }
+.salesfms-scope .pl-col-yellow .pl-col-head { border-bottom-color: var(--tl-yellow); }
+.salesfms-scope .pl-col-head b { font-size: 15px; }
+.salesfms-scope .pl-col-body { display: flex; flex-direction: column; gap: 10px; }
+
+.salesfms-scope .pl-card { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--tl-green); border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-panel); }
+.salesfms-scope .pl-card.tl-red { border-left-color: var(--tl-red); background: linear-gradient(90deg, var(--tl-red-bg), transparent 55%), var(--panel); }
+.salesfms-scope .pl-card.tl-yellow { border-left-color: var(--tl-yellow); background: linear-gradient(90deg, var(--tl-yellow-bg), transparent 55%), var(--panel); }
+.salesfms-scope .pl-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.salesfms-scope .pl-step { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--panel-alt); border: 1px solid var(--line-strong); color: var(--muted); }
+.salesfms-scope .pl-when { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.salesfms-scope .pl-when .pl-dot { background: var(--tl-green); }
+.salesfms-scope .pl-card.tl-red .pl-when .pl-dot { background: var(--tl-red); }
+.salesfms-scope .pl-card.tl-yellow .pl-when .pl-dot { background: var(--tl-yellow); }
+.salesfms-scope .pl-when em { font-style: normal; margin-left: auto; font-weight: 700; font-size: 12px; color: var(--muted); }
+.salesfms-scope .pl-card.tl-red .pl-when em { color: var(--tl-red); }
+.salesfms-scope .pl-card.tl-yellow .pl-when em { color: var(--tl-yellow); }
+.salesfms-scope .pl-then { font-size: 11.5px; color: var(--faint); }
+.salesfms-scope .pl-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.salesfms-scope .pl-actions .ld-btn { padding: 6px 10px; font-size: 12.5px; }
+@media (max-width: 720px) { .salesfms-scope .pl-board { grid-auto-columns: 86%; } }
+
+/* ---- Closer drill-down ---- */
+.salesfms-scope .cp-open { border: 0; background: none; cursor: pointer; font: inherit; color: inherit; padding: 2px 4px; border-radius: 10px; text-align: left; }
+.salesfms-scope .cp-open:hover { background: var(--accent-light); }
+.salesfms-scope .cp-chev { margin-left: 8px; font-size: 11.5px; font-weight: 700; color: var(--accent); opacity: 0; transition: opacity 0.15s; white-space: nowrap; }
+.salesfms-scope .cp-open:hover .cp-chev, .salesfms-scope .cp-open:focus-visible .cp-chev { opacity: 1; }
+@media (hover: none) { .salesfms-scope .cp-chev { opacity: 1; } }
+.salesfms-scope .modal.cp-detail { width: min(1040px, 96vw); max-height: 92vh; overflow: auto; }
+.salesfms-scope .cp-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.salesfms-scope .cp-sum > div { background: var(--panel-alt); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.salesfms-scope .cp-sum b { display: block; font-family: var(--display); font-size: 20px; }
+.salesfms-scope .cp-sum span { font-size: 12px; color: var(--muted); }
+.salesfms-scope .cp-sub { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.salesfms-scope .cp-detail-table { max-height: 46vh; overflow: auto; }
+
+/* ---- Team Hub ---- */
+.salesfms-scope .hub-filters { position: sticky; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-panel); }
+.salesfms-scope .hub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.salesfms-scope .hub-lab { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-right: 2px; }
+.salesfms-scope .hub-row select { max-width: 190px; }
+.salesfms-scope .hub-seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; }
+.salesfms-scope .hub-seg button { border: 0; background: var(--panel); color: var(--muted); font: inherit; font-weight: 700; font-size: 13px; padding: 7px 14px; cursor: pointer; }
+.salesfms-scope .hub-seg button.on { background: var(--accent); color: #fff; }
+.salesfms-scope .hub-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.salesfms-scope .hub-kpi { display: flex; flex-direction: column; gap: 4px; padding: 13px 15px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-panel); }
+.salesfms-scope .hub-kpi b { font-family: var(--display); font-size: 28px; line-height: 1.1; }
+.salesfms-scope .hub-kpi.accent b { color: var(--accent); }
+.salesfms-scope .hub-kpi.good b { color: var(--good); }
+.salesfms-scope .hub-kpi.bad b { color: var(--bad); }
+.salesfms-scope .hub-kpi-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.salesfms-scope .hub-kpi-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.salesfms-scope .hub-kpi-foot small { color: var(--muted); }
+.salesfms-scope .hub-vs { margin: 6px 2px 14px; }
+.salesfms-scope .hub-delta { font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.salesfms-scope .hub-delta.up { color: var(--good); }
+.salesfms-scope .hub-delta.down { color: var(--bad); }
+.salesfms-scope .hub-delta.flat { color: var(--faint); font-weight: 500; }
+.salesfms-scope .hub-bars { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; padding: 6px 2px 10px; margin-bottom: 8px; }
+.salesfms-scope .hub-bar { flex: 1 0 52px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 10px; }
+.salesfms-scope .hub-bar.today { background: var(--accent-light); }
+.salesfms-scope .hub-bar.future { opacity: 0.4; }
+.salesfms-scope .hub-bar em { font-style: normal; font-weight: 800; font-size: 13px; }
+.salesfms-scope .hub-bar > span { height: 124px; display: flex; align-items: flex-end; }
+.salesfms-scope .hub-bar > span i { display: block; width: 22px; border-radius: 6px 6px 0 0; background: linear-gradient(180deg, var(--accent), var(--accent-dark)); }
+.salesfms-scope .hub-bar small { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.salesfms-scope .hub-heat td.hub-cell { text-align: right; font-variant-numeric: tabular-nums; }
+.salesfms-scope .hub-stage-key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.salesfms-scope .hub-stage-key i, .salesfms-scope .hub-person-nums i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
+.salesfms-scope .hub-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.salesfms-scope .hub-person { border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; background: var(--panel-alt); display: flex; flex-direction: column; gap: 9px; }
+.salesfms-scope .hub-person-top { display: flex; align-items: center; gap: 10px; }
+.salesfms-scope .hub-person-top > div { flex: 1; min-width: 0; }
+.salesfms-scope .hub-person-top small { display: block; color: var(--muted); font-size: 11.5px; }
+.salesfms-scope .hub-person-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; font-weight: 600; align-items: center; }
+.salesfms-scope .hub-person-nums .zero { opacity: 0.4; }
+.salesfms-scope .hub-how { margin-top: 16px; }

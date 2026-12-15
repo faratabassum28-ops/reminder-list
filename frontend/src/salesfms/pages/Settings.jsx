@@ -5,6 +5,7 @@ import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
 import { fmt } from "../leadUtils.js";
 import { Panel } from "../ui.jsx";
+import TimeField, { clock12 } from "../TimeField.jsx";
 
 const MAX_FU = 10;
 const csv = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -39,8 +40,12 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
   const addStep = (key) => setC({ ...c, [key]: [...c[key], { days: (+c[key][c[key].length - 1]?.days || 0) + 1, time: c[key][c[key].length - 1]?.time || "11:00" }] });
   const dropStep = (key) => setC({ ...c, [key]: c[key].slice(0, -1) });
   const grew = c.plan.length !== cfg.plan.length;
-  const full = () => ({ ...c, statuses: csv(st), retryStatuses: csv(rs), closeStatuses: csv(cs), applyToExisting: toAll });
+  const hoursBad = !(c.workStart && c.workEnd && c.workEnd > c.workStart);
+  const [aliasText, setAliasText] = useState(Object.entries(cfg.closerAliases || {}).map(([a, b]) => `${a} = ${b}`).join("\n"));
+  const aliases = () => Object.fromEntries(aliasText.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter(([a, b]) => a && b));
+  const full = () => ({ ...c, closerAliases: aliases(), statuses: csv(st), retryStatuses: csv(rs), closeStatuses: csv(cs), applyToExisting: toAll });
   const save = async (after) => {
+    if (hoursBad) { toast("Working hours: the end must be later than the start (for 7 in the evening choose 7:00 PM)", "bad"); return; }
     setSaving(true);
     try {
       const r = await api.ldSaveConfig(full()); await load();
@@ -107,10 +112,18 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
         <p className="ld-small" style={{ marginTop: 0 }}>Days after the lead arrives, and the time of day (India time). Add up to {MAX_FU} follow-ups — each one shows up on Today / Delayed Follow-ups as soon as it is due.</p>
         <PlanRows rows={c.plan} label="FU" onEdit={(i, k, v) => edit("plan", i, k, v)} onAdd={() => addStep("plan")} onDrop={() => dropStep("plan")} />
         {grew && <Check checked={toAll} onChange={setToAll}><span>Also add the new follow-up to <b>all existing leads</b> (steps already in the past are scheduled for the next working slot; auto-closed leads stay closed)</span></Check>}
-        <div className="ld-row" style={{ marginTop: 10 }}>Working hours
-          <input className="ld-input ld-narrow" type="time" value={c.workStart} onChange={(e) => setC({ ...c, workStart: e.target.value })} aria-label="Work start" /> to
-          <input className="ld-input ld-narrow" type="time" value={c.workEnd} onChange={(e) => setC({ ...c, workEnd: e.target.value })} aria-label="Work end" /></div>
+        <div className="ld-row" style={{ marginTop: 10 }}><b className="ld-fu-label" style={{ width: "auto" }}>Working hours</b>
+          <TimeField value={c.workStart} onChange={(v) => setC({ ...c, workStart: v })} label="Work start" /> <span>to</span>
+          <TimeField value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
+        {hoursBad
+          ? <div className="ld-callout bad" role="alert">The day must END after it starts. Now it reads <b>{clock12(c.workStart)} → {clock12(c.workEnd)}</b> — for 7 in the evening choose <b>7:00 PM</b>. Until this is fixed the app uses 10:00 AM → 7:00 PM.</div>
+          : <div className="ld-callout good">Calls are due between <b>{clock12(c.workStart)}</b> and <b>{clock12(c.workEnd)}</b>{c.skipSunday ? ", Monday to Saturday" : ""} (India time). A call planned outside these hours (e.g. a lead that arrives at 6:03 AM) is <b>due when the day opens</b>, so a call made at {clock12(c.workStart)} is on time — never marked overdue.</div>}
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
+      </Panel>
+
+      <Panel title="Closer names (revenue sheet)">
+        <p className="ld-small" style={{ marginTop: 0 }}>Revenue on <b>Closer Performance</b> comes from the “Closed By” column of the revenue sheet. If a closer is spelled differently there, their money lands in “Not matched to a closer”. Map each spelling to the team member — one per line, <code>name in sheet = team member</code>, for example <code>Faraz = Fara</code>.</p>
+        <textarea className="ld-textarea" rows={4} value={aliasText} onChange={(e) => setAliasText(e.target.value)} placeholder={"Faraz = Fara\nPriya S = Priya"} aria-label="Closer name mapping" />
       </Panel>
 
       <Panel title="Call status options">
@@ -167,7 +180,7 @@ function PlanRows({ rows, label, onEdit, onAdd, onDrop }) {
         <div className="ld-row" key={i}>
           <b className="ld-fu-label">{label}{i + 1}</b>
           <input className="ld-input ld-narrow" type="number" min="0" max="365" value={p.days} onChange={(e) => onEdit(i, "days", e.target.value === "" ? "" : +e.target.value)} aria-label={`${label}${i + 1} days`} /> days at
-          <input className="ld-input ld-narrow" type="time" value={p.time} onChange={(e) => onEdit(i, "time", e.target.value)} aria-label={`${label}${i + 1} time`} />
+          <TimeField value={p.time} onChange={(v) => onEdit(i, "time", v)} label={`${label}${i + 1} time`} />
         </div>
       ))}
       <div className="ld-actions" style={{ margin: "4px 0 12px" }}>

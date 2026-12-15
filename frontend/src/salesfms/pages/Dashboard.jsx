@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import { useLeads } from "../LeadsContext.jsx";
-import { pc, ENROLLED } from "../leadUtils.js";
+import { pc, ENROLLED, dueAt } from "../leadUtils.js";
 import { Stats, Bar, Panel, Empty } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 
@@ -15,7 +15,7 @@ export default function Dashboard() {
   const L = leads.filter((l) => range === "all" || (range === "today" ? new Date(l.ts).toDateString() === now.toDateString() : now - new Date(l.ts) < 7 * 864e5));
   const all = L.flatMap((l) => l.fus.map((f, i) => ({ f, i, l })));
   const done = all.filter((x) => x.f.actual).length;
-  const over = all.filter((x) => !x.f.actual && !x.f.skipped && new Date(x.f.planned) < now).length;
+  const over = all.filter((x) => !x.f.actual && !x.f.skipped && dueAt(x.f) < now).length;
   const contacted = L.filter((l) => l.fus.some((f) => f.actual)).length;
   const conn = L.filter((l) => l.fus.some((f) => f.status === ENROLLED)).length;
   const fun = [["Leads", L.length], ["Contacted", contacted], ["Already enrolled", conn]];
@@ -29,7 +29,7 @@ export default function Dashboard() {
     const w = (by[l.assignedTo || "Unassigned"] ||= { n: 0, done: 0, over: 0, conn: 0 });
     w.n++;
     if (l.fus.some((f) => f.status === ENROLLED)) w.conn++;
-    l.fus.forEach((f) => { if (f.actual) w.done++; else if (!f.skipped && new Date(f.planned) < now) w.over++; });
+    l.fus.forEach((f) => { if (f.actual) w.done++; else if (!f.skipped && dueAt(f) < now) w.over++; });
   });
   const W = {};
   allLeads.forEach((l) => {

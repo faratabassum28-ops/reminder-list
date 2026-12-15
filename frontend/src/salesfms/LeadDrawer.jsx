@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
 import { useLeads } from "./LeadsContext.jsx";
-import { DAYS, dayTag, delay, fmt, hm, planLen, stepName, wa, waText, wsInfo } from "./leadUtils.js";
+import { DAYS, dayTag, delay, dueAt, fmt, hm, planLen, stepName, wa, waText, wsInfo } from "./leadUtils.js";
 
 const when = (d) => new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(/\bam\b/, "am").replace(/\bpm\b/, "pm");
 const HOW = { auto: "automatic", sheet: "from the sheet", manual: "by an admin", returning: "returning lead — same closer as before" };
@@ -27,7 +27,7 @@ export default function LeadDrawer({ lead: l, cfg, admin, callers, now, workshop
     return null;
   })();
   const stage = next ? `${dayTag(next.set)}${stepName(next.i)}` : "All calls done";
-  const state = next ? (new Date(next.f.planned) < now ? "over" : "wait") : "done";
+  const state = next ? (dueAt(next.f) < now ? "over" : "wait") : "done";
 
   // one timeline: the lead's own trail + every call ever logged
   const items = [

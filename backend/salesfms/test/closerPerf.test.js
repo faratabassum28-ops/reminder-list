@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { closerPerformance, weekStart, addDays } from "../utils/closerPerf.js";
+import { closerPerformance, closerDetail, weekStart, addDays } from "../utils/closerPerf.js";
 
 // 2026-12-02 is a Wednesday. Weeks run Tuesday -> Monday.
 test("week starts on Tuesday and ends on Monday", () => {
@@ -81,4 +81,45 @@ test("monthly mode: calendar month, every day listed, last months in history, no
   assert.equal(closerPerformance({ ...base, mode: "month", week: "2027-05-05" }).from, "2026-12-01");
   // weekly behaviour is unchanged
   assert.equal(closerPerformance({ ...base, leads, people, revenue }).mode, "week");
+});
+
+// ---- drill-down: the lists must add up to the table, line for line ----
+const rev = (date, closedBy, fee, got, extra = {}) => ({ date, closedBy, programFee: fee, amountReceived: got, amountDue: fee - got, program: "Tarot", sNo: String(Math.random()).slice(2, 6), raw: { "First Name": "Student " + date, Phone: "99999", Email: "s@x.com" }, ...extra });
+const detailInput = {
+  ...base, people,
+  leads: [
+    { name: "Lead A", assignedTo: "Dolly", assignedAt: at("2026-12-01"), fus: [{ actual: at("2026-12-01"), status: "Call Later" }] },
+    { name: "Lead B", assignedTo: "Dolly", assignedAt: at("2026-12-02"), fus: [{ actual: at("2026-12-02"), status: "DNP" }] },
+  ],
+  revenue: [
+    rev("2026-12-01", "Dolly", 30000, 10000), rev("2026-12-02", "dolly", 20000, 20000), rev("2026-12-02", "Meera K", 5000, 5000),
+    rev("2026-12-03", "Dollly", 9000, 9000),                                     // typo -> not matched unless mapped
+    rev("2026-12-03", "Not Tagged", 7000, 1000, { notTagged: true }),
+    rev("2026-11-20", "Dolly", 99999, 99999),                                     // another period: must NOT appear
+  ],
+};
+test("closer detail adds up to the table row (same period, same matching)", () => {
+  const table = closerPerformance(detailInput).rows.find((r) => r.name === "Dolly");
+  const d = closerDetail({ ...detailInput, name: "Dolly" });
+  assert.equal(d.enrollments.length, table.converted);
+  assert.equal(d.summary.received, table.received);
+  assert.equal(d.summary.fee, table.fee);
+  assert.equal(d.summary.assigned, table.assigned);
+  assert.equal(d.summary.reached, table.reached);
+  assert.equal(d.leads.length, 2);
+  assert.ok(!d.enrollments.some((e) => e.date === "2026-11-20"));
+});
+test("'__other' lists exactly what the table calls 'Not matched to a closer'", () => {
+  const t = closerPerformance(detailInput), d = closerDetail({ ...detailInput, name: "__other" });
+  assert.equal(d.enrollments.length, t.other.converted);
+  assert.equal(d.summary.received, t.other.received);
+  assert.deepEqual(d.closedByNames, ["Dollly", "Not tagged"]);
+});
+test("a name mapping moves a misspelt 'Closed By' to the right closer in both the table and the detail", () => {
+  const input = { ...detailInput, aliases: { dollly: "Dolly" } };
+  const table = closerPerformance(input), row = table.rows.find((r) => r.name === "Dolly");
+  assert.equal(row.converted, 3);
+  assert.equal(row.received, 39000);
+  assert.equal(table.other.converted, 1); // only "Not Tagged" is left
+  assert.equal(closerDetail({ ...input, name: "Dolly" }).enrollments.length, 3);
 });

@@ -4,11 +4,11 @@ import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
 import { useAuth } from "../auth.jsx";
 import { useLeads } from "../LeadsContext.jsx";
-import { Stats, Pill } from "../ui.jsx";
+import { Stats, Pill, TrafficLegend } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import TeamRace from "../TeamRace.jsx";
 import {
-  DELAY_BUCKETS, SETS, needsWhen, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText,
+  DELAY_BUCKETS, SETS, dueAt, tone as toneOf, needsWhen, TODAY_BUCKETS, attCols, bucketOf, dayCount, dayTag, daysAgo, delay, endOfToday, fmt, fuCols, isDueToday, ownerOf, shortDate, stageWho, state, stepName, tasksOf, wa, waText,
 } from "../leadUtils.js";
 
 // ---- tiny inline icons (no emoji, so they look the same on every phone) ----
@@ -27,7 +27,7 @@ const ADMIN_BATCH = 50;
 const clock = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
 const hello = (h) => (h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
 const real = (v) => v && !/^(n\/?a|na)$/i.test(v);
-const byPlanned = (a, b) => new Date(a.f.planned) - new Date(b.f.planned);
+const byPlanned = (a, b) => dueAt(a.f) - dueAt(b.f);
 
 // ---------------------------------------------------------------------------
 // One follow-up card. Callers get a calm card (no phone number, no alarm); admins get the full detail.
@@ -35,7 +35,7 @@ const byPlanned = (a, b) => new Date(a.f.planned) - new Date(b.f.planned);
 // 30-second clock tick and every refresh.
 // ---------------------------------------------------------------------------
 function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
-  const { l, f, i, set } = x, s = state(f, now), step = stepLabel(set, i);
+  const { l, f, i, set } = x, s = state(f, now), step = stepLabel(set, i), light = toneOf(f, now);
   const detail = [l.city, l.profession, l.level].filter(real).join(" · ");
   const prev = i > 0 ? l[set][i - 1] : null; // how the previous call went — the first thing a caller wants to know
   const last = prev && (prev.status || prev.note) ? `Last call: ${prev.status || "called"}${prev.note ? " · " + prev.note : ""}` : "";
@@ -49,7 +49,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
     const cbName = "Call later";
     const tag = cb ? cbName + " · " + clock(f.callbackAt) : f.fixed ? cbName + " · " + clock(f.planned) : delayed ? "From " + shortDate(f.planned) : s === "over" ? "Ready to call" : "Today · " + clock(f.planned);
     return (
-      <div className="ld-task ld-task-calm">
+      <div className={"ld-task ld-task-calm tl-" + light}>
         <div className="ld-task-head">
           <div className="ld-who">
             <span className="ld-avatar" aria-hidden="true">{(l.name || "?").trim()[0]?.toUpperCase()}</span>
@@ -66,10 +66,10 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
   }
   const tone = cb ? "wait" : s, owner = ownerOf(l, set);
   return (
-    <div className={"ld-task ld-task-sm ld-task-" + tone}>
+    <div className={"ld-task ld-task-sm ld-task-" + tone + " tl-" + light}>
       <div className="ld-nameline">{nameBtn}<a className="ld-phone" href={"tel:" + l.phone}>{l.phone}</a></div>
       <div className="ld-tags">
-        <Pill s={tone}>{cb ? "Call later " + fmt(f.callbackAt) : f.fixed ? "Call later " + fmt(f.planned) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(f.planned)}`}</Pill>
+        <Pill s={tone}>{cb ? "Call later " + fmt(f.callbackAt) : f.fixed ? "Call later " + fmt(f.planned) : `${step} · ${s === "over" ? "overdue " + delay(f, now) : "due " + fmt(dueAt(f))}`}</Pill>
         {l.workshop && <span className="ld-ws" title="Workshop">{l.workshop}</span>}
         <span className={"ld-who-tag" + (owner === "Unassigned" ? " none" : "")} title="Assigned to"><UserIco />{owner}</span>
       </div>
@@ -107,7 +107,7 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
   const calm = !admin, eod = endOfToday().getTime(), sod = new Date().setHours(0, 0, 0, 0);
 
   // everything actionable up to the end of today for this person, oldest first — recomputed only when the data changes
-  const due = useMemo(() => tasksOf(leads, who, cfg, now).filter((t) => new Date(t.f.planned) <= eod).sort(byPlanned), [leads, who, cfg, eod, now]);
+  const due = useMemo(() => tasksOf(leads, who, cfg, now).filter((t) => dueAt(t.f) <= eod).sort(byPlanned), [leads, who, cfg, eod, now]);
   // "Today": planned for today. "Delayed": planned on an earlier day. Attendee calls have their own page.
   const poolAll = useMemo(
     () => (attendees ? due.filter((t) => t.set !== "fus") : due.filter((t) => t.set === "fus" && (delayed ? !isDueToday(t) : isDueToday(t)))),
@@ -151,8 +151,8 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
     ? calm ? "Conversations from earlier days that are still waiting — start with the oldest" : "Follow-ups from earlier days that are still pending, oldest first, one column per follow-up"
     : calm ? "A few lovely conversations are waiting for you. Take them one at a time, you've got this." : "Everything planned for today in time order, one column per follow-up";
   const step = calm ? BATCH : ADMIN_BATCH;
-  const dueNow = base.filter((t) => new Date(t.f.planned) <= now).length;
-  const oldest = delayed && base.length ? daysAgo(base[0].f.planned, now) : 0;
+  const dueNow = base.filter((t) => dueAt(t.f) <= now).length;
+  const oldest = delayed && base.length ? daysAgo(dueAt(base[0].f), now) : 0;
 
   const stats = delayed || attendees
     ? [[attendees ? "Attendee follow-ups" : "Delayed follow-ups", base.length, base.length ? "accent" : ""], ...(delayed && !calm ? [["Oldest waiting", oldest ? oldest + (oldest === 1 ? " day" : " days") : "—", oldest > 7 ? "bad" : ""]] : []), [calm ? "Conversations done today" : "Done today", doneToday, doneToday ? "good" : ""]]
@@ -172,6 +172,7 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
       {today && <TeamRace />}
       <Stats items={stats} />
       <WorkshopBar items={[...new Map(poolAll.map((t) => [t.l._id, t.l])).values()]} />
+      {!calm && <TrafficLegend />}
       {attendees && !dayProp && (
         <div className="range-pills" role="tablist" aria-label="Workshop day" style={{ margin: "12px 0 0" }}>
           {Array.from({ length: nDays }, (_, i) => i + 1).map((d) => (
