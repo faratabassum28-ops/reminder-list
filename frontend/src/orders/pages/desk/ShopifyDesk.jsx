@@ -15,6 +15,7 @@ import HoldOrders from './HoldOrders.jsx';
 import PartialPayQueue from './PartialPayQueue.jsx';
 import CancelQueue from './CancelQueue.jsx';
 import DeskSettings from './DeskSettings.jsx';
+import DeskSearch from './DeskSearch.jsx';
 
 // Every desk page (Confirm, Pending, Dispatch, More = In transit / Partial / Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
 // This list says who may open which page; the sidebar and the routes below both follow it.
@@ -112,6 +113,7 @@ function DeskInner() {
         <div className="sd-titleline">
           <h1>{L('deskTitle')}</h1>
           <Info>{isWholesale() ? 'Wholesale orders from the sheet join the Dispatch queue at the first step. The packing team works them through the same four steps as a Shopify order: Generate label, Create manifest, Pack Orders, Handover Orders.' : L('deskSubtitle')}</Info>
+          {!isWholesale() && <DeskSearch />}
         </div>
         <Refresh />
       </div>
