@@ -243,7 +243,7 @@ async function replaceInShiprocket(orderId) {
 // What the team did -> the tag the Shopify order gets (Shipway shows tags Shopify holds, if your Shipway setup syncs them).
 // Never blocks or fails the team's action: the result is written to the order's history instead.
 // Off until SHOPIFY_SCOPES includes write_orders (the app must be re-approved in Shopify for that scope).
-const TEAM_TAG = { confirm: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay' };
+const TEAM_TAG = { confirm: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay', hold: 'team_onhold' }; // hold = Dispatch "Hold"; Resume goes back to team-confirmed (tagShopify removes team_onhold)
 async function tagShopify(orderId, action) {
   const tag = TEAM_TAG[action];
   if (!tag) return;
@@ -890,7 +890,9 @@ async function dispatchProvider(user, orderId, { provider } = {}) {
 // Hold, resume and cancel from the Dispatch queue (packing team and admins). Hold and cancel both need a note.
 async function dispatchHold(user, orderId, { note }) {
   const { doc } = await loadForAction(orderId, user);
-  return brief(await applyTransition(doc, DP.holdOrder(doc, { note }, user), { assign: false }));
+  const out = brief(await applyTransition(doc, DP.holdOrder(doc, { note }, user), { assign: false }));
+  tagShopify(orderId, 'hold'); // not awaited: Shopify being slow must never slow the team down
+  return out;
 }
 async function dispatchHoldFollowUp(user, orderId, { note } = {}) {
   const { doc } = await loadForAction(orderId, user);
@@ -898,7 +900,9 @@ async function dispatchHoldFollowUp(user, orderId, { note } = {}) {
 }
 async function dispatchResume(user, orderId, { note } = {}) {
   const { doc } = await loadForAction(orderId, user);
-  return brief(await applyTransition(doc, DP.resumeOrder(doc, { note }, user)));
+  const out = brief(await applyTransition(doc, DP.resumeOrder(doc, { note }, user)));
+  tagShopify(orderId, 'confirm'); // back to team-confirmed; this also removes team_onhold
+  return out;
 }
 async function dispatchCancel(user, orderId, { reason, note }) {
   const { doc, total } = await loadForAction(orderId, user);
