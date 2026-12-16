@@ -279,7 +279,9 @@ export async function sendTestDay1({ phone, name = "Test", callerName = "Team", 
 //   • The template has an image header: its URL (Settings) is sent as the campaign media. The "Joining Link" button is
 //     whatever the AiSensy campaign has on it.
 const D2_DEF = { enabled: false, campaignName: "", preCampaignName: "", day3Date: "", from: "16:00", cutoff: "18:00", sessionText: "", mediaUrl: "" };
-// preCampaignName = the "Day 3 is today at 4:00 PM" reminder (2 variables: {{1}} first name · {{2}} caller). Used on the Day 3 date BEFORE the live window opens.
+// preCampaignName = the "Day 3 is today at 4:00 PM" reminder: "Hi {{1}}, your registration for Day 3 … is confirmed … today at 4:00 PM … Zoom Link: link.mleen.in/zoomutw".
+//   It has exactly ONE variable ({{1}} first name) — the Zoom link is fixed text inside the template. Sending any other number of params makes WhatsApp answer "Parameter is invalid".
+//   Used on the Day 3 date BEFORE the live window opens.
 export const d2Cfg = (cfg) => ({ ...D2_DEF, ...(cfg?.aisensy?.d2 || {}) });
 export function cleanD2(d = {}) {
   const out = { enabled: !!d.enabled, campaignName: clip(d.campaignName, 80), preCampaignName: clip(d.preCampaignName, 80), day3Date: clip(d.day3Date, 10), from: clip(d.from, 5) || "16:00", cutoff: clip(d.cutoff, 5) || "18:00", sessionText: clip(d.sessionText, 300), mediaUrl: clip(d.mediaUrl, 400) };
@@ -299,7 +301,7 @@ export function d2Problems(cfg) {
   return out;
 }
 export const d2Params = ({ name, d }) => [firstName(name), d.sessionText];
-export const d2PreParams = ({ name, caller }) => [firstName(name), String(caller || "").trim()];
+export const d2PreParams = ({ name }) => [firstName(name)];
 const d2Media = (d) => (d.mediaUrl ? { url: d.mediaUrl, filename: "day3-live" } : undefined);
 
 export async function sendDay2(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
@@ -324,7 +326,7 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
     if (t.hhmm < d.from && !pre) return skip(`Skipped — Day 3 is not live yet (the message goes out from ${d.from})`);
     if (t.hhmm >= d.cutoff) return skip(`Skipped — connected after ${d.cutoff}; the Day 3 session is over`);
   }
-  const params = pre ? d2PreParams({ name: lead.name, caller: callerName || lead.d2Assigned || lead.assignedTo || "My Soul School team" }) : d2Params({ name: lead.name, d });
+  const params = pre ? d2PreParams({ name: lead.name }) : d2Params({ name: lead.name, d });
   if (params.some((p) => !p)) return skip(pre ? "Skipped — the lead has no name to put in the Day 3 reminder" : "Skipped — the “Join Session” text / link must be set in Settings");
   if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
 
@@ -361,7 +363,7 @@ export const day2Soon = (leadId, opts) => triggerDay2(leadId, opts).catch((e) =>
 export async function sendTestDay2({ phone, name = "Test", callerName = "Team", by = "Admin", pre = false }) {
   const d = d2Cfg({ aisensy: aiCfg(await S.getCfg()) });
   if (pre && !d.preCampaignName) throw fail("Enter the AiSensy campaign name for the Day 3 reminder and press Save settings first");
-  const params = pre ? d2PreParams({ name, caller: callerName }) : d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
+  const params = pre ? d2PreParams({ name }) : d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
   const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: pre ? d.preCampaignName : d.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
   const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });

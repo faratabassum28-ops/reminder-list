@@ -521,7 +521,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       <Field label="AiSensy campaign name (Day 3 message)" hint="The Live API campaign built on ut_utw_day3_live_ft. Copy its name exactly.">
         <input className="ld-input" value={d2.campaignName || ""} onChange={(e) => setD2({ campaignName: e.target.value })} placeholder="e.g. ut_utw_day3_live_ft" />
       </Field>
-      <Field label="AiSensy campaign name (Day 3 reminder — before the session starts)" hint="Optional. For the “Your Day 3 session is scheduled for today at 4:00 PM” template (2 variables: {{1}} name · {{2}} caller). Sent on the Day 3 date before the live window opens; once the window opens the “has started” message above is used instead. Leave empty to send nothing before the window.">
+      <Field label="AiSensy campaign name (Day 3 reminder — before the session starts)" hint="Optional. For the “Your Day 3 session is scheduled for today at 4:00 PM” template (ONE variable only: {{1}} name — the Zoom link link.mleen.in/zoomutw is typed into the template itself). Sent on the Day 3 date before the live window opens; once the window opens the “has started” message above is used instead. Leave empty to send nothing before the window.">
         <input className="ld-input" value={d2.preCampaignName || ""} onChange={(e) => setD2({ preCampaignName: e.target.value })} placeholder="e.g. ut_utw_day3_today_4pm" />
       </Field>
       <Field label="Day 3 date — update this every launch" hint="The message only sends on this date (India time).">

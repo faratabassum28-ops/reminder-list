@@ -260,6 +260,11 @@ console.log("Day 2 connected -> Day 3 is live");
   const mk = (k, ph) => Lead.create({ key: k, name: "kavya rao", phone: ph, ts: new Date(), source: "manual" });
   const l = await mk("d2-test-1", "9555555561");
   await t("off by default -> nothing sent", async () => { const b = sent.length; await S.setCfg({ ...base, aisensy: { ...base.aisensy, d2: { enabled: false } } }); const x = await W.sendDay2(l._id, { now: at("17:00") }); assert.equal(x.status, "skipped"); assert.equal(sent.length, b); });
+  await t("before the window with a reminder campaign -> ONE param (name only), reminder campaign, no header image", async () => {
+    await D({ preCampaignName: "day3_today_4pm" }); const m = await mk("d2-pre-1", "9555555570"); const b = sent.length;
+    const x = await W.sendDay2(m._id, { now: at("07:40"), callerName: "Dolly" }); assert.equal(x.status, "sent"); assert.equal(sent.length, b + 1);
+    const r = sent[sent.length - 1]; assert.deepEqual(r.templateParams, ["Kavya"]); assert.equal(r.campaignName, "day3_today_4pm"); assert.ok(!r.media);
+  });
   await t("not Day 3 -> skipped", async () => { await D({}); const b = sent.length; const x = await W.sendDay2(l._id, { now: at("17:00", "2026-11-26") }); assert.match(x.reason, /not the Day 3 date/); assert.equal(sent.length, b); });
   await t("before the live window -> skipped", async () => { const b = sent.length; const x = await W.sendDay2(l._id, { now: at("11:00") }); assert.match(x.reason, /not live yet/); assert.equal(sent.length, b); });
   await t("after the window -> skipped", async () => { const b = sent.length; const x = await W.sendDay2(l._id, { now: at("18:10") }); assert.match(x.reason, /after 18:00/); assert.equal(sent.length, b); assert.ok(!(await Lead.findById(l._id)).waD2At); });
