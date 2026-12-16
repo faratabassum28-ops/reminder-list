@@ -49,7 +49,7 @@ export default function LeadList() {
     <div className="page">
       <PageHeader title="Sales" subtitle="Every lead from the sales sheet, with each follow-up step and its outcome"
         meta={<div className="ld-actions"><span className="chip"><strong>{rows.length}</strong> leads</span>
-          <button type="button" className="ld-btn" onClick={() => downloadCsv("leads.csv", [["Lead", "Phone", "Caller", "Workshop", "City", ...steps.map((n) => "FU" + n)], ...rows.map((l) => [l.name, l.phone, l.assignedTo, l.workshop, l.city, ...steps.map((n) => l.fus[n - 1]?.status || "")])])}>⬇ CSV</button>
+          <button type="button" className="ld-btn" onClick={() => downloadCsv("leads.csv", [["Lead", "Phone", "Caller", "Workshop", "City", "Came In", ...steps.map((n) => "FU" + n)], ...rows.map((l) => [l.name, l.phone, l.assignedTo, l.workshop, l.city, fmt(l.ts), ...steps.map((n) => l.fus[n - 1]?.status || "")])])}>⬇ CSV</button>
           {admin && <button type="button" className="ld-btn ld-btn-solid" onClick={() => setAdd({})}>＋ Add lead</button>}</div>} />
       <div className="toolbar">
         <SearchInput value={q} onChange={setQ} placeholder="Search name, phone, city, workshop…" />
@@ -86,10 +86,10 @@ export default function LeadList() {
       <div className="table-wrap">
         <table className="table ld-sheet">
           <thead>
-            <tr><th colSpan={admin ? 15 : 13} className="g0">Lead Qualification</th>{steps.map((n) => <th key={n} colSpan={5} className={gc(n)}>Follow-Up {n}{cfg?.plan?.[n - 1] ? ` · planned ${cfg.plan[n - 1].time}` : ""}</th>)}</tr>
+            <tr><th colSpan={admin ? 16 : 14} className="g0">Lead Qualification</th>{steps.map((n) => <th key={n} colSpan={5} className={gc(n)}>Follow-Up {n}{cfg?.plan?.[n - 1] ? ` · planned ${cfg.plan[n - 1].time}` : ""}</th>)}</tr>
             <tr>
               {admin && <th><input type="checkbox" aria-label="Select all shown" onChange={(e) => setSel(e.target.checked ? Object.fromEntries(rows.slice(0, lim).map((l) => [l._id, 1])) : {})} /></th>}
-              {["Timestamp", "Lead Name", "Phone", ...(admin ? ["Email"] : []), "Assigned To", "Workshop", "Workshop Date", "Current Status", "Level", "Profession", "City"].map((h) => <th key={h}>{h}</th>)}
+              {["Timestamp", "Lead Name", "Phone", ...(admin ? ["Email"] : []), "Assigned To", "Workshop", "Workshop Date", "Current Status", "Level", "Profession", "City", "Came In"].map((h) => <th key={h}>{h}</th>)}
               {steps.flatMap((n) => ["Due", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
             </tr>
           </thead>
@@ -103,7 +103,7 @@ export default function LeadList() {
                   <td>{l.assignedTo || <span className="ld-pill ld-pill-over">Unassigned</span>}</td>
                   <td>{l.workshop ? <span className="ld-ws">{l.workshop}</span> : "—"}</td>
                   <td>{l.utwDate || "—"}</td>
-                  <td>{cur}</td><td>{l.level}</td><td>{l.profession}</td><td>{l.city}</td>
+                  <td>{cur}</td><td>{l.level}</td><td>{l.profession}</td><td>{l.city}</td><td><b>{fmt(l.ts)}</b></td>
                   {steps.map((n) => {
                     const i = n - 1, f = l.fus[i];
                     if (!f) return <React.Fragment key={i}><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></React.Fragment>;

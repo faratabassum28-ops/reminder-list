@@ -36,7 +36,7 @@ export default function LeadList() {
     <div className="page">
       <PageHeader title="Leads" subtitle="Lead Qualification and every follow-up step for every lead"
         meta={<div className="ld-actions"><span className="chip"><strong>{rows.length}</strong> leads</span>
-          <button type="button" className="ld-btn" onClick={() => downloadCsv("leads.csv", [["Lead", ...(admin ? ["Phone"] : []), "Caller", "Workshop", "City", "Day1", "Day2", ...steps.map((n) => "FU" + n)], ...rows.map((l) => [l.name, ...(admin ? [l.phone] : []), l.assignedTo, l.workshop, l.city, l.day1 ? "Y" : "", l.day2 ? "Y" : "", ...steps.map((n) => l.fus[n - 1]?.status || "")])])}>⬇ CSV</button>
+          <button type="button" className="ld-btn" onClick={() => downloadCsv("leads.csv", [["Lead", ...(admin ? ["Phone"] : []), "Caller", "Workshop", "City", "Day1", "Day2", "Came In", ...steps.map((n) => "FU" + n)], ...rows.map((l) => [l.name, ...(admin ? [l.phone] : []), l.assignedTo, l.workshop, l.city, l.day1 ? "Y" : "", l.day2 ? "Y" : "", fmt(l.ts), ...steps.map((n) => l.fus[n - 1]?.status || "")])])}>⬇ CSV</button>
           {admin && <button type="button" className="ld-btn ld-btn-solid" onClick={() => setAdd({})}>＋ Add lead</button>}</div>} />
       <div className="toolbar">
         <SearchInput value={q} onChange={setQ} placeholder={admin ? "Search name, phone, city, workshop…" : "Search name, city or workshop…"} />
@@ -55,10 +55,10 @@ export default function LeadList() {
       <div className="table-wrap">
         <table className="table ld-sheet">
           <thead>
-            <tr><th colSpan={admin ? 15 : 12} className="g0">Lead Qualification</th>{steps.map((n) => <th key={n} colSpan={5} className={gc(n)}>Follow-Up {n}{cfg?.plan?.[n - 1] ? ` · planned ${cfg.plan[n - 1].time}` : ""}</th>)}</tr>
+            <tr><th colSpan={admin ? 16 : 13} className="g0">Lead Qualification</th>{steps.map((n) => <th key={n} colSpan={5} className={gc(n)}>Follow-Up {n}{cfg?.plan?.[n - 1] ? ` · planned ${cfg.plan[n - 1].time}` : ""}</th>)}</tr>
             <tr>
               {admin && <th><input type="checkbox" aria-label="Select all shown" onChange={(e) => setSel(e.target.checked ? Object.fromEntries(rows.slice(0, lim).map((l) => [l._id, 1])) : {})} /></th>}
-              {["Timestamp", "Lead Name", ...(admin ? ["Phone", "Email"] : []), "Assigned To", "Workshop", "Current Status", "Level", "Profession", "City", "UTW Date", "Webinar Reg.", "Paid", "Days attended"].map((h) => <th key={h}>{h}</th>)}
+              {["Timestamp", "Lead Name", ...(admin ? ["Phone", "Email"] : []), "Assigned To", "Workshop", "Current Status", "Level", "Profession", "City", "UTW Date", "Webinar Reg.", "Paid", "Days attended", "Came In"].map((h) => <th key={h}>{h}</th>)}
               {steps.flatMap((n) => ["Planned", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
             </tr>
           </thead>
@@ -73,7 +73,7 @@ export default function LeadList() {
                   <td>{l.workshop ? <span className="ld-ws">{l.workshop}</span> : "—"}</td>
                   <td>{cur}</td><td>{l.level}</td><td>{l.profession}</td><td>{l.city}</td><td>{l.utwDate}</td><td>{l.webReg}</td>
                   <td>{l.paid ? <span className="ld-pill ld-pill-done" title={l.payMethod || "Razorpay"}>₹{Number(l.paidAmount || 0).toLocaleString("en-IN")}</span> : "—"}</td>
-                  <td>{l.day1 ? "✅" : "▫️"}{l.day2 ? "✅" : "▫️"}{l.day3 ? "✅" : ""}</td>
+                  <td>{l.day1 ? "✅" : "▫️"}{l.day2 ? "✅" : "▫️"}{l.day3 ? "✅" : ""}</td><td><b>{fmt(l.ts)}</b></td>
                   {steps.map((n) => {
                     const i = n - 1, f = l.fus[i];
                     if (!f) return <React.Fragment key={i}><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></React.Fragment>;
