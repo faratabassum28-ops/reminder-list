@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import TimeField24 from "../TimeField24.jsx";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import { api } from "../api.js";
@@ -109,8 +110,8 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
         <PlanRows rows={c.attPlan} label="AFU" onEdit={(i, k, v) => edit("attPlan", i, k, v)} onAdd={() => addStep("attPlan")} onDrop={() => dropStep("attPlan")} />
         {grew && <Check checked={toAll} onChange={setToAll}><span>Also add the new follow-up to <b>all existing leads</b> (steps already in the past are scheduled for the next working slot; auto-closed leads stay closed)</span></Check>}
         <div className="ld-row" style={{ marginTop: 10 }}>Working hours
-          <input className="ld-input ld-narrow" type="time" value={c.workStart} onChange={(e) => setC({ ...c, workStart: e.target.value })} aria-label="Work start" /> to
-          <input className="ld-input ld-narrow" type="time" value={c.workEnd} onChange={(e) => setC({ ...c, workEnd: e.target.value })} aria-label="Work end" /></div>
+          <TimeField24 value={c.workStart} onChange={(v) => setC({ ...c, workStart: v })} label="Work start" /> to
+          <TimeField24 value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
       </Panel>
 
@@ -235,7 +236,7 @@ function PlanRows({ rows, label, onEdit, onAdd, onDrop }) {
         <div className="ld-row" key={i}>
           <b className="ld-fu-label">{label}{i + 1}</b>
           <input className="ld-input ld-narrow" type="number" min="0" max="365" value={p.days} onChange={(e) => onEdit(i, "days", e.target.value === "" ? "" : +e.target.value)} aria-label={`${label}${i + 1} days`} /> days at
-          <input className="ld-input ld-narrow" type="time" value={p.time} onChange={(e) => onEdit(i, "time", e.target.value)} aria-label={`${label}${i + 1} time`} />
+          <TimeField24 value={p.time} onChange={(v) => onEdit(i, "time", v)} label={`${label}${i + 1} time`} />
         </div>
       ))}
       <div className="ld-actions" style={{ margin: "4px 0 12px" }}>
@@ -492,7 +493,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <input type="date" className="ld-input ld-narrow" value={d1.day2Date || ""} onChange={(e) => setD1({ day2Date: e.target.value })} />
       </Field>
       <Field label="Stop sending at" hint="The recording link expires at 4:00 PM, so calls connected after this time send nothing. Default 16:00.">
-        <input type="time" className="ld-input ld-narrow" value={d1.cutoff || "16:00"} onChange={(e) => setD1({ cutoff: e.target.value })} />
+        <TimeField24 value={d1.cutoff || "16:00"} onChange={(v) => setD1({ cutoff: v })} label="Day 2 stop time" />
       </Field>
       <Field label="Day 1 recording link — template variable {{3}}" hint="Must start with https://">
         <input className="ld-input" value={d1.recordingLink || ""} onChange={(e) => setD1({ recordingLink: e.target.value })} placeholder="https://lp.mysoulschool.in/utw-day1-replay" />
@@ -529,9 +530,9 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       </Field>
       <Field label="Live window — start and stop" hint="Sends only between these times. Set the start to when the Day 3 session begins.">
         <div className="ld-row">
-          <input type="time" className="ld-input ld-narrow" value={d2.from || "16:00"} onChange={(e) => setD2({ from: e.target.value })} />
+          <TimeField24 value={d2.from || "16:00"} onChange={(v) => setD2({ from: v })} label="Day 3 start time" />
           <span className="ld-small">to</span>
-          <input type="time" className="ld-input ld-narrow" value={d2.cutoff || "18:00"} onChange={(e) => setD2({ cutoff: e.target.value })} />
+          <TimeField24 value={d2.cutoff || "18:00"} onChange={(v) => setD2({ cutoff: v })} label="Day 3 stop time" />
         </div>
       </Field>
       <Field label="“Join Session:” line — template variable {{2}}" hint="Exactly what should appear after “Join Session:” in the message (the template’s sample shows [Date]).">
