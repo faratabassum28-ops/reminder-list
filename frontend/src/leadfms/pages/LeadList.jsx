@@ -59,7 +59,7 @@ export default function LeadList() {
             <tr>
               {admin && <th><input type="checkbox" aria-label="Select all shown" onChange={(e) => setSel(e.target.checked ? Object.fromEntries(rows.slice(0, lim).map((l) => [l._id, 1])) : {})} /></th>}
               {["Timestamp", "Lead Name", ...(admin ? ["Phone", "Email"] : []), "Assigned To", "Workshop", "Current Status", "Level", "Profession", "City", "UTW Date", "Webinar Reg.", "Paid", "Days attended", "Came In"].map((h) => <th key={h}>{h}</th>)}
-              {steps.flatMap((n) => ["Planned", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
+              {steps.flatMap((n) => ["Complete Till", "Actual", "Status", "Action", "Delay"].map((h) => <th key={n + h} className={gc(n)}>{h}</th>))}
             </tr>
           </thead>
           <tbody>
@@ -80,10 +80,10 @@ export default function LeadList() {
                     const s = state(f, now), d = delay(f, now);
                     return (
                       <React.Fragment key={i}>
-                        <td>{fmt(dueOf(f))}</td><td>{fmt(f.actual)}</td>
+                        <td className={d ? "ld-bad" : ""}>{fmt(dueOf(f))}</td><td>{fmt(f.actual)}</td>
                         <td><span className={"ld-pill ld-pill-" + s}>{f.status || (f.skipped && !f.planned ? "—" : LBL[s])}</span></td>
                         <td><button type="button" className="link-btn" onClick={() => setModal({ l, n: i + 1 })}>📝 Update</button></td>
-                        <td className={d ? "ld-bad" : ""}>{d || "—"}</td>
+                        <td className={d ? "ld-bad" : ""} style={!d && f.actual ? { color: "var(--good)", fontWeight: 600 } : undefined}>{d || (f.actual ? "On time" : "—")}</td>
                       </React.Fragment>
                     );
                   })}
