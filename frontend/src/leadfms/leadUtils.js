@@ -15,8 +15,8 @@ export const hm = (ms) => {
 // deadline (`dueBy`, Tarot Mastery Retreat) wins when it is later. A call is OVERDUE only after its due time + grace has
 // passed (never before its time) — and whatever is still open when the day closes (19:00) shows as overdue.
 // ---------------------------------------------------------------------------
-export const GRACE_MIN = 30;
-const IST_MS = 330 * 60000, graceMs = GRACE_MIN * 60000;
+export const GRACE_MIN = 0;
+const IST_MS = 330 * 60000, graceMs = GRACE_MIN * 60000 + 59999;
 let WORK = { workStart: "09:30", workEnd: "19:00", skipSunday: true };
 const okT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
 const tmin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };

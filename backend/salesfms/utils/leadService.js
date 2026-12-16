@@ -184,7 +184,7 @@ export function adj(d, cfg) {
 export const dueAt = (f, cfg) => (f.fixed ? new Date(f.planned) : adj(new Date(f.planned), cfg));
 // ONE rule for "overdue" everywhere (Today list, Planner, Board, Team, Scores): a call is overdue only once its due time
 // (inside working hours, 09:30 – 19:00) + the grace has passed and it is still not done. Never before its time.
-export const GRACE_MS = Number(process.env.PERF_GRACE_MIN ?? 30) * 60000;
+export const GRACE_MS = Number(process.env.PERF_GRACE_MIN ?? 0) * 60000 + 59999; // the due minute itself is still on time
 // The moment a call turns overdue: its due time + the grace, but never later than the closing time of that working day — so
 // whatever is still open when the day ends (19:00) shows as overdue.
 export function overdueAfter(due, cfg) {
@@ -193,13 +193,47 @@ export function overdueAfter(due, cfg) {
   return Math.min(+due + GRACE_MS, Math.max(+due, +U(l)));
 }
 export const isOverdue = (f, cfg, now = new Date()) => !f.actual && !f.skipped && !!f.planned && overdueAfter(dueAt(f, cfg), cfg) < +now;
-export const planFor = (ts, cfg, plan = cfg.plan) =>
-  plan.map((p) => {
-    const l = L(ts), [h, m] = hm(p.time);
-    l.setUTCDate(l.getUTCDate() + (+p.days || 0));
-    l.setUTCHours(h, m, 0, 0);
-    return { planned: adj(U(l), cfg) };
+// A follow-up is due at the time set in Settings. If that time has already passed when it is planned, it moves to the next day.
+export function slotAt(ts, cfg, days, time) {
+  const from = new Date(ts), l = L(from), [h, m] = hm(time);
+  l.setUTCDate(l.getUTCDate() + (+days || 0));
+  l.setUTCHours(h, m, 0, 0);
+  if (U(l) < from) l.setUTCDate(l.getUTCDate() + 1);
+  return adj(U(l), cfg);
+}
+export const planFor = (ts, cfg, plan = cfg.plan) => {
+  let prev = null;
+  return plan.map((p, i) => {
+    let at = slotAt(ts, cfg, p.days, p.time);
+    if (prev && +p.days > +plan[i - 1].days && at <= prev) at = adj(new Date(+prev + 864e5), cfg);
+    prev = at;
+    return { planned: at };
   });
+};
+// One time: move existing follow-ups to their Settings time, so a call made before it is no longer shown as delayed.
+// Times a caller chose (Call Later / Callback) are left alone.
+export async function slotTimesOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.slotV1) return;
+  const cfg = await getCfg(), ops = [];
+  let n = 0;
+  for await (const l of Lead.find({}, "fus d1Fus d2Fus d3Fus").lean().cursor()) {
+    const $set = {};
+    for (const set of ["fus", "d1Fus", "d2Fus", "d3Fus"]) {
+      const plan = set === "fus" ? cfg.plan : cfg.attPlan;
+      (l[set] || []).forEach((f, i, arr) => {
+        if (!f.planned || f.fixed || !plan?.[i] || (i && arr[i - 1].callbackAt)) return;
+        const at = slotAt(f.planned, cfg, 0, plan[i].time);
+        if (+at !== +new Date(f.planned)) { $set[`${set}.${i}.planned`] = at; n++; }
+      });
+    }
+    if (Object.keys($set).length) ops.push({ updateOne: { filter: { _id: l._id }, update: { $set } } });
+    if (ops.length >= 500) await Lead.bulkWrite(ops.splice(0));
+  }
+  if (ops.length) await Lead.bulkWrite(ops);
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.slotV1": new Date() } }, { upsert: true });
+  console.log(`[leads] follow-up times moved to the Settings time: ${n}`);
+}
 // ---------------------------------------------------------------------------
 // One person is called at most DAILY_CAP times a day. After that, the lead's next follow-up waits for the next working
 // morning — so a lead is never chased 3-4 times in one day (DNP retries, overdue chains, callbacks piling up).
@@ -248,13 +282,9 @@ export function cleanWsDefault(d) {
   return { days: days >= 1 && days <= 3 ? days : 2, fu: Math.max(0, fu) };
 }
 
-// A lead that has JUST arrived (sheet row, manual add, payment) starts in FU1 immediately: FU1 is due right now — not
-// "16:00 today", and not pushed to Monday because it arrived on a Sunday or after working hours — and the later
-// follow-ups are planned from the moment it arrived. Only a stale row (older than 7 days, e.g. history pasted into the
-// sheet) keeps the old behaviour of planning from its own timestamp.
+// Follow-ups of a new lead are due at the Settings times, counted from when it arrived (a row older than 7 days: from its own timestamp).
 export function planNew(ts, cfg, now = new Date()) {
-  if (ts && now - new Date(ts) > 7 * 864e5) return planFor(ts, cfg);
-  return planFor(now, cfg).map((p, i) => (i === 0 ? { planned: now } : { planned: p.planned < now ? adj(now, cfg) : p.planned }));
+  return planFor(ts && now - new Date(ts) > 7 * 864e5 ? ts : now, cfg);
 }
 
 // ---------------------------------------------------------------------------
@@ -876,7 +906,7 @@ export async function stats(user) {
 // ---------------------------------------------------------------------------
 export function startJobs() {
   shareTick(); // catch up if the server was asleep at the daily share time
-  freshStartOnce().catch((e) => console.error("[leads] fresh start failed:", e.message));
+  slotTimesOnce().then(freshStartOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // "Connected" -> "Already enrolled" on every saved call (one time)
@@ -945,7 +975,7 @@ export async function performance(fromYmd, toYmd) {
   const span = Math.round((+to - +from + 1) / 864e5);
   const prevFrom = new Date(+from - span * 864e5), prevTo = new Date(+from - 1);
   const [cur, prev] = await Promise.all([perfRange(from, to, cfg, users, now), perfRange(prevFrom, prevTo, cfg, users, now)]);
-  return { from: fromYmd, to: toYmd, today, inProgress: to >= now, at: now, graceMin: GRACE / 60000, ...cur, prev: prev.team };
+  return { from: fromYmd, to: toYmd, today, inProgress: to >= now, at: now, graceMin: Math.floor(GRACE / 60000), ...cur, prev: prev.team };
 }
 
 
@@ -1277,7 +1307,7 @@ export async function teamHub(fromYmd, toYmd, gran = "day") {
   const sum = (pick) => rows.reduce((s, r) => hubAdd(s, pick(r)), HUB_BLANK());
   return {
     from: fromYmd, to: toYmd, today, gran: weekly ? "week" : "day", at: now, inProgress: toYmd >= today,
-    prevFrom: prevFromYmd, prevTo: prevToYmd, buckets, graceMin: GRACE / 60000, hours: hoursOf(cfg),
+    prevFrom: prevFromYmd, prevTo: prevToYmd, buckets, graceMin: Math.floor(GRACE / 60000), hours: hoursOf(cfg),
     rows, outcomes,
     team: { total: hubFin(sum((r) => r.total)), prev: hubFin(sum((r) => r.prev)), series: buckets.map((_, i) => hubFin(sum((r) => r.series[i]))) },
   };

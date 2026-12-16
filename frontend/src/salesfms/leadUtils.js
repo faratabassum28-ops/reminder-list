@@ -16,7 +16,7 @@ export const hm = (ms) => {
 // (same 30 minutes the server's scorecard uses). A call made at 09:20 for a call due at 09:30 is ON TIME — never "3h 49m late".
 // A time the caller chose themselves (Call Later = fixed) is exact and never moved.
 // ---------------------------------------------------------------------------
-export const GRACE_MIN = 30;
+export const GRACE_MIN = 0;
 const IST_MS = 330 * 60000;
 let WORK = { workStart: "09:30", workEnd: "19:00", skipSunday: true }; // working day 09:30 – 19:00 (24-hour clock)
 const okT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
@@ -35,7 +35,7 @@ function intoHours(d) {
   return new Date(+l - IST_MS);
 }
 export const dueAt = (f) => (!f?.planned ? null : f.fixed ? new Date(f.planned) : intoHours(new Date(f.planned)));
-const graceMs = GRACE_MIN * 60000;
+const graceMs = GRACE_MIN * 60000 + 59999;
 
 // THE ONE overdue rule (same as the server): not done, and its due time (inside 09:30 – 19:00) + grace has passed. Never before its time.
 // ...but never later than the closing time of that working day (19:00): whatever is still open when the day ends shows as overdue.

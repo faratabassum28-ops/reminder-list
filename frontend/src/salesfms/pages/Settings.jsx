@@ -117,7 +117,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
           <TimeField value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
         {hoursBad
           ? <div className="ld-callout bad" role="alert">The day must END after it starts. Now it reads <b>{clock24(c.workStart)} → {clock24(c.workEnd)}</b> — for 7 in the evening choose <b>19:00</b>. Until this is fixed the app uses 09:30 → 19:00.</div>
-          : <div className="ld-callout good">Calls are due between <b>{clock24(c.workStart)}</b> and <b>{clock24(c.workEnd)}</b>{c.skipSunday ? ", Monday to Saturday" : ""} (India time). A call planned outside these hours (e.g. a lead that arrives at 6:03 AM) is <b>due when the day opens</b>, so a call made at {clock24(c.workStart)} is on time. A call becomes <b>overdue</b> only when its due time (plus 30 minutes) has passed and it is still not done — and anything still open when the day closes at {clock24(c.workEnd)} shows as overdue.</div>}
+          : <div className="ld-callout good">Calls are due between <b>{clock24(c.workStart)}</b> and <b>{clock24(c.workEnd)}</b>{c.skipSunday ? ", Monday to Saturday" : ""} (India time). A call planned outside these hours (e.g. a lead that arrives at 6:03 AM) is <b>due when the day opens</b>, so a call made at {clock24(c.workStart)} is on time. A call becomes <b>overdue</b> only when its due time has passed and it is still not done — and anything still open when the day closes at {clock24(c.workEnd)} shows as overdue.</div>}
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
       </Panel>
 

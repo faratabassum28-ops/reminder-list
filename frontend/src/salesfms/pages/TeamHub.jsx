@@ -242,7 +242,7 @@ export default function TeamHub() {
             <ul>
               <li><b>Period</b> is the dates you look at. <b>Compare by</b> splits it into days or into weeks (a week runs Tuesday → Monday, like Closer Performance). Weekly comparison always shows whole weeks.</li>
               <li><b>Assigned</b> — leads handed to the person. <b>Calls</b> — follow-up calls they logged. <b>Enrolled</b> — calls saved as “Already enrolled”.</li>
-              <li><b>Due / On time / Late / Missed</b> — every follow-up has a due time: its planned time moved into working hours{hub.hours ? ` (${hub.hours.workStart} – ${hub.hours.workEnd})` : ""}. <b>On time</b> = called by then (+{hub.graceMin} min grace). <b>Late</b> = called after. <b>Missed</b> = due and still not called.</li>
+              <li><b>Due / On time / Late / Missed</b> — every follow-up has a due time: its planned time moved into working hours{hub.hours ? ` (${hub.hours.workStart} – ${hub.hours.workEnd})` : ""}. <b>On time</b> = called by then. <b>Late</b> = called after. <b>Missed</b> = due and still not called.</li>
               <li><b>Score</b> = (on time + half of late) ÷ due × 100. Excellent 85+, Good 70+, Fair 50+.</li>
               <li><b>▲ / ▼</b> compare with the period of the same length just before. For “Missed”, a ▼ is good news.</li>
               <li>Revenue and conversions per closer are on <b>Closer Performance</b>.</li>

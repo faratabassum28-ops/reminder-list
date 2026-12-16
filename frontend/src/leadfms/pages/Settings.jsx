@@ -112,7 +112,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
         <div className="ld-row" style={{ marginTop: 10 }}>Working hours
           <TimeField24 value={c.workStart} onChange={(v) => setC({ ...c, workStart: v })} label="Work start" /> to
           <TimeField24 value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
-        <p className="ld-small" style={{ marginTop: 6 }}>24-hour clock, India time (default 09:30 – 19:00). A call is due inside these hours and turns <b>overdue</b> once its time (plus 30 minutes) has passed — or when the day closes with it still not done.</p>
+        <p className="ld-small" style={{ marginTop: 6 }}>24-hour clock, India time (default 09:30 – 19:00). A call is due inside these hours and turns <b>overdue</b> once its time has passed — or when the day closes with it still not done.</p>
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
       </Panel>
 
