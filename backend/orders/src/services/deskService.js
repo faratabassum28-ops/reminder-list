@@ -1,7 +1,7 @@
 // Shopify Desk: reads orders from Shopify only, keeps one DeskOrder per order, and applies the rules in lib/desk.js.
 // Every change is checked against the state the person saw (rev), stamped with who did it, and appended to the order's log.
 const crypto = require('crypto');
-const { deskBus, DeskOrder, DeskShot, DispatchProof, ShopifyOrder, ShipwayShipment, Setting, StaffUser } = require('../models');
+const { deskBus, DeskOrder, DeskShot, DispatchProof, ShopifyOrder, Order, ShipwayShipment, Setting, StaffUser } = require('../models');
 const D = require('../lib/desk');
 const FN = require('../lib/funnel');
 const DP = require('../lib/dispatch');
@@ -405,6 +405,21 @@ function cardOf(desk, shop, conf, ship) {
   };
 }
 
+// An order cancelled in Shopify and later brought back to Dispatch has total 0 and no items in the Shopify copy (Shopify zeroes cancelled orders).
+// The sheet row still has the real amount and product, so fill the gaps from it. Display only: nothing is saved.
+async function fillFromSheet(shops) {
+  const gaps = shops.filter((s) => !s.total || !s.itemsSummary);
+  if (!gaps.length) return;
+  const rows = await Order.find({ orderId: { $in: gaps.map((s) => s.orderId) }, excluded: null }).select('orderId amount product').lean();
+  const by = new Map(rows.map((r) => [r.orderId, r]));
+  for (const s of gaps) {
+    const r = by.get(s.orderId);
+    if (!r) continue;
+    if (!s.total && r.amount > 0) s.total = r.amount;
+    if (!s.itemsSummary && r.product) s.itemsSummary = r.product;
+  }
+}
+
 async function withShop(desks, { ship = false } = {}) {
   const ids = desks.map((d) => d.orderId);
   const [conf, shops, ships] = await Promise.all([
@@ -412,6 +427,7 @@ async function withShop(desks, { ship = false } = {}) {
     ShopifyOrder.find({ orderId: { $in: ids } }).select(SHOP_FIELDS).lean(),
     ship ? ShipwayShipment.find({ orderId: { $in: ids }, found: true }).select('orderId status group carrier awb provider').lean() : [],
   ]);
+  await fillFromSheet(shops).catch((e) => console.warn('[desk] sheet fallback failed:', e.message));
   const sBy = new Map(shops.map((s) => [s.orderId, s]));
   const hBy = new Map(ships.map((s) => [s.orderId, s]));
   return desks.map((d) => cardOf(d, sBy.get(d.orderId), conf, hBy.get(d.orderId)));
