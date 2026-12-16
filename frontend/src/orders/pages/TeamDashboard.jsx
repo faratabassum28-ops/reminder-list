@@ -110,7 +110,7 @@ function Areas({ name, areas }) {
 }
 
 // ---------------------------------------------------------------- working hours: first action, last action, span (from logged actions only)
-const clockOf = (min) => (min == null ? '—' : `${((Math.floor(min / 60) + 11) % 12) + 1}:${String(min % 60).padStart(2, '0')} ${min < 720 ? 'am' : 'pm'}`);
+const clockOf = (min) => (min == null ? '—' : `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`);
 const spanOf = (ms) => { if (ms == null) return '—'; const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
 const dayLabel = (ymd) => new Date(`${ymd}T00:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 
@@ -349,7 +349,7 @@ export default function TeamDashboard() {
                   <li>Tasks that are done belong to the person who did them. Open tasks belong to whoever holds the order; if nobody holds it, it counts against the team only.</li>
                   <li><b>Departments</b>: FU1–FU3 and Day 1–3 calls count for the Confirmation team; Generate label, manifest, packed and handover count for the Dispatch team. This follows the task, not the person&apos;s role, so someone who works both teams has a score in each. A person with nothing due is not ranked.</li>
                   <li><b>Confirmation head to head</b>: <b>Confirmation %</b> = orders won (confirmed or partial paid) ÷ orders the person decided. <b>COD → Partial %</b> = COD orders that paid part up front ÷ COD orders the person decided. <b>Cancelled %</b> = cancelled ÷ orders decided (lower is better). <b>On-time %</b> = calls done on time ÷ calls due. &ldquo;Did not pick up&rdquo; is not a decision. These match the definitions on the Order funnel page.</li>
-                  <li>A call due after 7 PM is due at 9 AM the next day, the same as in the queue.</li>
+                  <li>A call due after 19:00 is due at 09:30 the next day, the same as in the queue.</li>
                   <li><b>Working hours</b> come only from actions logged in the app, never from screen or device tracking. <b>First action</b> and <b>Last action</b> are the earliest and latest piece of work that person did on a day (IST). <b>First to last</b> is the time between them: it is not hours worked, because breaks are not taken out. <b>Last login</b> is the last time the person signed in. Automatic system actions never count.</li>
                 </ul>
               </details>

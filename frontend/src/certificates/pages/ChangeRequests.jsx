@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { certApi, notifyChanged } from "../api.js";
@@ -70,7 +71,7 @@ export default function ChangeRequests() {
                 <td><code>{cr.certId}</code><br /><small className="cs-muted">{cr.program}</small></td>
                 <td><Diff cr={cr} /></td>
                 <td>{cr.reason}</td>
-                <td>{cr.requestedBy?.name}<br /><small className="cs-muted">{new Date(cr.createdAt).toLocaleString()}</small></td>
+                <td>{cr.requestedBy?.name}<br /><small className="cs-muted">{stamp24(cr.createdAt, true)}</small></td>
                 <td>
                   <span className={`cs-pill ${cr.status}`}>{cr.status}</span>
                   {cr.decidedBy && <><br /><small className="cs-muted">by {cr.decidedBy.name}</small></>}

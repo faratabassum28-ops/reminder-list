@@ -411,8 +411,8 @@ function stepCounts(docs, conf, now = new Date()) {
   return out;
 }
 
-// "12:00" -> "12:00 PM"
-const timeLabel = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+// "9:05" -> "09:05" (24-hour clock)
+const timeLabel = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 
 module.exports = {
   STEPS, STEP_LABEL, MAX_HANDOVER_BATCH, MAX_MANIFEST_BATCH, MAX_PHOTOS, MANIFEST_MISSING, MANIFEST_MISSING_LABEL, queryOf, movedBack, manifestChecked, manifestMissing, DEFAULT_DISPATCH_CONFIG, httpErr, idsOf,

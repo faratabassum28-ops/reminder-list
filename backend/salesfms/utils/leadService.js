@@ -39,7 +39,7 @@ export const DEF = {
   intakeSheet: "", // legacy: public CSV link of the sheet (read-only)
   bookingUrl: "", bookingFrom: "", // "New Order FMS" Apps Script link + the moment it was connected: only bookings made AFTER it become leads in FU1
   sheetUrl: "", sheetToken: "", // Google Apps Script web-app link + secret: reads the private sheet AND writes Level / Profession / City back
-  workStart: "10:00", workEnd: "19:00", skipSunday: true, // 10:00 AM – 7:00 PM (the end must be later than the start)
+  workStart: "09:30", workEnd: "19:00", skipSunday: true, // 09:30 – 19:00, 24-hour clock (the end must be later than the start)
   closerAliases: {}, // revenue sheet "Closed By" spelling -> team member name, e.g. { "faraz": "Fara" }
   plan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }, { days: 2, time: "11:00" }],
   statuses: ["Already enrolled", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Wrong number"],
@@ -48,7 +48,6 @@ export const DEF = {
   // 1 for a 1-day workshop, the whole attendee plan otherwise). wsDefault applies to workshops that are not listed.
   workshops: [], // [{ name, days, fu }]
   wsDefault: { days: 2, fu: 0 },
-  retryStatuses: ["DNP", "Out of service"], retryHours: 3, // automation: unanswered -> next follow-up pulled forward
   closeStatuses: ["Not interested", "Wrong number"], // automation: remaining follow-ups auto-closed
   escalateHours: 4, // automation: overdue this long -> flagged to admin
   waTemplate: "Hi {name}, this is {caller} from My Soul School. Following up on your invitation 🙏",
@@ -72,7 +71,7 @@ export const getCfg = async () => {
   // "Connected" was renamed "Already enrolled": settings saved before the rename keep working
   const rename = (a) => (Array.isArray(a) ? [...new Set(a.map((x) => LEGACY_STATUS[x] || x))] : a);
   cfg.statuses = rename(cfg.statuses);
-  cfg.retryStatuses = rename(cfg.retryStatuses);
+  delete cfg.retryStatuses; delete cfg.retryHours; // the follow-ups ARE the retries: no separate auto-retry any more
   // Not interested and Wrong number ALWAYS close the lead (no next follow-up), even if someone removed them from the Settings list
   cfg.closeStatuses = [...new Set([...rename(cfg.closeStatuses || []), ...ALWAYS_CLOSE])];
   if (cfg.aisensy?.triggerStatus && LEGACY_STATUS[cfg.aisensy.triggerStatus]) cfg.aisensy = { ...cfg.aisensy, triggerStatus: LEGACY_STATUS[cfg.aisensy.triggerStatus] };
@@ -164,9 +163,9 @@ export async function backfillEmailKeys() {
 const hm = (t) => t.split(":").map(Number);
 const validT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
 const mins = (t) => { const [h, m] = hm(t); return h * 60 + m; };
-// Working hours must start before they end ("10:00" to "19:00"). A saved window that does not (e.g. "10:00" to "07:00" — 7 AM typed
-// instead of 7 PM) used to push every call to the next day, so it is repaired to the default here and refused in Settings.
-export const DEFAULT_HOURS = { workStart: "10:00", workEnd: "19:00" };
+// Working hours (24-hour clock) must start before they end ("09:30" to "19:00"). A saved window that does not (e.g. "09:30" to "07:00" — 7 AM typed
+// instead of 19:00) used to push every call to the next day, so it is repaired to the default here and refused in Settings.
+export const DEFAULT_HOURS = { workStart: "09:30", workEnd: "19:00" };
 export function hoursOf(cfg) {
   const s = cfg?.workStart, e = cfg?.workEnd;
   return validT(s) && validT(e) && mins(e) > mins(s) ? { workStart: s, workEnd: e } : DEFAULT_HOURS;
@@ -180,9 +179,20 @@ export function adj(d, cfg) {
   return U(l);
 }
 // The moment a call is really DUE: its planned time pulled into working hours. A lead that arrives at 06:03 is planned for 06:03,
-// but nobody works then — the call is due when the day opens (10:00), so a call made at 09:53 / 10:02 is on time, never "3h 49m late".
+// but nobody works then — the call is due when the day opens (09:30), so a call made at 09:20 / 09:42 is on time, never "3h 49m late".
 // A time the caller chose themselves (Call Later -> fixed) is exact and is never moved.
 export const dueAt = (f, cfg) => (f.fixed ? new Date(f.planned) : adj(new Date(f.planned), cfg));
+// ONE rule for "overdue" everywhere (Today list, Planner, Board, Team, Scores): a call is overdue only once its due time
+// (inside working hours, 09:30 – 19:00) + the grace has passed and it is still not done. Never before its time.
+export const GRACE_MS = Number(process.env.PERF_GRACE_MIN ?? 30) * 60000;
+// The moment a call turns overdue: its due time + the grace, but never later than the closing time of that working day — so
+// whatever is still open when the day ends (19:00) shows as overdue.
+export function overdueAfter(due, cfg) {
+  const l = L(new Date(due)), [eh, em] = hm(hoursOf(cfg).workEnd);
+  l.setUTCHours(eh, em, 0, 0);
+  return Math.min(+due + GRACE_MS, Math.max(+due, +U(l)));
+}
+export const isOverdue = (f, cfg, now = new Date()) => !f.actual && !f.skipped && !!f.planned && overdueAfter(dueAt(f, cfg), cfg) < +now;
 export const planFor = (ts, cfg, plan = cfg.plan) =>
   plan.map((p) => {
     const l = L(ts), [h, m] = hm(p.time);
@@ -207,6 +217,8 @@ export function nextWorkingStart(cfg, now = new Date()) {
   if (cfg.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
   return U(l);
 }
+// statuses that mean "the person was not reached" (used by Closer Performance) — fixed list, not a Settings option
+export const NOT_REACHED = ["DNP", "Out of service", "Invalid", "Wrong number"];
 export const DAYS = [1, 2, 3];
 export const ATTSETS = DAYS.map((d) => `d${d}Fus`); // d1Fus / d2Fus / d3Fus
 export const ALLSETS = ["fus", ...ATTSETS];
@@ -765,7 +777,7 @@ export async function board() {
       if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped)) return;
       const y = r(setOwner(l, set) || l.assignedTo), p = dueAt(f, cfg);
       if (p <= eod) y.due++;
-      if (p < now) {
+      if (overdueAfter(p, cfg) < now) {
         y.overdue++;
         const h = (now - p) / 36e5;
         if (h >= cfg.escalateHours) { y.escalated++; esc.push({ name: l.name, phone: l.phone, caller: y.caller, step: i + 1, hours: Math.round(h) }); }
@@ -853,7 +865,7 @@ export async function stats(user) {
       if (!user.leadAdmin && who !== me) return;
       const p = dueAt(f, cfg);
       if (p <= eod) due++;
-      if (p < now) overdue++;
+      if (overdueAfter(p, cfg) < now) overdue++;
     }));
   }
   return { due, overdue, unassigned };
@@ -868,7 +880,7 @@ export function startJobs() {
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // "Connected" -> "Already enrolled" on every saved call (one time)
-  renameConnectedOnce().then(mergeCallbackOnce).catch((e) => console.error("[leads] status rename failed:", e.message));
+  workingHoursOnce().then(renameConnectedOnce).then(mergeCallbackOnce).catch((e) => console.error("[leads] status rename failed:", e.message));
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
   getCfg().then(addStepsToExistingLeads).catch((e) => console.error("[leads] plan sync failed:", e.message));
   const timezone = process.env.TZ_NAME || "Asia/Kolkata";
@@ -884,7 +896,7 @@ export function startJobs() {
 //   missed  = deadline passed and still not done                          to do = deadline not reached yet
 //   due     = on time + late + missed        score = (on time + late/2) / due * 100
 // ---------------------------------------------------------------------------
-const GRACE = Number(process.env.PERF_GRACE_MIN ?? 30) * 60000;
+const GRACE = GRACE_MS;
 const dayStart = (ymd) => U(new Date(ymd + "T00:00:00.000Z"));
 const rating = (sc) => (sc == null ? "none" : sc >= 85 ? "excellent" : sc >= 70 ? "good" : sc >= 50 ? "fair" : "poor");
 const sumRow = (x) => {
@@ -914,7 +926,7 @@ async function perfRange(from, to, cfg, users, now) {
         if (!x) return;
         x.assigned++;
         if (f.actual) (new Date(f.actual) <= +p + GRACE ? x.onTime++ : x.late++);
-        else if (p < now) x.missed++;
+        else if (overdueAfter(p, cfg) < now) x.missed++;
         else x.todo++;
       });
   const rows = Object.values(R).map(sumRow).filter((x) => x.assigned > 0 || !x.admin)
@@ -984,6 +996,15 @@ export async function mergeCallbackOnce() {
   for (const k of ["statuses", "retryStatuses", "closeStatuses"]) if (saved[k]) $set[`v.${k}`] = cfg[k];
   await LeadConfig.findByIdAndUpdate("main", { $set }, { upsert: true });
   console.log("[leads] merged the call status Callback into Call Later");
+}
+
+// One time: working hours become 09:30 – 19:00 (24-hour clock) and the retired auto-retry settings are dropped from the saved
+// Settings. After this, admins can still change the hours in Settings; the flag keeps this from running again.
+export async function workingHoursOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.hoursV2) return;
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.workStart": "09:30", "v.workEnd": "19:00", "v.hoursV2": new Date() }, $unset: { "v.retryStatuses": "", "v.retryHours": "" } }, { upsert: true });
+  console.log("[leads] working hours set to 09:30 - 19:00; auto-retry settings removed");
 }
 
 // One-time "fresh start": the first time this version runs, close every old pending call so Delayed Follow-ups starts at 0.
@@ -1153,7 +1174,7 @@ export async function assignments(fromYmd, toYmd) {
     for (const x of owner ? [b, team] : [b]) {
       x.total++; x[stage]++;
       if (/hot/i.test(l.level || "")) x.hot++; else if (/warm/i.test(l.level || "")) x.warm++; else if (/cold/i.test(l.level || "")) x.cold++;
-      if (next && dueAt(next, cfg) < now) x.overdue++;
+      if (next && isOverdue(next, cfg, now)) x.overdue++;
       if (!done.length && now - at > 864e5) x.stale++;
       if (done.length) {
         const first = Math.min(...done.map((f) => +new Date(f.actual)));
@@ -1247,7 +1268,7 @@ export async function teamHub(fromYmd, toYmd, gran = "day") {
         if (!f.actual && i && !arr[i - 1].actual && !arr[i - 1].skipped) return; // not actionable yet
         const due = dueAt(f, cfg), d = dateKey(due);
         const p = person(setOwner(l, set) || l.assignedTo);
-        put(p, d, f.actual ? (new Date(f.actual) <= +due + GRACE ? "onTime" : "late") : due < now ? "missed" : "todo");
+        put(p, d, f.actual ? (new Date(f.actual) <= +due + GRACE ? "onTime" : "late") : overdueAfter(due, cfg) < now ? "missed" : "todo");
       });
 
   const rows = [...R.values()].map((p) => ({ name: p.name, admin: p.admin, total: hubFin(p.cur), prev: hubFin(p.prev), series: p.series.map(hubFin) }))

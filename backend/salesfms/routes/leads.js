@@ -43,12 +43,13 @@ router.put("/config", adminOnly, wrap(async (req, res) => {
   const b = req.body || {}, applyToExisting = b.applyToExisting !== false;
   delete b.lastSync; delete b.assignedWaiting; delete b.bookingStatus; delete b.applyToExisting; delete b.share; delete b.integrations; // the daily share has its own endpoint
   const prev = await S.getCfg(), next = { ...prev, ...b };
+  delete next.retryStatuses; delete next.retryHours; // retired: follow-ups are the retries
   next.plan = S.cleanPlan(next.plan, "Lead follow-ups");
   next.attPlan = S.cleanPlan(next.attPlan, "Attendee follow-ups");
-  // working hours: a real start and a LATER end (e.g. 10:00 AM to 7:00 PM = "10:00" to "19:00")
+  // working hours: a real start and a LATER end (24-hour clock, e.g. "09:30" to "19:00")
   const tOk = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
   if (!tOk(next.workStart) || !tOk(next.workEnd)) throw fail("Working hours: choose a start and an end time");
-  if (next.workEnd <= next.workStart) throw fail(`Working hours: the end (${next.workEnd}) must be later than the start (${next.workStart}). For 7 in the evening choose 7:00 PM.`);
+  if (next.workEnd <= next.workStart) throw fail(`Working hours: the end (${next.workEnd}) must be later than the start (${next.workStart}). For 7 in the evening choose 19:00.`);
   // "Sheet name = team member" for the revenue sheet's Closed By column (spelling differences, nicknames)
   next.closerAliases = Object.fromEntries(Object.entries(next.closerAliases && typeof next.closerAliases === "object" ? next.closerAliases : {})
     .map(([a, b]) => [String(a).trim().slice(0, 60), String(b).trim().slice(0, 60)]).filter(([a, b]) => a && b).slice(0, 100));
@@ -205,7 +206,7 @@ router.get("/closer-performance", wrap(async (req, res) => {
   const v = CP.closerPerformance({
     week, weeks: 6, mode, leads, revenue: sales.rows,
     people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
-    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])], aliases: cfg.closerAliases || {},
+    notReached: S.NOT_REACHED, aliases: cfg.closerAliases || {},
   });
   const out = { ...v, revenueReady: sales.rows.length > 0, revenueSync: sales.lastSync?.at || null };
   cpCache.set(key, { at: Date.now(), v: out });
@@ -226,7 +227,7 @@ router.get("/closer-performance/detail", wrap(async (req, res) => {
   const d = CP.closerDetail({
     name, week, mode, leads, revenue: sales.rows,
     people: users.map((u) => ({ name: S.leadCallerName(u), admin: u.role === "admin" })).filter((p) => p.name),
-    notReached: [...new Set([...(cfg.retryStatuses || []), "Invalid", "Wrong number"])], aliases: cfg.closerAliases || {},
+    notReached: S.NOT_REACHED, aliases: cfg.closerAliases || {},
   });
   if (!req.lu.leadAdmin) { d.enrollments.forEach((e) => { e.email = ""; e.phone = ""; }); d.leads.forEach((l) => { l.phone = ""; }); }
   res.json({
@@ -344,10 +345,6 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
       if (nx.fixed) { // the caller changed Call Later to another status: the next call goes back to the normal plan
         const p = S.planFor(l.ts || now, cfg, set === "fus" ? cfg.plan : cfg.attPlan)[n]?.planned;
         nx.fixed = false; nx.planned = p && p > now ? p : S.adj(now, cfg);
-      }
-      if (cfg.retryStatuses.includes(f.status)) { // AUTO-RETRY
-        const d = S.adj(new Date(Date.now() + cfg.retryHours * 36e5), cfg);
-        if (d < nx.planned) nx.planned = d;
       }
     }
     // DAILY CAP: this person has already had DAILY_CAP calls today -> the next follow-up waits for the next working morning

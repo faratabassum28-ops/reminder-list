@@ -12,7 +12,7 @@ const addDays = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, 
 
 const today = ymd(new Date()), D = addDays(today, -3), D0 = addDays(D, -1); // D = a past day, D0 = the day before it
 const stub = ({ assigned, tasks, acts }) => {
-  LeadConfig.findById = () => ({ lean: async () => ({ v: { workStart: "10:00", workEnd: "19:00", skipSunday: false, plan: [{ days: 0, time: "06:00" }, { days: 1, time: "06:00" }] } }) });
+  LeadConfig.findById = () => ({ lean: async () => ({ v: { workStart: "09:30", workEnd: "19:00", skipSunday: false, plan: [{ days: 0, time: "06:00" }, { days: 1, time: "06:00" }] } }) });
   Team.active = async () => [{ name: "Dolly", role: "caller" }, { name: "Meera", role: "caller" }, { name: "Boss", role: "admin" }];
   Lead.find = (filter, proj = "") => ({ lean: async () => (String(proj).includes("fus") ? tasks : assigned) });
   LeadActivity.find = () => ({ lean: async () => acts });
@@ -21,14 +21,14 @@ const stub = ({ assigned, tasks, acts }) => {
 test("team hub: per-day numbers, previous-period totals and on-time judged against working hours", async () => {
   stub({
     assigned: [{ assignedTo: "Dolly", assignedAt: istAt(D, 11) }, { assignedTo: "Dolly", assignedAt: istAt(D, 12) }, { assignedTo: "Meera", assignedAt: istAt(D0, 12) }],
-    // planned 06:03 (lead arrived before the day opened) but called at 09:53 -> ON TIME; second one called at 15:00 -> late; third never called -> missed
+    // planned 06:03 (lead arrived before the day opened) but called at 09:20 -> ON TIME; second one called at 15:00 -> late; third never called -> missed
     tasks: [
-      { assignedTo: "Dolly", fus: [{ planned: istAt(D, 6, 3), actual: istAt(D, 9, 53), status: "DNP" }, { planned: istAt(addDays(D, 1), 6) }] },
+      { assignedTo: "Dolly", fus: [{ planned: istAt(D, 6, 3), actual: istAt(D, 9, 20), status: "DNP" }, { planned: istAt(addDays(D, 1), 6) }] },
       { assignedTo: "Dolly", fus: [{ planned: istAt(D, 6, 3), actual: istAt(D, 15, 0), status: "Call Later" }] },
       { assignedTo: "Meera", fus: [{ planned: istAt(D, 6, 3) }] },
     ],
     acts: [
-      { caller: "Dolly", status: "DNP", at: istAt(D, 9, 53) }, { caller: "Dolly", status: "Already enrolled", at: istAt(D, 16) },
+      { caller: "Dolly", status: "DNP", at: istAt(D, 9, 20) }, { caller: "Dolly", status: "Already enrolled", at: istAt(D, 16) },
       { caller: "Meera", status: "DNP", at: istAt(D0, 11) },
     ],
   });
@@ -36,7 +36,7 @@ test("team hub: per-day numbers, previous-period totals and on-time judged again
   assert.equal(r.gran, "day"); assert.equal(r.buckets.length, 1);
   const dolly = r.rows.find((x) => x.name === "Dolly"), meera = r.rows.find((x) => x.name === "Meera");
   assert.equal(dolly.total.assigned, 2); assert.equal(dolly.total.calls, 2); assert.equal(dolly.total.enrolled, 1);
-  assert.equal(dolly.total.onTime, 1, "09:53 for a call due at 10:00 is on time"); assert.equal(dolly.total.late, 1);
+  assert.equal(dolly.total.onTime, 1, "09:20 for a call due at 09:30 is on time"); assert.equal(dolly.total.late, 1);
   assert.equal(meera.total.missed, 1); assert.equal(meera.prev.assigned, 1); assert.equal(meera.prev.calls, 1);
   assert.equal(dolly.series[0].onTimePct, 50);
   assert.equal(r.team.total.calls, 2); assert.equal(r.team.prev.calls, 1);

@@ -7,7 +7,7 @@ import { inr, int } from '../../format.js';
 import { Empty, StageTag, useDebounced } from './shared.jsx';
 
 // The server shifts every time by +5:30, so formatting as UTC shows the IST wall clock.
-const when = (s) => (s ? new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'UTC' }) : '');
+const when = (s) => (s ? new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23', timeZone: 'UTC' }) : '');
 const CHIPS = [['', 'All'], ['confirm', 'Confirm queue'], ['pending', 'Pending'], ['dispatch', 'To dispatch'], ['dispatched', 'Dispatched'], ['cancelled', 'Cancelled'], ['none', 'Not in queue']];
 const Mark = ({ v }) => (v ? <span className={`oa-mark ${v === 'Late' ? 'late' : 'ok'}`}>{v}</span> : null);
 const Dash = () => <span className="muted">—</span>;

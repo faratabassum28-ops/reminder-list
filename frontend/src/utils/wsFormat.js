@@ -4,8 +4,8 @@ const TZ = "Asia/Kolkata";
 
 const dateFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" });
 const weekdayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short" });
-const dtFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
-const dtYearFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+const dtFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
+const dtYearFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
 
 // Workshop start dates are calendar dates (stored at UTC midnight).
 export const fmtDate = (v) => (v ? dateFmt.format(new Date(v)) : "—");
@@ -17,8 +17,7 @@ export const fmtDateTimeYear = (v) => (v ? dtYearFmt.format(new Date(v)).replace
 export function fmtTime12(hhmm) {
   if (!hhmm) return "";
   const [h, m] = hhmm.split(":").map(Number);
-  const suffix = h >= 12 ? "PM" : "AM";
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${suffix}`;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 // "2025-01-06" (what <input type=date> gives) -> weekday name, TZ-safe.

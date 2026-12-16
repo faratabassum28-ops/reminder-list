@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { certApi } from "../api.js";
@@ -93,7 +94,7 @@ export default function History() {
                 <td><code>{c.certId}</code></td>
                 <td>{c.studentName}{c.studentRef && <><br /><small className="cs-muted">{c.studentRef}</small></>}</td>
                 <td>{c.program}</td>
-                <td>{c.dateText}<br /><small className="cs-muted">{new Date(c.createdAt).toLocaleString()}</small></td>
+                <td>{c.dateText}<br /><small className="cs-muted">{stamp24(c.createdAt, true)}</small></td>
                 <td>{c.issuedBy?.name}</td>
                 <td className="cs-actions">
                   <button type="button" className="cs-btn small" disabled={busy === c.id} onClick={() => download(c, "png")}>PNG</button>

@@ -203,7 +203,7 @@ function bucketPlan(range) {
   const days = Math.round((range.end.getTime() - range.start.getTime()) / DAY);
   if (days > MAX_DAYS) throw Object.assign(new Error(`Pick a range of at most ${MAX_DAYS} days`), { status: 400 });
   if (days <= 1) {
-    return { bucket: 'hour', keys: Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')), label: (k) => `${((Number(k) + 11) % 12) + 1}${Number(k) < 12 ? 'am' : 'pm'}`, of: (ms) => String(istParts(new Date(ms)).h).padStart(2, '0') };
+    return { bucket: 'hour', keys: Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')), label: (k) => `${String(Number(k)).padStart(2, '0')}:00`, of: (ms) => String(istParts(new Date(ms)).h).padStart(2, '0') };
   }
   const keys = [];
   for (let t = range.start.getTime(); t < range.end.getTime(); t += DAY) keys.push(fmtDate(new Date(t)));

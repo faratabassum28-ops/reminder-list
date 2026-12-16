@@ -29,7 +29,7 @@ export const DEF = {
   intakeSheet: "", // legacy: public CSV link of the sheet (read-only)
   bookingUrl: "", bookingFrom: "", // "New Order FMS" Apps Script link + the moment it was connected: only bookings made AFTER it become leads in FU1
   sheetUrl: "", sheetToken: "", // Google Apps Script web-app link + secret: reads the private sheet AND writes Level / Profession / City back
-  workStart: "09:00", workEnd: "19:00", skipSunday: true,
+  workStart: "09:30", workEnd: "19:00", skipSunday: true, // 09:30 – 19:00, 24-hour clock
   plan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }, { days: 2, time: "11:00" }],
   statuses: ["Connected", "DNP", "Out of service", "Invalid", "Call Later", "Not interested", "Callback", "Wrong number"],
   attPlan: [{ days: 0, time: "16:00" }, { days: 1, time: "11:00" }], // attendee follow-ups after each workshop day (Day 1 / 2 / 3)
@@ -37,7 +37,6 @@ export const DEF = {
   // 1 for a 1-day workshop, the whole attendee plan otherwise). wsDefault applies to workshops that are not listed.
   workshops: [], // [{ name, days, fu }]
   wsDefault: { days: 2, fu: 0 },
-  retryStatuses: ["DNP", "Out of service"], retryHours: 3, // automation: unanswered -> next follow-up pulled forward
   closeStatuses: ["Not interested", "Wrong number"], // automation: remaining follow-ups auto-closed
   escalateHours: 4, // automation: overdue this long -> flagged to admin
   waTemplate: "Hi {name}, this is {caller} from My Soul School. Following up on your invitation 🙏",
@@ -58,6 +57,7 @@ export const getCfg = async () => {
   // settings saved before "Automatic assignment" existed: keep what the old checkbox said
   if (!saved.assign) cfg.assign = { ...DEF.assign, queues: { ...DEF.assign.queues, new: { mode: saved.autoAssign === false ? "manual" : "auto", people: [] } } };
   delete cfg.autoAssign;
+  delete cfg.retryStatuses; delete cfg.retryHours; // retired: the follow-ups are the retries
   return cfg;
 };
 export const setCfg = (v) => LeadConfig.findByIdAndUpdate("main", { v }, { upsert: true });
@@ -139,9 +139,14 @@ export async function backfillEmailKeys() {
 // Scheduling
 // ---------------------------------------------------------------------------
 const hm = (t) => t.split(":").map(Number);
+const validT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+const mins = (t) => { const [h, m] = hm(t); return h * 60 + m; };
+// Working hours (24-hour clock) must start before they end ("09:30" to "19:00"); a broken saved window falls back to the default.
+export const DEFAULT_HOURS = { workStart: "09:30", workEnd: "19:00" };
+export const hoursOf = (cfg) => (validT(cfg?.workStart) && validT(cfg?.workEnd) && mins(cfg.workEnd) > mins(cfg.workStart) ? { workStart: cfg.workStart, workEnd: cfg.workEnd } : DEFAULT_HOURS);
 // Pull a time into working hours (before start -> start, after end -> next day's start) and skip Sundays.
 export function adj(d, cfg) {
-  const l = L(d), [sh, sm] = hm(cfg.workStart), [eh, em] = hm(cfg.workEnd), m = l.getUTCHours() * 60 + l.getUTCMinutes();
+  const w = hoursOf(cfg), l = L(d), [sh, sm] = hm(w.workStart), [eh, em] = hm(w.workEnd), m = l.getUTCHours() * 60 + l.getUTCMinutes();
   if (m > eh * 60 + em) { l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0); }
   else if (m < sh * 60 + sm) l.setUTCHours(sh, sm, 0, 0);
   if (cfg.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
@@ -607,7 +612,17 @@ export async function syncIntake(by = null) {
 export const TMR_DEADLINE = new Date(process.env.TMR_DEADLINE || "2026-12-09T18:00:00+05:30");
 export const isTmr = (l) => isTmrWorkshop(l?.workshop);
 // the time a call must be done by: its planned time, or the later TMR deadline
-export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : p; };
+// With cfg, a call planned outside working hours (a lead that arrives at 06:03) is due when the day opens (09:30), never before.
+export const dueOf = (f, cfg) => { const p = new Date(f.planned); if (f.dueBy && new Date(f.dueBy) > p) return new Date(f.dueBy); return cfg && !f.fixed ? adj(p, cfg) : p; };
+// ONE rule for "overdue": past its due time (inside 09:30 – 19:00) + the grace, and still not done. Never before its time.
+export const GRACE_MS = Number(process.env.PERF_GRACE_MIN ?? 30) * 60000;
+// The moment a call turns overdue: its due time + the grace, but never later than the closing time of that working day (19:00).
+export function overdueAfter(due, cfg) {
+  const l = L(new Date(due)), [eh, em] = hm(hoursOf(cfg).workEnd);
+  l.setUTCHours(eh, em, 0, 0);
+  return Math.min(+due + GRACE_MS, Math.max(+due, +U(l)));
+}
+export const isOverdue = (f, cfg, now = new Date()) => !f.actual && !f.skipped && !!f.planned && overdueAfter(dueOf(f, cfg), cfg) < +now;
 // Retreat leads get the retreat invite, never the generic "caller …" welcome. This app already skips the generic welcome for them,
 // but an older copy of Lead FMS running on the same data does not know about the retreat — it only looks at "welcome already sent".
 // So retreat leads are marked as "welcome done" (waWelcomeAt) when they arrive, and any that are still unmarked are marked every
@@ -673,11 +688,11 @@ export async function reopenTmrCalls() {
 // ---------------------------------------------------------------------------
 // Activity log
 // ---------------------------------------------------------------------------
-export const logAct = (l, step, f, by, set) =>
+export const logAct = (l, step, f, by, set, cfg) =>
   LeadActivity.create({
     stage: set === "fus" ? "Lead" : `Day ${set[1]}`, key: l.key, name: l.name,
     caller: setOwner(l, set) || l.assignedTo,
-    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - dueOf(f)),
+    step, status: f.status, note: f.note, at: f.actual, by, delayMs: Math.max(0, f.actual - dueOf(f, cfg)),
   });
 
 // ---------------------------------------------------------------------------
@@ -692,9 +707,9 @@ export async function board() {
     const x = r(l.assignedTo); x.leads++; if (l.ts >= sod) newToday++;
     ALLSETS.forEach((set) => (l[set] || []).forEach((f, i, arr) => {
       if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped)) return;
-      const y = r(setOwner(l, set) || l.assignedTo), p = new Date(f.planned), dl = dueOf(f);
+      const y = r(setOwner(l, set) || l.assignedTo), p = new Date(f.planned), dl = dueOf(f, cfg);
       if (p <= eod) y.due++;
-      if (dl < now) {
+      if (overdueAfter(dl, cfg) < now) {
         y.overdue++;
         const h = (now - dl) / 36e5;
         if (h >= cfg.escalateHours) { y.escalated++; esc.push({ name: l.name, phone: l.phone, caller: y.caller, step: i + 1, hours: Math.round(h) }); }
@@ -749,7 +764,7 @@ export async function progress() {
   for (const l of leads)
     for (const set of ALLSETS)
       (l[set] || []).forEach((f, i, arr) => {
-        if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped) || new Date(f.planned) > eod || dueOf(f) > now) return; // TMR window: not counted as left yet
+        if (f.actual || f.skipped || !f.planned || i >= planLen(cfg, set) || (i && !arr[i - 1].actual && !arr[i - 1].skipped) || new Date(f.planned) > eod || dueOf(f, cfg) > now) return; // TMR window: not counted as left yet
         const x = r(setOwner(l, set) || l.assignedTo);
         if (x) x.left++;
       });
@@ -782,7 +797,7 @@ export async function stats(user) {
       if (!user.leadAdmin && who !== me) return;
       const p = new Date(f.planned);
       if (p <= eod) due++;
-      if (dueOf(f) < now) overdue++;
+      if (overdueAfter(dueOf(f, cfg), cfg) < now) overdue++;
     }));
   }
   return { due, overdue, unassigned };
@@ -793,7 +808,7 @@ export async function stats(user) {
 // ---------------------------------------------------------------------------
 export function startJobs() {
   shareTick(); // catch up if the server was asleep at the daily share time
-  freshStartOnce().catch((e) => console.error("[leads] fresh start failed:", e.message));
+  workingHoursOnce().then(freshStartOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
@@ -814,7 +829,7 @@ export function startJobs() {
 //   missed  = deadline passed and still not done                          to do = deadline not reached yet
 //   due     = on time + late + missed        score = (on time + late/2) / due * 100
 // ---------------------------------------------------------------------------
-const GRACE = Number(process.env.PERF_GRACE_MIN ?? 30) * 60000;
+const GRACE = GRACE_MS;
 const dayStart = (ymd) => U(new Date(ymd + "T00:00:00.000Z"));
 const rating = (sc) => (sc == null ? "none" : sc >= 85 ? "excellent" : sc >= 70 ? "good" : sc >= 50 ? "fair" : "poor");
 const sumRow = (x) => {
@@ -837,14 +852,14 @@ async function perfRange(from, to, cfg, users, now) {
     for (const set of ALLSETS)
       (l[set] || []).forEach((f, i, arr) => {
         if (f.skipped || !f.planned || i >= planLen(cfg, set)) return;
-        const p = dueOf(f); // TMR calls are judged against the TMR deadline, not their first planned time
+        const p = dueOf(f, cfg); // TMR calls are judged against the TMR deadline, not their first planned time
         if (p < from || p > to) return;
         if (!f.actual && i && !arr[i - 1].actual && !arr[i - 1].skipped) return; // not actionable yet (the call before it is still pending)
         const x = r(setOwner(l, set) || l.assignedTo);
         if (!x) return;
         x.assigned++;
         if (f.actual) (new Date(f.actual) <= +p + GRACE ? x.onTime++ : x.late++);
-        else if (p < now) x.missed++;
+        else if (overdueAfter(p, cfg) < now) x.missed++;
         else x.todo++;
       });
   const rows = Object.values(R).map(sumRow).filter((x) => x.assigned > 0 || !x.admin)
@@ -882,6 +897,14 @@ export async function clearDelayed() {
   }
   bustProgress();
   return { leads: calls };
+}
+
+// One time: working hours become 09:30 – 19:00 (24-hour clock) and the retired auto-retry settings are dropped.
+export async function workingHoursOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.hoursV2) return;
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.workStart": "09:30", "v.workEnd": "19:00", "v.hoursV2": new Date() }, $unset: { "v.retryStatuses": "", "v.retryHours": "" } }, { upsert: true });
+  console.log("[leads] working hours set to 09:30 - 19:00; auto-retry settings removed");
 }
 
 // One-time "fresh start": the first time this version runs, close every old pending call so Delayed Follow-ups starts at 0.

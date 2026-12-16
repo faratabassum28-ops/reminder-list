@@ -26,7 +26,7 @@ function StaleQueue() {
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']; // 0 = Monday, as the server numbers them
-const hm = (t) => { const [h, m] = String(t || '12:00').split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const hm = (t) => { const [h, m] = String(t || '12:00').split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`; };
 const DQ_STAGES = [
   ['slip', 'stepSlip', 'An order enters this step the moment it is confirmed. Press DONE after the slip is printed and stuck on the box, then choose Shipway or Shiprocket. The AWB is fetched; if the service has none, the person types it.', false],
   ['manifest', 'stepManifest', 'Counted from when the Generate label step was marked done. The team creates one manifest per courier for the orders that have an AWB.', false],

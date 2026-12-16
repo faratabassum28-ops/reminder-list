@@ -53,7 +53,7 @@ export default function OfflineScreen() {
     return () => document.documentElement.removeAttribute("data-offline-screen");
   }, []);
   const time = lastChecked
-    ? new Date(lastChecked).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
+    ? new Date(lastChecked).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", hour12: false })
     : null;
 
   return (

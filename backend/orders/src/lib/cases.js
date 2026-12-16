@@ -64,7 +64,7 @@ function ndrAction(c, outcome, note, who = { id: 'system', name: 'System' }, con
   }
   // dnp
   if (c.dueAt && now.getTime() + DUE_GRACE_MS < new Date(c.dueAt).getTime()) {
-    throw httpErr(409, `${fu} is not due yet. It opens at ${new Date(c.dueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}.`);
+    throw httpErr(409, `${fu} is not due yet. It opens at ${new Date(c.dueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23', timeZone: 'Asia/Kolkata' })}.`);
   }
   if (c.step < 3) {
     // FU1 with no answer: a WhatsApp draft is prepared for the customer (draft: true; the service adds the link). FU2 / FU3 follow the same rule as before.

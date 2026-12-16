@@ -8,7 +8,7 @@ export function StatusBadge({ status }) {
 
 export function fmtDateTime(d) {
   if (!d) return "—";
-  return new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+  return new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
 }
 
 // A planned resolution in the past on a ticket that isn't resolved yet.

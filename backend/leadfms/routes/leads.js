@@ -39,6 +39,11 @@ router.put("/config", adminOnly, wrap(async (req, res) => {
   const b = req.body || {}, applyToExisting = b.applyToExisting !== false;
   delete b.lastSync; delete b.applyToExisting; delete b.share; delete b.integrations; // the daily share has its own endpoint
   const prev = await S.getCfg(), next = { ...prev, ...b };
+  delete next.retryStatuses; delete next.retryHours; // retired: follow-ups are the retries
+  // working hours (24-hour clock): a real start and a LATER end, e.g. "09:30" to "19:00"
+  const tOk = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+  if (!tOk(next.workStart) || !tOk(next.workEnd)) throw fail("Working hours: choose a start and an end time");
+  if (next.workEnd <= next.workStart) throw fail(`Working hours: the end (${next.workEnd}) must be later than the start (${next.workStart}). For 7 in the evening choose 19:00.`);
   next.plan = S.cleanPlan(next.plan, "Lead follow-ups");
   next.attPlan = S.cleanPlan(next.attPlan, "Attendee follow-ups");
   next.assign = S.cleanAssign(next.assign);
@@ -194,14 +199,10 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   if (f.status === "Connected" || cfg.closeStatuses.includes(f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; });
   else {
     later.forEach((x) => { x.skipped = false; });
-    if (cfg.retryStatuses.includes(f.status) && nx && !nx.actual) { // AUTO-RETRY
-      const d = S.adj(new Date(Date.now() + cfg.retryHours * 36e5), cfg);
-      if (d < nx.planned) nx.planned = d;
-    }
   }
   l.markModified(set);
   await l.save();
-  if (b.status) await S.logAct(l, n, f, req.user.email, set);
+  if (b.status) await S.logAct(l, n, f, req.user.email, set, cfg);
   S.bustProgress();
   // AiSensy: the first time one of the lead's own calls is saved as "Connected", WhatsApp the welcome message
   const ai = W.aiCfg(cfg), tmr = W.tmrHandles(l, ai);

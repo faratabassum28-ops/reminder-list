@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { stamp24 } from "../utils/time24.js";
 import { useDebouncedValue } from "../hooks/useDebouncedValue.js";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api.js";
@@ -298,7 +299,7 @@ export default function Master() {
             ) : (
               <>
                 Showing the task from your notification: <strong>{data.rows[0].task?.taskName}</strong> ({data.rows[0].doer?.name}) —
-                {" "}{data.rows[0].actual ? `marked done on ${new Date(data.rows[0].actual).toLocaleString()}` : "not completed yet"}.
+                {" "}{data.rows[0].actual ? `marked done on ${stamp24(data.rows[0].actual, true)}` : "not completed yet"}.
               </>
             )}
           </span>
@@ -420,8 +421,8 @@ export default function Master() {
                     <td>{e.doer?.name}</td>
                     <td className="col-task truncate-cell" title={e.task?.taskName}>{e.task?.taskName}</td>
                     <td>{e.doer?.department}</td>
-                    <td>{new Date(e.planned).toLocaleString()}</td>
-                    <td>{e.actual ? new Date(e.actual).toLocaleString() : "-"}</td>
+                    <td>{stamp24(e.planned, true)}</td>
+                    <td>{e.actual ? stamp24(e.actual, true) : "-"}</td>
                     <td><span className={rowStatus(e).cls}>{rowStatus(e).label}</span></td>
                     <td>
                       {!e.actual && (

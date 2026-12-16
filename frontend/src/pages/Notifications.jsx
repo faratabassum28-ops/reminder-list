@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { stamp24 } from "../utils/time24.js";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
@@ -130,7 +131,7 @@ export default function Notifications() {
                 <strong>{n.doerName || n.doer?.name || "Someone"}</strong> marked <strong>{n.taskName || n.task?.taskName || "a task"}</strong> as done
               </div>
               <div className="notif-page-sub">
-                {n.doer?.department ? `${n.doer.department} · ` : ""}{new Date(n.createdAt).toLocaleString()} · {timeAgo(n.createdAt)}
+                {n.doer?.department ? `${n.doer.department} · ` : ""}{stamp24(n.createdAt, true)} · {timeAgo(n.createdAt)}
               </div>
             </div>
             <span className="notif-page-arrow" aria-hidden="true">View task →</span>

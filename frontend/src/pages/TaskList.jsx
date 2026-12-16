@@ -21,10 +21,10 @@ import { useDateFilter } from "../hooks/useDateFilter.js";
 import { QuickRangePills, DateRangeRow } from "../components/DateFilter.jsx";
 import { usePolling } from "../hooks/usePolling.js";
 
-// "HH:MM" (24h, IST) -> "11:00 AM"; blank = legacy default 11:00 AM.
+// "HH:MM" (24h, IST) -> "11:00"; blank = legacy default 09:00.
 function fmtTime(hhmm) {
   const [h, m] = /^\d{2}:\d{2}$/.test(hhmm || "") ? hhmm.split(":").map(Number) : [9, 0];
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 export default function TaskList() {

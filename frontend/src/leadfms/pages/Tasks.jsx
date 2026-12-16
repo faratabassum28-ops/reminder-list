@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { clock24, stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
@@ -24,7 +25,7 @@ const TickIco = () => <Ico d="M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-
 const stepLabel = (set, i) => dayTag(set) + (set === "fus" ? stepName(i) : stepName(i).toLowerCase());
 const BATCH = 10; // callers see a small, friendly batch at a time instead of a mountain
 const ADMIN_BATCH = 50;
-const clock = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
+const clock = (d) => clock24(d);
 const hello = (h) => (h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
 const real = (v) => v && !/^(n\/?a|na)$/i.test(v);
 const byPlanned = (a, b) => new Date(a.f.planned) - new Date(b.f.planned);

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { clock24, stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import { api } from "../api.js";
@@ -19,7 +20,7 @@ const PRESETS = [
   ["month", "This month", (t) => [t.slice(0, 8) + "01", t]],
 ];
 const LABEL = { excellent: "Excellent", good: "Good", fair: "Fair", poor: "Poor", none: "No tasks due" };
-const clock = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toLowerCase();
+const clock = (d) => clock24(d);
 
 // % change between two numbers, as a little ▲/▼ chip (nothing when there is no earlier period to compare with)
 const Delta = ({ now, before, pp }) => {

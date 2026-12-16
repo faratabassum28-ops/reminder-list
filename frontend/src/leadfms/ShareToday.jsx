@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { clock24, stamp24 } from "../utils/time24.js";
 import { api } from "./api.js";
 import { useLeads } from "./LeadsContext.jsx";
 import { Panel } from "./ui.jsx";
@@ -25,7 +26,7 @@ export default function ShareToday() {
   const working = st.people.filter((n) => !st.off.includes(n));
   const each = working.length ? Math.ceil(todays.length / working.length) : 0;
   const flip = (arr, n) => (arr.includes(n) ? arr.filter((x) => x !== n) : [...arr, n]);
-  const when = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true });
+  const when = (d) => clock24(d);
   const status = !st.auto ? "Automatic sharing is OFF — calls are only shared when you press “Share now”."
     : st.lastRun === st.today ? `Shared today${st.lastResult ? ` at ${when(st.lastResult.at)} — ${st.lastResult.moved} calls moved` : ""}. Next: tomorrow at ${st.time}.`
     : `Will share automatically today at ${st.time}.`;

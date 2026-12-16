@@ -20,7 +20,7 @@ export default function Settings() {
 }
 
 function Form({ cfg, load, sync, toast, leads, workshops }) {
-  const [c, setC] = useState(cfg), [st, setSt] = useState(cfg.statuses.join(", ")), [rs, setRs] = useState(cfg.retryStatuses.join(", ")), [cs, setCs] = useState(cfg.closeStatuses.join(", "));
+  const [c, setC] = useState(cfg), [st, setSt] = useState(cfg.statuses.join(", ")), [cs, setCs] = useState(cfg.closeStatuses.join(", "));
   const [saving, setSaving] = useState(false);
   const [log, setLog] = useState(null), [clearing, setClearing] = useState(false);
   const clearOld = async () => {
@@ -40,7 +40,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
   const addStep = (key) => setC({ ...c, [key]: [...c[key], { days: (+c[key][c[key].length - 1]?.days || 0) + 1, time: c[key][c[key].length - 1]?.time || "11:00" }] });
   const dropStep = (key) => setC({ ...c, [key]: c[key].slice(0, -1) });
   const grew = c.plan.length !== cfg.plan.length || c.attPlan.length !== cfg.attPlan.length || JSON.stringify([c.workshops, c.wsDefault]) !== JSON.stringify([cfg.workshops, cfg.wsDefault]);
-  const full = () => ({ ...c, statuses: csv(st), retryStatuses: csv(rs), closeStatuses: csv(cs), applyToExisting: toAll });
+  const full = () => ({ ...c, statuses: csv(st), closeStatuses: csv(cs), applyToExisting: toAll });
   const save = async (after) => {
     setSaving(true);
     try {
@@ -112,6 +112,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
         <div className="ld-row" style={{ marginTop: 10 }}>Working hours
           <TimeField24 value={c.workStart} onChange={(v) => setC({ ...c, workStart: v })} label="Work start" /> to
           <TimeField24 value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
+        <p className="ld-small" style={{ marginTop: 6 }}>24-hour clock, India time (default 09:30 – 19:00). A call is due inside these hours and turns <b>overdue</b> once its time (plus 30 minutes) has passed — or when the day closes with it still not done.</p>
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
       </Panel>
 
@@ -120,8 +121,6 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       </Panel>
 
       <Panel title="⚡ Automations">
-        <Field label="Auto-retry: statuses that pull the next follow-up forward"><input className="ld-input" value={rs} onChange={(e) => setRs(e.target.value)} /></Field>
-        <Field label="…retry after (hours)"><input className="ld-input ld-narrow" type="number" min="1" value={c.retryHours} onChange={(e) => setC({ ...c, retryHours: +e.target.value })} /></Field>
         <Field label="Auto-close: statuses that cancel the remaining follow-ups (Connected always does, for that follow-up track)"><input className="ld-input" value={cs} onChange={(e) => setCs(e.target.value)} /></Field>
         <Field label="Escalate to admin when a follow-up is overdue by (hours)"><input className="ld-input ld-narrow" type="number" min="1" value={c.escalateHours} onChange={(e) => setC({ ...c, escalateHours: +e.target.value })} /></Field>
         <Field label="WhatsApp message template" hint="Use {name} and {caller}."><input className="ld-input" value={c.waTemplate} onChange={(e) => setC({ ...c, waTemplate: e.target.value })} /></Field>
@@ -142,7 +141,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
             <tbody>
               {(log || []).map((r) => (
                 <tr key={r._id}>
-                  <td>{new Date(r.at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true })}</td>
+                  <td>{new Date(r.at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" })}</td>
                   <td><b>{r.by || "—"}</b>{r.byEmail && <div className="ld-small">{r.byEmail}</div>}</td>
                   <td>{r.trigger === "manual" ? "Manual" : "Automatic"}</td>
                   <td><b>{r.added ?? 0}</b></td>
@@ -457,7 +456,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <input className="ld-input" value={tmr.dateText ?? "12th & 13th December (Saturday & Sunday)"} onChange={(e) => setTmr({ dateText: e.target.value })} />
       </Field>
       <Field label="Time — template variable {{4}}">
-        <input className="ld-input" value={tmr.timeText ?? "10 AM to 6 PM"} onChange={(e) => setTmr({ timeText: e.target.value })} />
+        <input className="ld-input" value={tmr.timeText ?? "10:00 to 18:00"} onChange={(e) => setTmr({ timeText: e.target.value })} />
       </Field>
       <Field label="Community link — template variable {{5}}" hint="Must start with https://">
         <input className="ld-input" value={tmr.communityLink ?? "https://chat.whatsapp.com/GjMMd3sUZvtArwCUuXMOFi"} onChange={(e) => setTmr({ communityLink: e.target.value })} />

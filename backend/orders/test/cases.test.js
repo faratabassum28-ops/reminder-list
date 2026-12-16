@@ -39,8 +39,8 @@ test('NDR: customer still wants it -> the case goes to FU2 and stays open, from 
   for (const step of [1, 2, 3]) {
     const r = C.ndrAction(open({ step }), 'wants', 'call after 6pm', who, cfg, t0);
     assert.equal(r.set.step, 2); assert.equal(r.set.status, undefined); assert.equal(r.set.resolution, undefined);
-    // from FU1 the next call is the following day at 9 AM IST; from FU2 / FU3 the usual FU2 gap applies
-    assert.equal(r.set.dueAt.getTime(), step === 1 ? new Date('2026-10-19T03:30:00Z').getTime() : t0.getTime() + 4 * 3600e3);
+    // from FU1 the next call is the following day at 09:30 IST; from FU2 / FU3 the usual FU2 gap applies
+    assert.equal(r.set.dueAt.getTime(), step === 1 ? new Date('2026-10-19T04:00:00Z').getTime() : t0.getTime() + 4 * 3600e3);
     assert.equal(r.set.wants.count, 1); assert.equal(r.set.wants.note, 'call after 6pm');
     assert.match(r.entries[0].label, /Added to FU2/);
   }
@@ -140,7 +140,7 @@ test('NDR: \"wants\" on FU1 is due the next day, also when marked late in the ev
   const evening = new Date('2026-10-18T15:30:00Z'); // 9:00 PM IST on the 18th
   const r = C.ndrAction(open(), 'wants', '', who, undefined, evening);
   assert.equal(r.set.step, 2);
-  assert.equal(r.set.dueAt.getTime(), new Date('2026-10-19T03:30:00Z').getTime()); // 9:00 AM IST on the 19th
+  assert.equal(r.set.dueAt.getTime(), new Date('2026-10-19T04:00:00Z').getTime()); // 09:30 IST on the 19th
   assert.match(r.entries[0].label, /Added to FU2 for the next day/);
 });
 
@@ -153,13 +153,13 @@ test('NDR: no answer on FU1 prepares the WhatsApp draft; FU2 and FU3 do not', ()
   assert.equal(text, 'Hello Dear, this is MySoulSchool. Our delivery partner tried to deliver your order #2476, but you were unavailable at the time of delivery. Kindly let us know a convenient time for delivery. Thank you!');
 });
 
-test('NDR: a follow-up that would fall due after 7 PM waits for 9 AM the next day', () => {
+test('NDR: a follow-up that would fall due after 19:00 waits for 09:30 the next day', () => {
   const cfg = { ndrHours: [0, 4, 24] };
   const at4pm = new Date('2026-10-18T10:30:00Z'); // 4:00 PM IST; +4 h = 8:00 PM IST
   const r = C.ndrAction(open(), 'dnp', '', who, cfg, at4pm);
-  assert.equal(r.set.dueAt.getTime(), new Date('2026-10-19T03:30:00Z').getTime());
+  assert.equal(r.set.dueAt.getTime(), new Date('2026-10-19T04:00:00Z').getTime());
   const raisedAt8pm = new Date('2026-10-18T14:30:00Z'); // 8:00 PM IST
-  assert.equal(C.ndrFirstDue(raisedAt8pm, cfg).getTime(), new Date('2026-10-19T03:30:00Z').getTime());
+  assert.equal(C.ndrFirstDue(raisedAt8pm, cfg).getTime(), new Date('2026-10-19T04:00:00Z').getTime());
   const raisedAt2pm = new Date('2026-10-18T08:30:00Z');
   assert.equal(C.ndrFirstDue(raisedAt2pm, cfg).getTime(), raisedAt2pm.getTime());
 });

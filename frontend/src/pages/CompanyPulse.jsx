@@ -114,7 +114,7 @@ export default function CompanyPulse({ onOpen }) {
   const pick = (k) => { sessionStorage.setItem("cp-range", k); setRange(k); };
   const c = data && data.company;
   const tone = c ? toneOf(c.grade) : "none";
-  const updated = data ? new Date(data.generatedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+  const updated = data ? new Date(data.generatedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", hour12: false }) : "";
   const total = c ? c.counts.excellent + c.counts.good + c.counts.fair + c.counts.poor : 0;
 
   return (

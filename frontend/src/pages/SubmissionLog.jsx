@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { stamp24 } from "../utils/time24.js";
 import { api, API_BASE } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import TableSkeleton from "../components/TableSkeleton.jsx";
@@ -113,7 +114,7 @@ export default function SubmissionLog() {
                 <tr key={r._id}>
                   <td>{(data.page - 1) * limit + i + 1}</td>
                   <td>{r.taskId}</td>
-                  <td>{new Date(r.timestamp).toLocaleString()}</td>
+                  <td>{stamp24(r.timestamp, true)}</td>
                   <td>{r.name || <span className="muted">—</span>}</td>
                   <td className="col-task truncate-cell" title={r.task || ""}>{r.task || <span className="muted">—</span>}</td>
                 </tr>

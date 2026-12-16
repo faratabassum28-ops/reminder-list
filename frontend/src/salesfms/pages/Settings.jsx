@@ -5,7 +5,7 @@ import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
 import { fmt } from "../leadUtils.js";
 import { Panel } from "../ui.jsx";
-import TimeField, { clock12 } from "../TimeField.jsx";
+import TimeField, { clock24 } from "../TimeField.jsx";
 
 const MAX_FU = 10;
 const csv = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -20,7 +20,7 @@ export default function Settings() {
 }
 
 function Form({ cfg, load, sync, toast, leads, workshops }) {
-  const [c, setC] = useState(cfg), [st, setSt] = useState(cfg.statuses.join(", ")), [rs, setRs] = useState(cfg.retryStatuses.join(", ")), [cs, setCs] = useState(cfg.closeStatuses.join(", "));
+  const [c, setC] = useState(cfg), [st, setSt] = useState(cfg.statuses.join(", ")), [cs, setCs] = useState(cfg.closeStatuses.join(", "));
   const [saving, setSaving] = useState(false);
   const [log, setLog] = useState(null), [clearing, setClearing] = useState(false);
   const clearOld = async () => {
@@ -43,9 +43,9 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
   const hoursBad = !(c.workStart && c.workEnd && c.workEnd > c.workStart);
   const [aliasText, setAliasText] = useState(Object.entries(cfg.closerAliases || {}).map(([a, b]) => `${a} = ${b}`).join("\n"));
   const aliases = () => Object.fromEntries(aliasText.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter(([a, b]) => a && b));
-  const full = () => ({ ...c, closerAliases: aliases(), statuses: csv(st), retryStatuses: csv(rs), closeStatuses: csv(cs), applyToExisting: toAll });
+  const full = () => ({ ...c, closerAliases: aliases(), statuses: csv(st), closeStatuses: csv(cs), applyToExisting: toAll });
   const save = async (after) => {
-    if (hoursBad) { toast("Working hours: the end must be later than the start (for 7 in the evening choose 7:00 PM)", "bad"); return; }
+    if (hoursBad) { toast("Working hours: the end must be later than the start (for 7 in the evening choose 19:00)", "bad"); return; }
     setSaving(true);
     try {
       const r = await api.ldSaveConfig(full()); await load();
@@ -116,8 +116,8 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
           <TimeField value={c.workStart} onChange={(v) => setC({ ...c, workStart: v })} label="Work start" /> <span>to</span>
           <TimeField value={c.workEnd} onChange={(v) => setC({ ...c, workEnd: v })} label="Work end" /></div>
         {hoursBad
-          ? <div className="ld-callout bad" role="alert">The day must END after it starts. Now it reads <b>{clock12(c.workStart)} → {clock12(c.workEnd)}</b> — for 7 in the evening choose <b>7:00 PM</b>. Until this is fixed the app uses 10:00 AM → 7:00 PM.</div>
-          : <div className="ld-callout good">Calls are due between <b>{clock12(c.workStart)}</b> and <b>{clock12(c.workEnd)}</b>{c.skipSunday ? ", Monday to Saturday" : ""} (India time). A call planned outside these hours (e.g. a lead that arrives at 6:03 AM) is <b>due when the day opens</b>, so a call made at {clock12(c.workStart)} is on time — never marked overdue.</div>}
+          ? <div className="ld-callout bad" role="alert">The day must END after it starts. Now it reads <b>{clock24(c.workStart)} → {clock24(c.workEnd)}</b> — for 7 in the evening choose <b>19:00</b>. Until this is fixed the app uses 09:30 → 19:00.</div>
+          : <div className="ld-callout good">Calls are due between <b>{clock24(c.workStart)}</b> and <b>{clock24(c.workEnd)}</b>{c.skipSunday ? ", Monday to Saturday" : ""} (India time). A call planned outside these hours (e.g. a lead that arrives at 6:03 AM) is <b>due when the day opens</b>, so a call made at {clock24(c.workStart)} is on time. A call becomes <b>overdue</b> only when its due time (plus 30 minutes) has passed and it is still not done — and anything still open when the day closes at {clock24(c.workEnd)} shows as overdue.</div>}
         <Check checked={c.skipSunday} onChange={(v) => setC({ ...c, skipSunday: v })}>Skip Sundays</Check>
       </Panel>
 
@@ -131,8 +131,6 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       </Panel>
 
       <Panel title="⚡ Automations">
-        <Field label="Auto-retry: statuses that pull the next follow-up forward"><input className="ld-input" value={rs} onChange={(e) => setRs(e.target.value)} /></Field>
-        <Field label="…retry after (hours)"><input className="ld-input ld-narrow" type="number" min="1" value={c.retryHours} onChange={(e) => setC({ ...c, retryHours: +e.target.value })} /></Field>
         <Field label="Auto-close: statuses that cancel the remaining follow-ups (Already enrolled, Not interested and Wrong number always do, for that follow-up track)"><input className="ld-input" value={cs} onChange={(e) => setCs(e.target.value)} /></Field>
         <Field label="Escalate to admin when a follow-up is overdue by (hours)"><input className="ld-input ld-narrow" type="number" min="1" value={c.escalateHours} onChange={(e) => setC({ ...c, escalateHours: +e.target.value })} /></Field>
         <Field label="WhatsApp message template" hint="Use {name} and {caller}."><input className="ld-input" value={c.waTemplate} onChange={(e) => setC({ ...c, waTemplate: e.target.value })} /></Field>
@@ -153,7 +151,7 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
             <tbody>
               {(log || []).map((r) => (
                 <tr key={r._id}>
-                  <td>{new Date(r.at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true })}</td>
+                  <td>{new Date(r.at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" })}</td>
                   <td><b>{r.by || "—"}</b>{r.byEmail && <div className="ld-small">{r.byEmail}</div>}</td>
                   <td>{r.trigger === "manual" ? "Manual" : "Automatic"}</td>
                   <td><b>{r.added ?? 0}</b></td>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { stamp24 } from "../../../utils/time24.js";
 import { Link } from 'react-router-dom';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
@@ -29,14 +30,14 @@ const COLS = [
   { key: 'packed', label: 'stepPacked', num: 3, sub: 'Pack the box, press DONE', hint: (L, pl) => `${pl === 'Shiprocket' ? 'Press Fetch manifest to read the manifests from Shiprocket. ' : ''}Orders are grouped by manifest. Pack every box of a manifest, then press ${L('btnDone')} once on that manifest, or tick several manifests (filter by date or delivery partner first) and pack them together. Any number of orders can be packed. No photo is needed.` },
   { key: 'handover', label: 'stepHandover', num: 4, sub: 'Hand the manifest to the courier', hint: () => 'Each card is one manifest. Filter by date or delivery partner, tick the manifests the courier is taking, press Handover selected and upload one or more images of the manifest(s). Every order on them is handed over together.' },
 ];
-const hm = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const hm = (t) => { const [h, m] = t.split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const whenLabel = (conf) => (conf.dayOffset === 0 ? `Working day ${hm(conf.dueTime)}` : `${conf.dayOffset} working day${conf.dayOffset === 1 ? '' : 's'} later, ${hm(conf.dueTime)}`);
 
-// "Due Mon 12:00 PM · in 2h 10m" / "Overdue 1h 05m"
+// "Due Mon 12:00 · in 2h 10m" / "Overdue 1h 05m"
 function Due({ dueAt, now, offset }) {
   if (!dueAt) return null;
   const ms = new Date(dueAt).getTime() - (now + offset);
-  const when = new Date(dueAt).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+  const when = new Date(dueAt).toLocaleString('en-IN', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23', timeZone: 'Asia/Kolkata' });
   if (ms >= 0) return <span className="sd-due wait" title={`Due ${fmtWhen(dueAt)}`}>{when} · in {duration(ms)}</span>;
   return <span className="sd-due late" title={`Was due ${fmtWhen(dueAt)}`}>Overdue {duration(-ms)}</span>;
 }
@@ -63,7 +64,7 @@ const AWB_CHIPS = [['', 'All'], ['ready', '✓ AWB ready'], ['noawb', '⏳ No AW
 // What is going on with an order that has no AWB yet, in plain words, with the next thing to do. "Type AWB" is always there: when the service has none, the team types it.
 function ShipLine({ o, prov, canAct, busy, fetching, onFetch, onCancel, onSwitch, onType }) {
   const c = o.dq.shipCheck; const pl = providerLabel(prov || 'shipway'); const other = otherService(prov || 'shipway');
-  const when = c && c.at ? <small className="ship-when" title={new Date(c.at).toLocaleString()}>checked {agoLabel(c.at)}</small> : null;
+  const when = c && c.at ? <small className="ship-when" title={stamp24(c.at, true)}>checked {agoLabel(c.at)}</small> : null;
   const fetchBtn = canAct && <button className="btn ghost ship-act" disabled={busy || fetching} onClick={() => onFetch(o)}>{fetching ? 'Fetching…' : '↻ Fetch AWB'}</button>;
   const typeBtn = canAct && onType && <button className="btn good ship-act" disabled={busy || fetching} onClick={() => onType(o)}>✎ Type AWB</button>;
   if (fetching) return <div className="ship-line wait"><span><span className="dq-spin" aria-hidden="true" /> <b>Fetching the AWB from {pl}…</b></span></div>;

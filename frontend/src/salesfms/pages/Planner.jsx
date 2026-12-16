@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { clock24, stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
@@ -6,7 +7,7 @@ import { useLeads } from "../LeadsContext.jsx";
 import { Stats, TrafficLegend } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import { delay, dueAt, planLen, stageWho, tone, until, wa, waText, workHours } from "../leadUtils.js";
-import { clock12 } from "../TimeField.jsx";
+import { clock24 as clock12 } from "../TimeField.jsx";
 
 // ---------------------------------------------------------------------------
 // CALL PLANNER — "what is coming, and when?"
@@ -18,7 +19,7 @@ const IST = 330 * 60000;
 const key = (d) => new Date(+new Date(d) + IST).toISOString().slice(0, 10);
 const addDays = (k, n) => new Date(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10) + n)).toISOString().slice(0, 10);
 const dow = (k) => new Date(k + "T00:00:00Z").getUTCDay(); // 0 = Sunday
-const clock = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toLowerCase();
+const clock = (d) => clock24(d);
 const dayName = (k, today) => (k === today ? "Today" : k === addDays(today, 1) ? "Tomorrow" : new Date(k + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }));
 const real = (v) => v && !/^(n\/?a|na)$/i.test(v);
 

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { clock24, stamp24 } from "../../utils/time24.js";
 import PageHeader from "../../components/PageHeader.jsx";
 import PageLoader from "../../components/PageLoader.jsx";
 import { api } from "../api.js";
@@ -19,7 +20,7 @@ const PRESETS = [
   ["month", "This month", (t) => [t.slice(0, 8) + "01", t]],
 ];
 const LABEL = { excellent: "Excellent", good: "Good", fair: "Fair", poor: "Poor", none: "No tasks due" };
-const clock = (d) => new Date(d).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toLowerCase();
+const clock = (d) => clock24(d);
 
 // % change between two numbers, as a little ▲/▼ chip (nothing when there is no earlier period to compare with)
 const Delta = ({ now, before, pp }) => {
@@ -112,7 +113,7 @@ export default function Performance() {
 
           <details className="pf-how">
             <summary>How is the score worked out?</summary>
-            <p>Each call has a deadline: its planned time (Tarot Mastery Retreat calls: Wednesday 6 PM){d.graceMin ? `, with ${d.graceMin} minutes of grace` : ""}.</p>
+            <p>Each call has a deadline: its planned time inside working hours (09:30 – 19:00) (Tarot Mastery Retreat calls: Wednesday 18:00){d.graceMin ? `, with ${d.graceMin} minutes of grace` : ""}.</p>
             <ul>
               <li><b>Done on time</b> — finished by the deadline. <b>Done late</b> — finished after it.</li>
               <li><b>Missed</b> — the deadline has passed and the call is still not done. <b>Still to do</b> — the deadline has not come yet.</li>

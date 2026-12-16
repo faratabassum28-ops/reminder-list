@@ -82,7 +82,7 @@ function TaskModal({ code, initial, doers, takenIds, nextId, onClose, onSave }) 
               <span className="muted">day{Number(days) === 1 ? "" : "s"} {mode === "before" ? "before" : "after"}</span>
             </div>
           )}
-          <div className="wst-preview"><span className="wsf-tl">{timeline}</span> Due {timelineWords(timeline)}{time ? ` at ${fmtTime12(time)} IST` : " by 11:59 PM IST"}</div>
+          <div className="wst-preview"><span className="wsf-tl">{timeline}</span> Due {timelineWords(timeline)}{time ? ` at ${fmtTime12(time)} IST` : " by 23:59 IST"}</div>
         </div>
 
         <div className="wst-row">
@@ -337,7 +337,7 @@ export default function WsTemplates() {
                               </div>
                             </td>
                             <td><span className="ws-timeline">{r.timeline}</span></td>
-                            <td className="ws-nowrap">{r.time ? fmtTime12(r.time) : <span className="muted">11:59 PM</span>}</td>
+                            <td className="ws-nowrap">{r.time ? fmtTime12(r.time) : <span className="muted">23:59</span>}</td>
                             <td>
                               {ownerLabel ? (
                                 <span className="ws-owner">

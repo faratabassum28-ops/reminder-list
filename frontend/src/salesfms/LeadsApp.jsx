@@ -11,7 +11,7 @@ import RouteBoundary from "../components/RouteBoundary.jsx";
 import { LeadsProvider, useLeads } from "./LeadsContext.jsx";
 import ShortcutsHelp from "./ShortcutsHelp.jsx";
 import { useSlashToFocusSearch } from "../hooks/useSlashToFocusSearch.js";
-import { dueAt, isDueToday, tasksOf } from "./leadUtils.js";
+import { dueAt, isDueToday, isOver, tasksOf } from "./leadUtils.js";
 import "./leads.css";
 import "./sales-theme.css";
 import "./planner.css";
@@ -81,7 +81,7 @@ function Shell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggleCollapsed = () => setCollapsed((v) => { localStorage.setItem("ld-sidebar-collapsed", v ? "0" : "1"); return !v; });
 
-  const overdue = tasksOf(leads, who, cfg, now).filter((t) => dueAt(t.f) < now).length;
+  const overdue = tasksOf(leads, who, cfg, now).filter((t) => isOver(t.f, now)).length;
   const eod = new Date(now); eod.setHours(23, 59, 59, 999);
   const pending = tasksOf(leads, who, cfg, now).filter((t) => dueAt(t.f) <= eod);
   const todayCount = pending.filter(isDueToday).length, followCount = pending.length - todayCount;

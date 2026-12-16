@@ -157,8 +157,8 @@ test('stepCounts: how many orders sit in each step, and how many are past their 
   assert.deepEqual(c.overdueBy, { slip: 1, manifest: 0, packed: 1, handover: 0 });
 });
 
-test('timeLabel shows a 12-hour clock', () => {
-  assert.equal(P.timeLabel('12:00'), '12:00 PM'); assert.equal(P.timeLabel('18:00'), '6:00 PM'); assert.equal(P.timeLabel('00:30'), '12:30 AM'); assert.equal(P.timeLabel('09:05'), '9:05 AM');
+test('timeLabel shows a 24-hour clock', () => {
+  assert.equal(P.timeLabel('12:00'), '12:00'); assert.equal(P.timeLabel('18:00'), '18:00'); assert.equal(P.timeLabel('00:30'), '00:30'); assert.equal(P.timeLabel('09:05'), '09:05');
 });
 
 // ------------------------------------------------------------ several photos
@@ -296,9 +296,9 @@ test('an order at Pack Orders that is on no manifest goes back to Schedule picku
   assert.equal(P.stepOf(n), 'manifest'); assert.equal(P.awbOf(n).awb, 'SR1234567'); // its AWB is kept
 });
 
-test('a step that starts after 6 PM is due the next working day, so it is never overdue next morning', () => {
+test('a step that starts after 19:00 is due the next working day, so it is never overdue next morning', () => {
   const conf = { ...P.DEFAULT_DISPATCH_CONFIG, stages: { ...P.DEFAULT_DISPATCH_CONFIG.stages, handover: { dueTime: '21:00', dayOffset: 0, requirePhoto: true } } };
-  const due = P.dueFor(ist('2026-10-19T18:30:00'), conf.stages.handover, conf); // Monday 6:30 PM, step cut-off 9 PM
+  const due = P.dueFor(ist('2026-10-19T19:30:00'), conf.stages.handover, conf); // Monday 19:30, step cut-off 21:00
   assert.equal(due.getTime(), ist('2026-10-20T21:00:00').getTime());
 });
 

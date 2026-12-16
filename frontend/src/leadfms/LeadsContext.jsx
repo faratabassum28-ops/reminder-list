@@ -5,7 +5,7 @@ import { useToast } from "../components/Toast.jsx";
 import { usePolling } from "../hooks/usePolling.js";
 import { UpdateModal } from "./ui.jsx";
 import LeadDrawer from "./LeadDrawer.jsx";
-import { NO_WS, regsOf } from "./leadUtils.js";
+import { NO_WS, regsOf, setWork } from "./leadUtils.js";
 
 const Ctx = createContext(null);
 export const useLeads = () => useContext(Ctx);
@@ -29,6 +29,7 @@ export function LeadsProvider({ children }) {
   const load = useCallback(async () => {
     const [l, c] = await Promise.all([api.ldLeads(), api.ldConfig()]);
     setLeads(l);
+    setWork(c); // working hours -> every page judges "on time / overdue" the same way
     setCfg(c);
     if (admin) api.ldCallers().then(setCallers).catch(() => {});
   }, [admin]);

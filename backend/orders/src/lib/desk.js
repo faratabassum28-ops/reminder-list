@@ -200,7 +200,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
     const shared = input.whatsappShared;
     if (shared !== true && shared !== false && shared !== 'yes' && shared !== 'no') throw httpErr(400, 'Say whether the WhatsApp message was shared: Yes or No');
     const wa = shared === true || shared === 'yes';
-    if (doc.dueAt && now.getTime() + DUE_GRACE_MS < new Date(doc.dueAt).getTime()) throw httpErr(409, `${shown} is not due yet. It opens at ${new Date(doc.dueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}.`);
+    if (doc.dueAt && now.getTime() + DUE_GRACE_MS < new Date(doc.dueAt).getTime()) throw httpErr(409, `${shown} is not due yet. It opens at ${new Date(doc.dueAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, hourCycle: 'h23', timeZone: 'Asia/Kolkata' })}.`);
     const entry = { ...base, action: 'dnp', whatsappShared: wa, label: `${shown}: did not pick up · WhatsApp ${wa ? 'shared' : 'not shared'}` };
     const bumped = { lastDnpAt: now, dnpCount: (doc.dnpCount || 0) + 1 };
     if (doc.stage === 'confirm' && doc.fuNo < MAX_FU) {

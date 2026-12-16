@@ -1,7 +1,7 @@
 // Shared helpers for the Lead FMS app (formatting, follow-up state, task lists, CSV).
 
 export const fmt = (d) =>
-  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" }) : "—";
 
 // "3h 20m" / "2d 4h"
 export const hm = (ms) => {
@@ -13,18 +13,18 @@ export const hm = (ms) => {
 // WHEN A CALL IS REALLY DUE.
 // A lead that arrives at 06:03 is planned for 06:03, but nobody works then — the call is due when the working day opens.
 // So "due" = the planned time pulled into Settings → Working hours (India time, Sundays skipped), plus a short grace
-// (same 30 minutes the server's scorecard uses). A call made at 09:53 for a call due at 10:00 is ON TIME — never "3h 49m late".
+// (same 30 minutes the server's scorecard uses). A call made at 09:20 for a call due at 09:30 is ON TIME — never "3h 49m late".
 // A time the caller chose themselves (Call Later = fixed) is exact and never moved.
 // ---------------------------------------------------------------------------
 export const GRACE_MIN = 30;
 const IST_MS = 330 * 60000;
-let WORK = { workStart: "10:00", workEnd: "19:00", skipSunday: true };
+let WORK = { workStart: "09:30", workEnd: "19:00", skipSunday: true }; // working day 09:30 – 19:00 (24-hour clock)
 const okT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
 const tmin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
 // called once from LeadsContext whenever Settings load, so every page uses the same working hours
 export const setWork = (cfg) => {
   const okH = okT(cfg?.workStart) && okT(cfg?.workEnd) && tmin(cfg.workEnd) > tmin(cfg.workStart); // a broken window (end before start) is ignored, exactly like the server
-  WORK = { workStart: okH ? cfg.workStart : "10:00", workEnd: okH ? cfg.workEnd : "19:00", skipSunday: cfg?.skipSunday !== false };
+  WORK = { workStart: okH ? cfg.workStart : "09:30", workEnd: okH ? cfg.workEnd : "19:00", skipSunday: cfg?.skipSunday !== false };
 };
 export const workHours = () => WORK;
 function intoHours(d) {
@@ -37,15 +37,24 @@ function intoHours(d) {
 export const dueAt = (f) => (!f?.planned ? null : f.fixed ? new Date(f.planned) : intoHours(new Date(f.planned)));
 const graceMs = GRACE_MIN * 60000;
 
+// THE ONE overdue rule (same as the server): not done, and its due time (inside 09:30 – 19:00) + grace has passed. Never before its time.
+// ...but never later than the closing time of that working day (19:00): whatever is still open when the day ends shows as overdue.
+export function overdueAfter(due) {
+  const l = new Date(+due + IST_MS), [eh, em] = WORK.workEnd.split(":").map(Number);
+  l.setUTCHours(eh, em, 0, 0);
+  return Math.min(+due + graceMs, Math.max(+due, +l - IST_MS));
+}
+export const isOver = (f, now = new Date()) => !!f && !f.actual && !f.skipped && !!f.planned && overdueAfter(dueAt(f)) < +now;
+
 // how late a follow-up is (still running if not done yet). Nothing is "late" until the grace after its due time has passed.
 export const delay = (f, now) => {
   if (f.skipped || !f.planned) return "";
   const ms = (f.actual ? new Date(f.actual) : now) - dueAt(f);
-  return ms > graceMs ? hm(ms) : "";
+  return (f.actual ? ms > graceMs : overdueAfter(dueAt(f)) < +now) ? hm(Math.max(ms, 0)) : "";
 };
 
 // skip = auto-closed, done, over = overdue, wait = upcoming
-export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : dueAt(f) && +dueAt(f) + graceMs < now ? "over" : "wait");
+export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : dueAt(f) && overdueAfter(dueAt(f)) < now ? "over" : "wait");
 export const LBL = { skip: "Auto-closed", done: "Done", over: "Overdue", wait: "Upcoming" };
 
 // ---- traffic light: what a caller needs to see at a glance ----
@@ -64,11 +73,11 @@ export function tone(f, now = new Date()) {
   const due = dueAt(f);
   if (f.actual) return !due || new Date(f.actual) <= +due + graceMs ? "green" : "red";
   if (!due) return "grey";
-  if (+due + graceMs < now) return "red";
+  if (overdueAfter(due) < +now) return "red";
   const eod = new Date(now); eod.setHours(23, 59, 59, 999);
   return due <= eod ? "yellow" : "green";
 }
-// "in 12 min" / "in 3 h" / "tomorrow 11:00 am"
+// "in 12 min" / "in 3 h" / "tomorrow 11:00"
 export const until = (d, now = new Date()) => {
   const ms = new Date(d) - now, m = Math.round(Math.abs(ms) / 6e4);
   const t = m < 1 ? "now" : m < 60 ? m + " min" : m < 1440 ? Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " m" : "") : Math.floor(m / 1440) + " d";

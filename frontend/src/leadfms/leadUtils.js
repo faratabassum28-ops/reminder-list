@@ -1,7 +1,7 @@
 // Shared helpers for the Lead FMS app (formatting, follow-up state, task lists, CSV).
 
 export const fmt = (d) =>
-  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+  d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" }) : "—";
 
 // "3h 20m" / "2d 4h"
 export const hm = (ms) => {
@@ -9,20 +9,49 @@ export const hm = (ms) => {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${Math.floor((ms % 36e5) / 6e4)}m`;
 };
 
-// The time a call must be done by: its planned time, or the later deadline the server put on it (Tarot Mastery Retreat
-// calls are not overdue until Wednesday 6 PM). Everything "overdue / late / delayed" is measured from this, not from `planned`.
-export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : p; };
+// ---------------------------------------------------------------------------
+// WHEN A CALL IS REALLY DUE. Working day = Settings -> Working hours (default 09:30 – 19:00, 24-hour clock, India time).
+// A call planned outside those hours (a lead that arrives at 06:03) is due when the day opens, never before. The retreat
+// deadline (`dueBy`, Tarot Mastery Retreat) wins when it is later. A call is OVERDUE only after its due time + grace has
+// passed (never before its time) — and whatever is still open when the day closes (19:00) shows as overdue.
+// ---------------------------------------------------------------------------
+export const GRACE_MIN = 30;
+const IST_MS = 330 * 60000, graceMs = GRACE_MIN * 60000;
+let WORK = { workStart: "09:30", workEnd: "19:00", skipSunday: true };
+const okT = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ""));
+const tmin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
+// called once from LeadsContext whenever Settings load, so every page uses the same working hours (a broken window is ignored, like the server)
+export const setWork = (cfg) => {
+  const okH = okT(cfg?.workStart) && okT(cfg?.workEnd) && tmin(cfg.workEnd) > tmin(cfg.workStart);
+  WORK = { workStart: okH ? cfg.workStart : "09:30", workEnd: okH ? cfg.workEnd : "19:00", skipSunday: cfg?.skipSunday !== false };
+};
+export const workHours = () => WORK;
+function intoHours(d) {
+  const l = new Date(+d + IST_MS), [sh, sm] = WORK.workStart.split(":").map(Number), [eh, em] = WORK.workEnd.split(":").map(Number), m = l.getUTCHours() * 60 + l.getUTCMinutes();
+  if (m > eh * 60 + em) { l.setUTCDate(l.getUTCDate() + 1); l.setUTCHours(sh, sm, 0, 0); }
+  else if (m < sh * 60 + sm) l.setUTCHours(sh, sm, 0, 0);
+  if (WORK.skipSunday && l.getUTCDay() === 0) l.setUTCDate(l.getUTCDate() + 1);
+  return new Date(+l - IST_MS);
+}
+export const dueOf = (f) => { const p = new Date(f.planned); return f.dueBy && new Date(f.dueBy) > p ? new Date(f.dueBy) : f.fixed ? p : intoHours(p); };
 export const hasWindow = (f) => !!f.dueBy && new Date(f.dueBy) > new Date(f.planned);
+// the moment a pending call turns overdue: due + grace, but never later than the closing time of that working day
+export function overdueAfter(due) {
+  const l = new Date(+due + IST_MS), [eh, em] = WORK.workEnd.split(":").map(Number);
+  l.setUTCHours(eh, em, 0, 0);
+  return Math.min(+due + graceMs, Math.max(+due, +l - IST_MS));
+}
+export const isOver = (f, now = new Date()) => !!f && !f.actual && !f.skipped && !!f.planned && overdueAfter(dueOf(f)) < +now;
 
 // how late a follow-up is (still running if not done yet)
 export const delay = (f, now) => {
-  if (f.skipped) return "";
+  if (f.skipped || !f.planned) return "";
   const ms = (f.actual ? new Date(f.actual) : now) - dueOf(f);
-  return ms > 0 ? hm(ms) : "";
+  return (f.actual ? ms > graceMs : overdueAfter(dueOf(f)) < +now) ? hm(Math.max(ms, 0)) : "";
 };
 
 // skip = auto-closed, done, over = overdue, wait = upcoming
-export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : dueOf(f) < now ? "over" : "wait");
+export const state = (f, now) => (f.skipped ? "skip" : f.actual ? "done" : overdueAfter(dueOf(f)) < now ? "over" : "wait");
 export const LBL = { skip: "Auto-closed", done: "Done", over: "Overdue", wait: "Upcoming" };
 
 // the three follow-up tracks every lead can have
