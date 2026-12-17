@@ -5,22 +5,43 @@ import { useToast } from "./Toast.jsx";
 // Same fields as the "Help-Slip" form: Submitted By, Department, Raised To, Query,
 // 1st / 2nd / 3rd Best Solution (+ optional PC Accountable and Planned Date/Time of Resolution).
 
-// Match a typed name to a person: exact full name, else a unique first name.
-// Returns { match } on success or { error } when nothing/too many match.
-function resolveName(list, text, label) {
-  const typed = text.trim().toLowerCase();
-  const full = (d) => d.name.trim().toLowerCase();
-  const exact = list.filter((d) => full(d) === typed);
-  if (exact.length === 1) return { match: exact[0] };
-  const partial = list.filter((d) => full(d).split(/\s+/)[0] === typed);
-  if (exact.length === 0 && partial.length === 1) return { match: partial[0] };
-  if (exact.length > 1 || partial.length > 1) return { error: `More than one person matches "${text.trim()}" in ${label} — type the full name` };
-  return { error: `No person named "${text.trim()}" found in ${label}` };
+// Names that are always offered, even if they are not in the Doer List.
+const ALWAYS_RAISED_TO = ["Mehakleen", "Nitin"];
+const ALWAYS_PC = ["Dolly"];
+const OTHER = "__other__";
+
+// The list plus any "always" name that isn't already in it (matched on full or first name).
+function withNames(list, extra) {
+  const names = list.map((d) => d.name);
+  const has = (n) => names.some((x) => x.trim().toLowerCase().split(/\s+/)[0] === n.toLowerCase());
+  return [...new Set([...names, ...extra.filter((n) => !has(n))])].sort((a, b) => a.localeCompare(b));
+}
+
+// Drop-down of names, with "Other" to type anyone else.
+function NameSelect({ label, names, value, onChange, required }) {
+  const [typing, setTyping] = useState(Boolean(value) && !names.includes(value));
+  return (
+    <div className="modal-field">
+      <label className="modal-field" style={{ marginBottom: 0 }}>{label}
+        <select value={typing ? OTHER : value} required={required && !typing}
+          onChange={(e) => { const v = e.target.value; setTyping(v === OTHER); onChange(v === OTHER ? "" : v); }}>
+          <option value="">{required ? "Select a name" : "Select a name (optional)"}</option>
+          {names.map((n) => <option key={n} value={n}>{n}</option>)}
+          <option value={OTHER}>Other (type a name)</option>
+        </select>
+      </label>
+      {typing && (
+        <input value={value} onChange={(e) => onChange(e.target.value)} aria-label={`${label}: type a name`}
+          placeholder="Type any name" maxLength={200} autoComplete="off" required={required} autoFocus />
+      )}
+    </div>
+  );
 }
 
 export default function RaiseSlipModal({ meta, onClose, onCreated }) {
   const toast = useToast();
-  const [submitterName, setSubmitterName] = useState("");
+  const [submitterName, setSubmitterName] = useState(meta.me?.name || "");
+  const [department, setDepartment] = useState("");
   const [raisedName, setRaisedName] = useState("");
   const [query, setQuery] = useState("");
   const [sol1, setSol1] = useState("");
@@ -38,43 +59,22 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Who is submitting right now (for the Department box and to keep them out of "Raised To").
-  const submitter = meta.canPickSubmitter ? resolveName(meta.doers, submitterName, "").match : meta.me;
+  // Department of the typed submitter, if they are in the Doer List. It can be typed over.
+  const listed = meta.doers.find((d) => d.name.trim().toLowerCase() === submitterName.trim().toLowerCase());
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
-
-    // Submitted By: admins type any name; everyone else is themselves.
-    let submittedBy = meta.me?._id;
-    if (meta.canPickSubmitter) {
-      const r = resolveName(meta.doers, submitterName, "Submitted By");
-      if (r.error) return setError(r.error);
-      submittedBy = r.match._id;
-    }
-
-    // Can't raise to yourself, so the submitter is excluded from Raised To.
-    const sameAsSubmitter = resolveName(meta.doers.filter((d) => d._id === submittedBy), raisedName, "Raised To");
-    if (sameAsSubmitter.match) return setError("You can't raise a Help Slip to yourself — choose a different person in Raised To.");
-    const a = resolveName(meta.doers.filter((d) => d._id !== submittedBy), raisedName, "Raised To");
-    if (a.error) return setError(a.error);
-
-    // PC Accountable is optional.
-    let pcAccountable = null;
-    if (pcName.trim()) {
-      const p = resolveName(meta.pcDoers, pcName, "PC Accountable");
-      if (p.error) return setError(p.error);
-      pcAccountable = p.match._id;
-    }
 
     setBusy(true);
     try {
       // Date + time are entered in the person's local time; send as an instant.
       const plannedResolution = date ? new Date(`${date}T${time || "18:00"}`).toISOString() : null;
       const slip = await api.createHelpSlip({
-        submittedBy: submittedBy || undefined,
-        raisedTo: a.match._id,
-        pcAccountable,
+        submittedByName: submitterName,
+        department: department || listed?.department || "",
+        raisedToName: raisedName,
+        pcAccountableName: pcName,
         query,
         solution1: sol1,
         solution2: sol2,
@@ -102,25 +102,14 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
         </div>
 
         <form onSubmit={submit}>
-          <label className="modal-field">Submitted By *
-            {meta.canPickSubmitter ? (
-              <>
-                <input value={submitterName} onChange={(e) => setSubmitterName(e.target.value)}
-                  placeholder="Type a name" autoComplete="off" required />
-              </>
-            ) : (
-              <input value={meta.me?.name || ""} disabled readOnly />
-            )}
-          </label>
+          <NameSelect label="Raised By *" names={withNames(meta.doers, [])} value={submitterName} onChange={setSubmitterName} required />
 
           <label className="modal-field">Department
-            <input value={submitter?.department || ""} disabled readOnly placeholder="Filled in from the Doer List" />
+            <input value={department} onChange={(e) => setDepartment(e.target.value)} maxLength={200}
+              placeholder={listed?.department || "Type a department (optional)"} />
           </label>
 
-          <label className="modal-field">Raised To *
-            <input value={raisedName} onChange={(e) => setRaisedName(e.target.value)}
-              placeholder="Type a name" autoComplete="off" required />
-          </label>
+          <NameSelect label="Raised To *" names={withNames(meta.doers, ALWAYS_RAISED_TO)} value={raisedName} onChange={setRaisedName} required />
 
           <label className="modal-field">Query *
             <textarea rows={4} value={query} onChange={(e) => setQuery(e.target.value)} maxLength={4000}
@@ -137,9 +126,7 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
             <input value={sol3} onChange={(e) => setSol3(e.target.value)} maxLength={1000} placeholder="Optional" />
           </label>
 
-          <label className="modal-field">PC Accountable
-            <input value={pcName} onChange={(e) => setPcName(e.target.value)} placeholder="Type a name (optional)" autoComplete="off" />
-          </label>
+          <NameSelect label="PC Accountable" names={withNames(meta.pcDoers, ALWAYS_PC)} value={pcName} onChange={setPcName} />
 
           <div className="ticket-when">
             <label className="modal-field">Planned Date Of Resolution

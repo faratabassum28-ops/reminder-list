@@ -22,8 +22,8 @@ const helpSlipSchema = new mongoose.Schema(
   {
     slipNo: { type: Number, required: true, unique: true },
 
-    submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Doer", required: true },
-    raisedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Doer", required: true },
+    submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Doer", default: null }, // null = typed name not in the Doer List
+    raisedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Doer", default: null }, // null = typed name not in the Doer List
     pcAccountable: { type: mongoose.Schema.Types.ObjectId, ref: "Doer", default: null },
 
     submittedByName: { type: String, default: "" },

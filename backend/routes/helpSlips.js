@@ -39,11 +39,34 @@ async function myDoer(req) {
 
 const isPc = (doer) => PC_NAMES.includes(String(doer?.name || "").trim().split(/\s+/)[0].toLowerCase());
 
+// A typed name is linked to a Doer when exactly one matches (full name, else first name).
+// Anything else is kept just as typed.
+function findDoer(byId, name) {
+  const typed = name.toLowerCase();
+  if (!typed) return null;
+  const list = [...byId.values()].filter((d) => d.active !== false);
+  const full = (d) => String(d.name || "").trim().toLowerCase();
+  let hits = list.filter((d) => full(d) === typed);
+  if (!hits.length) hits = list.filter((d) => full(d).split(/\s+/)[0] === typed);
+  return hits.length === 1 ? hits[0] : null;
+}
+
+// The person who filed a slip (by login or by their Doer record).
+const isOwner = (s, req, doer) =>
+  String(s.createdBy || "") === String(req.user._id) || Boolean(doer && String(s.submittedBy) === String(doer._id));
+
+// The person it is raised to updates it. If that name isn't in the Doer List, nobody could,
+// so the person who filed it (or an admin) can.
+function mayUpdate(s, req, doer) {
+  if (s.raisedTo) return Boolean(doer && String(s.raisedTo) === String(doer._id));
+  return isAdmin(req) || isOwner(s, req, doer);
+}
+
 const slim = (d) => (d ? { _id: d._id, name: d.name, department: d.department } : null);
 
 // Turn a stored slip into the API shape, resolving current doer info
 // (falls back to the denormalized name if the doer no longer exists).
-function shape(s, byId, viewerDoerId = null) {
+function shape(s, byId, req, viewer = null) {
   const pick = (id, fallbackName) => slim(byId.get(String(id))) || (fallbackName ? { _id: id, name: fallbackName, department: "" } : null);
   return {
     _id: s._id,
@@ -61,11 +84,9 @@ function shape(s, byId, viewerDoerId = null) {
     updatedAt: s.updatedAt,
     submittedBy: pick(s.submittedBy, s.submittedByName),
     raisedTo: pick(s.raisedTo, s.raisedToName),
-    pcAccountable: s.pcAccountable ? pick(s.pcAccountable, s.pcAccountableName) : null,
+    pcAccountable: s.pcAccountable || s.pcAccountableName ? pick(s.pcAccountable, s.pcAccountableName) : null,
     lastUpdatedVia: s.lastUpdatedVia || "",
-    // ONLY the person the slip is raised to may change its status.
-    // (Admins can see and delete slips but cannot mark them.)
-    canUpdate: Boolean(viewerDoerId && String(s.raisedTo) === String(viewerDoerId)),
+    canUpdate: mayUpdate(s, req, viewer),
   };
 }
 
@@ -119,11 +140,13 @@ router.get("/", async (req, res) => {
 
     const match = {};
     const viewer = await myDoer(req);
-    if (box !== "all") {
-      // No Doer record linked to this account -> nothing is addressed to
-      // (or from) them. Empty list, not an error.
+    const and = [];
+    if (box === "inbox") {
+      // No Doer record linked to this account -> nothing is addressed to them.
       if (!viewer) return res.json({ rows: [], total: 0, page, limit, pages: 1, summary: { Open: 0, "In Progress": 0, Resolved: 0 } });
-      match[box === "inbox" ? "raisedTo" : "submittedBy"] = viewer._id;
+      match.raisedTo = viewer._id;
+    } else if (box === "sent") {
+      and.push({ $or: [{ createdBy: req.user._id }, ...(viewer ? [{ submittedBy: viewer._id }] : [])] });
     }
     if (status) match.status = status;
 
@@ -146,6 +169,7 @@ router.get("/", async (req, res) => {
       const n = parseInt(q.replace(/^#/, ""), 10);
       if (!Number.isNaN(n)) match.$or.push({ slipNo: n });
     }
+    if (and.length) match.$and = and;
 
     // Status counts for the summary chips honour the box + search but not
     // the status filter itself, so the chips stay meaningful when one is on.
@@ -162,7 +186,7 @@ router.get("/", async (req, res) => {
     grouped.forEach((g) => { summary[g._id] = g.n; });
 
     res.json({
-      rows: rows.map((s) => shape(s, byId, viewer?._id)),
+      rows: rows.map((s) => shape(s, byId, req, viewer)),
       total,
       page,
       limit,
@@ -178,35 +202,23 @@ router.get("/", async (req, res) => {
 // -------------------------------------------------------------- create ---
 router.post("/", async (req, res) => {
   try {
-    const { submittedBy, raisedTo, pcAccountable, query, solution1, solution2, solution3, plannedResolution } = req.body || {};
+    const { submittedByName, raisedToName, pcAccountableName, department, query, solution1, solution2, solution3, plannedResolution } = req.body || {};
     const { byId } = await getDoerMaps();
+    const me = await myDoer(req);
 
-    // Submitted By: a member can only submit as themselves; an admin picks.
-    let submitter;
-    if (isAdmin(req)) {
-      if (!submittedBy || !isValidId(submittedBy)) return res.status(400).json({ error: "Choose who is submitting this Help Slip" });
-      submitter = byId.get(String(submittedBy));
-    } else {
-      submitter = await myDoer(req);
-      if (!submitter) return res.status(403).json({ error: "Your account isn't linked to a Doer, so you can't submit Help Slips. Ask an admin to add you to the Doer List with your login email." });
-    }
-    if (!submitter) return res.status(400).json({ error: "Submitted By doer not found" });
-
-    if (!raisedTo || !isValidId(raisedTo)) return res.status(400).json({ error: "Choose who this Help Slip is raised to" });
-    const assignee = byId.get(String(raisedTo));
-    if (!assignee || assignee.active === false) return res.status(400).json({ error: "Raised To doer not found" });
-    if (String(assignee._id) === String(submitter._id)) return res.status(400).json({ error: "You can't raise a Help Slip to yourself" });
+    // Every name is free text: anyone can be typed, listed in the Doer List or not.
+    const fromName = clean(submittedByName, 200) || me?.name || clean(req.user.name, 200);
+    const toName = clean(raisedToName, 200);
+    const pcName = clean(pcAccountableName, 200);
+    if (!fromName) return res.status(400).json({ error: "Enter who is submitting this Help Slip" });
+    if (!toName) return res.status(400).json({ error: "Enter who this Help Slip is raised to" });
+    const submitter = findDoer(byId, fromName);
+    const assignee = findDoer(byId, toName);
+    const pc = findDoer(byId, pcName);
 
     const text = String(query || "").trim();
     if (!text) return res.status(400).json({ error: "Please describe your query" });
     if (text.length > 4000) return res.status(400).json({ error: "Query is too long (4000 characters max)" });
-
-    let pc = null;
-    if (pcAccountable) {
-      if (!isValidId(pcAccountable)) return res.status(400).json({ error: "Invalid PC Accountable" });
-      pc = byId.get(String(pcAccountable));
-      if (!pc || !isPc(pc)) return res.status(400).json({ error: "PC Accountable must be one of the designated people" });
-    }
 
     let planned = null;
     if (plannedResolution) {
@@ -217,13 +229,13 @@ router.post("/", async (req, res) => {
     const slipNo = await reserveSeq("helpslip");
     const slip = await HelpSlip.create({
       slipNo,
-      submittedBy: submitter._id,
-      raisedTo: assignee._id,
+      submittedBy: submitter?._id || null,
+      raisedTo: assignee?._id || null,
       pcAccountable: pc?._id || null,
-      submittedByName: submitter.name,
-      raisedToName: assignee.name,
-      pcAccountableName: pc?.name || "",
-      department: submitter.department || "",
+      submittedByName: submitter?.name || fromName,
+      raisedToName: assignee?.name || toName,
+      pcAccountableName: pc?.name || pcName,
+      department: clean(department, 200) || submitter?.department || "",
       createdBy: req.user._id,
       query: text,
       solution1: clean(solution1, 1000),
@@ -234,23 +246,23 @@ router.post("/", async (req, res) => {
 
     // Tell the person it was raised to by email — best effort only: if SMTP isn't set up
     // or Gmail is unreachable, the slip is still created and shows in their Inbox.
-    if (assignee.email) {
+    if (assignee?.email) {
       const sols = [slip.solution1, slip.solution2, slip.solution3];
       sendMail({
         to: assignee.email,
-        subject: `Help Slip #${slipNo} from ${submitter.name}`,
+        subject: `Help Slip #${slipNo} from ${slip.submittedByName}`,
         text:
-          `${submitter.name} (${submitter.department || "—"}) raised a Help Slip to you.\n\n` +
+          `${slip.submittedByName} (${slip.department || "—"}) raised a Help Slip to you.\n\n` +
           `Query: ${text}\n` +
           sols.map((v, i) => (v ? `${["1st", "2nd", "3rd"][i]} best solution: ${v}\n` : "")).join("") +
-          (pc ? `PC accountable: ${pc.name}\n` : "") +
+          (slip.pcAccountableName ? `PC accountable: ${slip.pcAccountableName}\n` : "") +
           (planned ? `Planned resolution: ${planned.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}\n` : "") +
           `\nOpen the Help Slip app to respond.`,
         html:
-          `<p><strong>${esc(submitter.name)}</strong> (${esc(submitter.department || "—")}) raised a Help Slip to you.</p>` +
+          `<p><strong>${esc(slip.submittedByName)}</strong> (${esc(slip.department || "—")}) raised a Help Slip to you.</p>` +
           `<p><strong>Query:</strong><br>${esc(text).replace(/\n/g, "<br>")}</p>` +
           sols.map((v, i) => (v ? `<p><strong>${["1st", "2nd", "3rd"][i]} best solution:</strong> ${esc(v)}</p>` : "")).join("") +
-          (pc ? `<p><strong>PC accountable:</strong> ${esc(pc.name)}</p>` : "") +
+          (slip.pcAccountableName ? `<p><strong>PC accountable:</strong> ${esc(slip.pcAccountableName)}</p>` : "") +
           (planned ? `<p><strong>Planned resolution:</strong> ${esc(planned.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))}</p>` : "") +
           `<p>Open the <em>Help Slip</em> app to respond.</p>`,
       }).catch((err) => console.warn("[help-slips] email failed:", err.message));
@@ -259,11 +271,11 @@ router.post("/", async (req, res) => {
     // Post the full slip to the #help-slip Slack channel — also best effort.
     notifySlipSlack({
       slip: slip.toObject(),
-      raisedTo: { name: assignee.name, slackId: assignee.slackId },
-      pc: pc ? { name: pc.name, slackId: pc.slackId } : null,
+      raisedTo: { name: slip.raisedToName, slackId: assignee?.slackId },
+      pc: slip.pcAccountableName ? { name: slip.pcAccountableName, slackId: pc?.slackId } : null,
     });
 
-    res.status(201).json(shape(slip.toObject(), byId, submitter._id));
+    res.status(201).json(shape(slip.toObject(), byId, req, me));
   } catch (err) {
     console.error("[help-slips/create]", err);
     res.status(400).json({ error: err.message });
@@ -324,11 +336,10 @@ router.patch("/:id", async (req, res) => {
     if (!slip) return res.status(404).json({ error: "Help Slip not found" });
 
     const me = await myDoer(req);
-    const isAssignee = me && String(slip.raisedTo) === String(me._id);
-    const isSubmitter = me && String(slip.submittedBy) === String(me._id);
+    const allowed = mayUpdate(slip, req, me);
     // Someone uninvolved (and not an admin) gets a 404 so existence isn't leaked.
-    if (!isAdmin(req) && !isAssignee && !isSubmitter) return res.status(404).json({ error: "Help Slip not found" });
-    if (!isAssignee) {
+    if (!isAdmin(req) && !allowed && !isOwner(slip, req, me)) return res.status(404).json({ error: "Help Slip not found" });
+    if (!allowed) {
       return res.status(403).json({ error: `Only ${slip.raisedToName || "the person this Help Slip is raised to"} can update Help Slip #${slip.slipNo}` });
     }
 
@@ -348,17 +359,17 @@ router.patch("/:id", async (req, res) => {
         slip.plannedResolution = d;
       }
     }
-    if (status !== undefined) slip.lastUpdatedVia = `Website (${me.name})`;
+    if (status !== undefined) slip.lastUpdatedVia = `Website (${me?.name || req.user.name})`;
     await slip.save();
 
     // Let the Slack channel know too, so Slack and the website never disagree.
     if (status !== undefined && status !== before) {
       const icon = status === "Resolved" ? "✅" : status === "In Progress" ? "🔄" : "↩️";
-      postToSlipSlack({ text: `${icon} Help Slip #${slip.slipNo} marked *${status}* by ${me.name} on the website.` });
+      postToSlipSlack({ text: `${icon} Help Slip #${slip.slipNo} marked *${status}* by ${me?.name || req.user.name} on the website.` });
     }
 
     const { byId } = await getDoerMaps();
-    res.json(shape(slip.toObject(), byId, me._id));
+    res.json(shape(slip.toObject(), byId, req, me));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -375,7 +386,7 @@ router.delete("/:id", async (req, res) => {
 
     if (!isAdmin(req)) {
       const me = await myDoer(req);
-      if (!me || String(slip.submittedBy) !== String(me._id)) return res.status(404).json({ error: "Help Slip not found" });
+      if (!isOwner(slip, req, me)) return res.status(404).json({ error: "Help Slip not found" });
       if (slip.status !== "Open") return res.status(403).json({ error: "This Help Slip is already being worked on, so it can't be withdrawn" });
     }
     await slip.deleteOne();

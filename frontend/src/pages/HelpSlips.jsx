@@ -50,7 +50,7 @@ export default function HelpSlips({ onChanged }) {
   const switchBox = (b) => { setBox(b); setData((d) => ({ ...d, rows: null })); setOpenId(null); };
   const refresh = () => { load(); onChanged?.(); };
 
-  const canRaise = meta && (meta.me || meta.canPickSubmitter);
+  const canRaise = Boolean(meta);
 
   return (
     <div className="page">
@@ -60,10 +60,9 @@ export default function HelpSlips({ onChanged }) {
         meta={canRaise && <button type="button" className="btn-slip" onClick={() => setRaising(true)}>＋ New Help Slip</button>}
       />
       {error && <p className="error">{error}</p>}
-      {meta && !meta.me && !meta.canPickSubmitter && (
+      {meta && !meta.me && (
         <p className="form-hint">
-          Your login isn't linked to a Doer record yet, so you can't submit or receive Help Slips.
-          Ask an admin to add you to the Doer List using your login email.
+          Your login isn't linked to a Doer record yet, so you can't receive Help Slips. You can still raise them.
         </p>
       )}
 
@@ -197,7 +196,7 @@ function SlipCard({ s, box, open, onToggle, onChanged, toast }) {
             {s.resolvedAt && <div><dt>Resolved</dt><dd>{fmtDateTime(s.resolvedAt)}</dd></div>}
           </dl>
 
-          {inbox ? (
+          {inbox || (s.canUpdate && !s.raisedTo?._id) ? (
             <>
               <label className="modal-field">Resolution note (optional)
                 <textarea rows={2} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)}

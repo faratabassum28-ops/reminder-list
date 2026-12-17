@@ -114,8 +114,9 @@ async function handleSlipAction(payload) {
   }
 
   // Same rule as the website: ONLY the person it was raised to may update it (not admins).
-  if (String(slip.raisedTo) !== String(clicker._id)) {
-    return respondToInteraction(responseUrl, ephemeral(`Only ${slip.raisedToName || "the person it was raised to"} can update Help Slip #${slip.slipNo}.`));
+  // A name that is not in the Doer List has no inbox, so the submitter updates it instead.
+  if (String(slip.raisedTo || slip.submittedBy) !== String(clicker._id)) {
+    return respondToInteraction(responseUrl, ephemeral(`Only ${slip.raisedTo ? slip.raisedToName || "the person it was raised to" : slip.submittedByName} can update Help Slip #${slip.slipNo}.`));
   }
 
   // Already closed on the website? Don't reopen it from a stale Slack button.
