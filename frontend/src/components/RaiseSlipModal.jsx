@@ -5,8 +5,9 @@ import { useToast } from "./Toast.jsx";
 // Same fields as the "Help-Slip" form: Submitted By, Department, Raised To, Query,
 // 1st / 2nd / 3rd Best Solution (+ optional PC Accountable and Planned Date/Time of Resolution).
 
-// Names that are always offered, even if they are not in the Doer List.
-const ALWAYS_RAISED_TO = ["Mehakleen", "Nitin"];
+// Help Slips can be raised to these people only.
+const RAISED_TO = ["Mehakleen", "Nitin"];
+// Always offered as PC Accountable, even if not in the Doer List.
 const ALWAYS_PC = ["Dolly"];
 const OTHER = "__other__";
 
@@ -17,8 +18,8 @@ function withNames(list, extra) {
   return [...new Set([...names, ...extra.filter((n) => !has(n))])].sort((a, b) => a.localeCompare(b));
 }
 
-// Drop-down of names, with "Other" to type anyone else.
-function NameSelect({ label, names, value, onChange, required }) {
+// Drop-down of names. Unless `only` is set, "Other" lets anyone else be typed.
+function NameSelect({ label, names, value, onChange, required, only }) {
   const [typing, setTyping] = useState(Boolean(value) && !names.includes(value));
   return (
     <div className="modal-field">
@@ -27,7 +28,7 @@ function NameSelect({ label, names, value, onChange, required }) {
           onChange={(e) => { const v = e.target.value; setTyping(v === OTHER); onChange(v === OTHER ? "" : v); }}>
           <option value="">{required ? "Select a name" : "Select a name (optional)"}</option>
           {names.map((n) => <option key={n} value={n}>{n}</option>)}
-          <option value={OTHER}>Other (type a name)</option>
+          {!only && <option value={OTHER}>Other (type a name)</option>}
         </select>
       </label>
       {typing && (
@@ -109,7 +110,7 @@ export default function RaiseSlipModal({ meta, onClose, onCreated }) {
               placeholder={listed?.department || "Type a department (optional)"} />
           </label>
 
-          <NameSelect label="Raised To *" names={withNames(meta.doers, ALWAYS_RAISED_TO)} value={raisedName} onChange={setRaisedName} required />
+          <NameSelect label="Raised To *" names={RAISED_TO} value={raisedName} onChange={setRaisedName} required only />
 
           <label className="modal-field">Query *
             <textarea rows={4} value={query} onChange={(e) => setQuery(e.target.value)} maxLength={4000}
