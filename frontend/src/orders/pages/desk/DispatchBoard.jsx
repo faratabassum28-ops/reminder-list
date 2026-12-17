@@ -539,13 +539,19 @@ function PackedGroupSheet({ group, orders, show, onClose, onDone }) {
 }
 
 // Order handover: photos of the manifest. One manifest can cover several orders.
-function HandoverSheet({ orders, manifests = [], conf, show, onClose, onDone }) {
+function HandoverSheet({ orders: onManifest, manifests = [], conf, show, onClose, onDone }) {
   const { L } = useLabels();
   const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false);
+  // Every order starts ticked. Only ticked orders are handed over; the rest stay on their manifest.
+  const [chosen, setChosen] = useState(() => new Set(onManifest.map((o) => o.orderId)));
+  const orders = useMemo(() => onManifest.filter((o) => chosen.has(o.orderId)), [onManifest, chosen]);
+  const toggle = (id) => setChosen((v) => { const next = new Set(v); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const left = onManifest.length - orders.length;
   const courier = useMemo(() => { const c = [...new Set(orders.map((o) => (o.dq.packed && o.dq.packed.courier) || '').filter(Boolean))]; return c.length === 1 ? c[0] : ''; }, [orders]);
   const grouped = manifests.length > 0; // a manifest handover always needs at least one image of it, whatever Settings say. Several images are fine.
   const need = grouped || conf.stages.handover.requirePhoto;
   const submit = async () => {
+    if (!orders.length) return;
     if (grouped && !files.length) { show('Add at least one image of the manifest.', 'err'); return; }
     setBusy(true);
     try {
@@ -561,13 +567,15 @@ function HandoverSheet({ orders, manifests = [], conf, show, onClose, onDone }) 
   };
   const many = manifests.length > 1;
   return (
-    <Sheet title={many ? `Handover · ${manifests.length} manifests` : manifests.length ? `Handover · manifest ${manifests[0]}` : orders.length === 1 ? `Handover · ${orders[0].orderName}` : `Handover · ${orders.length} orders`} onClose={onClose}>
-      <p className="muted"><ProviderBadge provider={orders[0] && orders[0].dq.provider} /></p>
-      {grouped && <p className="muted">Upload one or more images of {many ? `the ${manifests.length} manifests (${manifests.join(', ')})` : 'the manifest'}. {many ? 'They hand' : 'It hands'} over all {orders.length} {orders.length === 1 ? 'order' : 'orders'} below.</p>}
-      <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>{o.dq.packed ? `AWB ${o.dq.packed.awb}` : ''}</span></li>)}</ul>
+    <Sheet title={many ? `Handover · ${manifests.length} manifests` : manifests.length ? `Handover · manifest ${manifests[0]}` : onManifest.length === 1 ? `Handover · ${onManifest[0].orderName}` : `Handover · ${onManifest.length} orders`} onClose={onClose}>
+      <p className="muted"><ProviderBadge provider={onManifest[0] && onManifest[0].dq.provider} /></p>
+      {grouped && <p className="muted">Upload one or more images of {many ? `the ${manifests.length} manifests (${manifests.join(', ')})` : 'the manifest'}. {many ? 'They hand' : 'It hands'} over the orders ticked below.</p>}
+      {onManifest.length > 1 && <label className="dq-tick"><input type="checkbox" checked={!left} ref={(el) => { if (el) el.indeterminate = left > 0 && orders.length > 0; }} onChange={() => setChosen(new Set(left ? onManifest.map((o) => o.orderId) : []))} /> <b>{orders.length} selected</b><span className="muted"> of {onManifest.length}</span></label>}
+      <ul className="dq-list">{onManifest.map((o) => <li key={o.orderId}><label className="dq-selectlabel"><input type="checkbox" className="dq-pick" checked={chosen.has(o.orderId)} onChange={() => toggle(o.orderId)} /><b>{o.orderName}</b></label><span>{o.dq.packed ? `AWB ${o.dq.packed.awb}` : ''}</span></li>)}</ul>
+      {left > 0 && <p className="muted">{left} {left === 1 ? 'order' : 'orders'} not ticked: {left === 1 ? 'it stays' : 'they stay'} in {L('stepHandover')} for later.</p>}
       <MultiPhotoField label={grouped ? 'Images of the manifest' : 'Photos of the manifest'} files={files} setFiles={setFiles} required={need} max={20} hint="You can add several images (up to 20), for example one per page of a long manifest." />
-      <p className="muted">After this the {orders.length === 1 ? 'order moves' : 'orders move'} to {L('tabTransit')}, where {providerLabel((orders[0] && orders[0].dq.provider) || 'shipway')} tracking is fetched.</p>
-      <button className="btn big good" disabled={busy || (need && !files.length)} onClick={submit}>{busy ? 'Saving…' : need && !files.length ? (grouped ? 'Add a manifest image to save' : 'Add a manifest photo to save') : 'Save: handed over to the courier'}</button>
+      <p className="muted">After this the {orders.length === 1 ? 'order moves' : 'orders move'} to {L('tabTransit')}, where {providerLabel((onManifest[0] && onManifest[0].dq.provider) || 'shipway')} tracking is fetched.</p>
+      <button className="btn big good" disabled={busy || !orders.length || (need && !files.length)} onClick={submit}>{busy ? 'Saving…' : !orders.length ? 'Tick at least one order' : need && !files.length ? (grouped ? 'Add a manifest image to save' : 'Add a manifest photo to save') : `Save: ${orders.length} handed over to the courier`}</button>
     </Sheet>
   );
 }
