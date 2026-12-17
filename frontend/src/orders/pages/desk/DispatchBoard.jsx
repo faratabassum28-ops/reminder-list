@@ -19,7 +19,7 @@ function manifestHint(prov, message) {
   if (/not serviceable/.test(m)) return 'The courier cannot pick up from or deliver to this pincode. Change the courier in the courier\'s dashboard.';
   return '';
 }
-import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam } from './shared.jsx';
+import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam, warnNotCancelled } from './shared.jsx';
 import { scoped } from '../../brand.js';
 
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
@@ -217,7 +217,7 @@ export function CancelSheet({ order: o, reasons, show, onClose, onDone }) {
   const ok = reason.length >= 2 && note.trim().length >= 3;
   const submit = async () => {
     setBusy(true);
-    try { await api.post(`/desk/dispatch/${o.orderId}/cancel`, { reason, note: note.trim() }); notifyDesk(); show(`${o.orderName} cancelled.`); onDone(); }
+    try { const r = await api.post(`/desk/dispatch/${o.orderId}/cancel`, { reason, note: note.trim() }); notifyDesk(); show(`${o.orderName} cancelled.`); warnNotCancelled(o.orderName, r.cancelResult); onDone(); }
     catch (e) { show(e.message, 'err'); if (e.status === 409) onDone(); } finally { setBusy(false); }
   };
   return (

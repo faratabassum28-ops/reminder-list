@@ -203,11 +203,21 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
       )}
       {choice === 'to_ppq' && <ToPartialqForm o={o} busy={busy} onSave={(note) => run(() => post({ action: 'to_partialq', note }), () => `${o.orderName} sent to the Partial-pay queue.`)} />}
       {choice === 'dnp' && <DnpForm o={o} conf={conf} busy={busy} onSave={(wa) => run(() => post({ action: 'dnp', whatsappShared: wa }), (r) => r.stage === 'pending' && o.stage === 'confirm' ? `${o.orderName}: no answer on ${fu('FU3')}. Moved to ${L('tabPending')}.` : r.stage === 'cancelq' ? `${o.orderName}: last follow-up got no answer. Moved to ${L('tabCancelq')} for a final decision.` : `${o.orderName}: ${L('actDnp')} saved. Next: ${fu(r.stage === 'pending' ? `Day ${r.fuNo}` : `FU${r.fuNo}`)}.`)} />}
-      {choice === 'cancel' && <CancelForm o={o} conf={conf} busy={busy} onSave={(reason, note) => run(() => post({ action: 'cancel', reason, note }), () => `${o.orderName} cancelled.`)} />}
+      {choice === 'cancel' && <CancelForm o={o} conf={conf} busy={busy} onSave={(reason, note) => run(() => post({ action: 'cancel', reason, note }), (r) => { warnNotCancelled(o.orderName, r.cancelResult); return `${o.orderName} cancelled.`; })} />}
       {choice === 'partial_paid' && <PartialForm o={o} conf={conf} busy={busy} onSave={(fd) => run(() => api.upload(`/desk/orders/${o.orderId}/partial`, fd), (r) => (r && r.autoReplace && r.autoReplace.state === 'done' ? `${o.orderName} marked ${L('actPartial').toLowerCase()}. ${r.autoReplace.name}${r.autoReplace.total != null ? ` for ${inr(r.autoReplace.total)}` : ''} was created in Shiprocket${r.autoReplace.cancelError ? '' : ` and ${o.orderName} cancelled there`}. Nothing to do in Shopify. ${r.autoReplace.name} is now in ${L('tabDispatch')} at the packing slip step.${r.autoReplace.cancelError ? ` But Shiprocket would not cancel ${o.orderName} (${r.autoReplace.cancelError}): cancel ${o.orderName} in Shiprocket by hand.` : ''}` : r && r.createNext ? `${o.orderName} marked ${L('actPartial').toLowerCase()}. ${r.autoReplace && r.autoReplace.reason ? `Shiprocket could not do it automatically (${r.autoReplace.reason}). Do it in Shopify instead: cancel it there and create ${r.createNext.name}` : `Now cancel it in Shopify and create ${r.createNext.name}`}${r.createNext.total != null ? ` for ${inr(r.createNext.total)}` : ''}. It appears in ${L('tabDispatch')} by itself.` : `${o.orderName} marked ${L('actPartial').toLowerCase()}. It is now in ${L('tabDispatch')}.`))} />}
       {choice && !start && <button className="btn ghost" disabled={busy} onClick={() => setChoice(null)}>Back</button>}
     </Sheet>
   );
+}
+
+// Tell the person which system still has the order open after a cancel here.
+export function warnNotCancelled(orderName, res) {
+  if (!res) return;
+  const bad = [['shopify', 'Shopify'], ['shiprocket', 'Shiprocket'], ['shipway', 'Shipway']].filter(([k]) => {
+    const state = res[k] && res[k].state;
+    return ['failed', 'blocked'].includes(state) || (k === 'shopify' && ['off', 'skipped'].includes(state));
+  }).map(([k, name]) => `${name}: ${res[k].message || 'not cancelled'}`);
+  if (bad.length) window.alert(`${orderName} is cancelled on the website, but cancel it by hand here:\n\n${bad.join('\n')}`);
 }
 
 function ToPartialqForm({ o, busy, onSave }) {

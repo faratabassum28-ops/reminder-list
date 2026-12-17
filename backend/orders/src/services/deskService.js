@@ -141,6 +141,8 @@ async function ingestIfChanged() {
 // ---------------------------------------------------------------- actions
 // assign: after the change, give the order (now in its next column) to the right person. The handover loop turns it off and does one pass for the whole batch.
 async function applyTransition(doc, t, { assign = true } = {}) {
+  // An order brought back from Cancelled is saved with dq: null, and MongoDB cannot write "dq.hold" (or any "dq.x") inside null. Remove the null first.
+  if (doc.dq === null) await DeskOrder.updateOne({ orderId: doc.orderId, dq: null }, { $unset: { dq: 1 } });
   const upd = await DeskOrder.findOneAndUpdate({ orderId: doc.orderId, rev: doc.rev || 0 }, { $set: t.set, $push: { log: { $each: t.entries } }, $inc: { rev: 1 } }, { new: true }).lean();
   if (!upd) throw httpErr(409, 'Someone else just updated this order. Refresh to see its latest status.');
   if (assign) await autoAssign({ orderIds: [doc.orderId] }).catch((e) => console.warn('[desk] auto-assign failed:', e.message));
@@ -174,7 +176,7 @@ async function act(user, orderId, action, input = {}) {
   const out = brief(await applyTransition(doc, t, { assign: !REFUND_ACTIONS.includes(action) })); // refund orders leave the shared-out queues
   if (action === 'refund_process') out.refundResult = await propagateRefund(orderId); // awaited on purpose: the money has moved, so the team must see at once what could not be cancelled
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
-  if (action === 'cancel') propagateCancel(orderId); // Shipway + Shiprocket + Shopify, likewise not awaited
+  if (action === 'cancel') out.cancelResult = await propagateCancel(orderId); // awaited, so the screen can say what was NOT cancelled
   return out;
 }
 
@@ -320,7 +322,10 @@ async function cancelInShopify(orderId, { refunded = false } = {}) {
   const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
   try {
     const SC = require('./shopifyClient'); const cfg = require('../config');
-    if (!cfg.shopify.cancelOnCancel || !SC.isConfigured() || !/(^|,)write_orders(,|$)/.test(cfg.shopify.scopes)) return { state: 'off', message: 'Shopify cancel is off or write_orders is not granted' };
+    if (!cfg.shopify.cancelOnCancel || !SC.isConfigured() || !/(^|,)write_orders(,|$)/.test(cfg.shopify.scopes)) {
+      await log('shopify_cancel_skipped', 'NOT cancelled in Shopify: Shopify cancel is off or SHOPIFY_SCOPES does not include write_orders');
+      return { state: 'off', message: 'Shopify cancel is off or write_orders is not granted' };
+    }
     const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId cancelledAt financialStatus').lean();
     if (!so || !so.shopifyId) { await log('shopify_cancel_skipped', 'Not cancelled in Shopify: this order has no Shopify order'); return { state: 'skipped', message: 'no Shopify id' }; }
     if (so.cancelledAt) return { state: 'already', message: 'Already cancelled in Shopify' };
@@ -947,7 +952,7 @@ async function dispatchCancel(user, orderId, { reason, note }) {
   t.set['dq.hold'] = null; // a cancelled order is not "on hold" any more
   const out = brief(await applyTransition(doc, t, { assign: false }));
   tagShopify(orderId, 'cancel');
-  propagateCancel(orderId); // Shipway + Shiprocket + Shopify, not awaited
+  out.cancelResult = await propagateCancel(orderId); // Shipway + Shiprocket + Shopify
   return out;
 }
 
