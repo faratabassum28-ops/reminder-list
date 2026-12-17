@@ -6,7 +6,7 @@ import { duration, fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { PROVIDERS, ProviderBadge, providerLabel, providerStyle } from '../../providers.jsx';
-import { Empty, OrderDrawer, PayTag, notifyDesk, useClock, useDebounced, useLabels } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, RefundButton, notifyDesk, useClock, useDebounced, useLabels } from './shared.jsx';
 import { CancelSheet, ResumeSheet, STEP_KEYS } from './DispatchBoard.jsx';
 
 // Orders the packing team put on hold, chased in two follow-up calls: FU1, then FU2.
@@ -50,6 +50,7 @@ function HoldCard({ o, now, offset, canAct, onCall, onResume, onCancel, onOpen }
           <button className="btn good dq-resume" onClick={() => onCall(o)}>{phone ? '☎ ' : ''}{h.fu === 2 ? 'Log call' : 'Call done'}</button>
           <button className="btn ghost" onClick={() => onResume(o)}>▶ Resume</button>
           <button className="btn ghost dq-cancel" onClick={() => onCancel(o)}>Cancel</button>
+          <RefundButton o={o} canAct={canAct} />
         </div>
       )}
     </article>
