@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { stamp24 } from "../../../utils/time24.js";
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';
@@ -19,7 +19,7 @@ function manifestHint(prov, message) {
   if (/not serviceable/.test(m)) return 'The courier cannot pick up from or deliver to this pincode. Change the courier in the courier\'s dashboard.';
   return '';
 }
-import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam, warnNotCancelled } from './shared.jsx';
+import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam, warnNotCancelled, useUrlSearch } from './shared.jsx';
 import { scoped } from '../../brand.js';
 
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
@@ -725,7 +725,7 @@ export default function DispatchBoard() {
   const actor = can(user, 'packing');
   const isAdmin = user.role === 'admin';
   const team = useTeam(); const people = peopleFor(team, 'dispatch');
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => { setWho(''); setView(''); setSlipFrom(''); setSlipTo(''); }); const qd = useDebounced(q);
   const [who, setWho] = useState('');
   const { data, error, loading, reload } = useApi('/desk/dispatch/board', { q: qd, assignee: who });
   useAutoRefresh(reload, 20);
@@ -743,6 +743,14 @@ export default function DispatchBoard() {
   const [selSlip, setSelSlip] = useState([]); const [selMan, setSelMan] = useState([]); const [bulkSlip, setBulkSlip] = useState(false); // orders ticked at Generate label / Schedule pickup / Manifest
   const [packingGroup, setPackingGroup] = useState(null); const [busyGroup, setBusyGroup] = useState(''); const [fetchingManifests, setFetchingManifests] = useState(false);
   const [fetching, setFetching] = useState(() => new Set());
+  // Arriving from the top search: open the step that holds the order.
+  const [params] = useSearchParams(); const { key: visit } = useLocation(); const jumped = useRef('');
+  useEffect(() => {
+    const id = Number(params.get('o'));
+    if (!id || !data || jumped.current === visit) return;
+    const step = Object.keys(data.columns).find((k) => data.columns[k].some((o) => o.orderId === id));
+    if (step) { jumped.current = visit; setStage(step); }
+  }, [data, visit]); // eslint-disable-line react-hooks/exhaustive-deps
   const [shipFilters, setShipFilters] = useState({}); // the filter of each service's Schedule pickup / Manifest list is independent
   const [checking, setChecking] = useState('');
   const conf = data && data.config;

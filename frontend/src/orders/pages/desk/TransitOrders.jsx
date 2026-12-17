@@ -5,7 +5,7 @@ import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { ProviderBadge } from '../../providers.jsx';
-import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager } from './shared.jsx';
+import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
 
 // Shipway groups -> the tag colours the Orders screen already uses
 const TAG = { delivered: 'Delivered', transit: 'In', ndr: 'Pending', rto: 'RTO' };
@@ -16,7 +16,7 @@ const PAGE = 50;
 export default function TransitOrders() {
   const [group, setGroup] = useState('');
   const [provider, setProvider] = useState('');
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => { setGroup(''); setProvider(''); }); const qd = useDebounced(q);
   const pager = usePager(0, PAGE, [group, provider, qd]);
   const { data, error, loading, reload } = useApi('/desk/transit', { group, provider, q: qd, page: pager.page, limit: PAGE });
   useAutoRefresh(reload, 30);

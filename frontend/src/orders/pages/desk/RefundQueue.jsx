@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, notifyDesk, useDebounced } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, notifyDesk, useDebounced, useUrlSearch } from './shared.jsx';
 
 // Refund queue: prepaid and partial-paid orders the team has to refund. Two steps, always in this order:
 //   1. Process refund: a person refunds the money (Shopify / Razorpay) and records it here. The website then cancels the order in Shiprocket,
@@ -112,7 +112,7 @@ function RfCard({ o, step, canAct, onAct, onOpen }) {
 export default function RefundQueue() {
   const { user } = useStaff();
   const actor = can(user, 'confirmation');
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(); const qd = useDebounced(q);
   const { data, error, loading, reload } = useApi('/desk/board/refundq', { q: qd });
   useAutoRefresh(reload, 20);
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps

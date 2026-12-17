@@ -6,7 +6,7 @@ import { duration, fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { PROVIDERS, ProviderBadge, providerLabel, providerStyle } from '../../providers.jsx';
-import { Empty, OrderDrawer, PayTag, RefundButton, notifyDesk, useClock, useDebounced, useLabels } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, RefundButton, notifyDesk, useClock, useDebounced, useLabels, useUrlSearch } from './shared.jsx';
 import { CancelSheet, ResumeSheet, STEP_KEYS } from './DispatchBoard.jsx';
 
 // Orders the packing team put on hold, chased in two follow-up calls: FU1, then FU2.
@@ -61,7 +61,7 @@ export default function HoldOrders() {
   const { user } = useStaff();
   const { fu } = useLabels();
   const actor = can(user, 'packing');
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => setView('')); const qd = useDebounced(q);
   const { data, error, loading, reload } = useApi('/desk/dispatch/board', { q: qd });
   useAutoRefresh(reload, 20);
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps

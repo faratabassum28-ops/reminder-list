@@ -1,12 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../api.js';
+import { useStaff } from '../../staff.jsx';
+import { rolesOf } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { fmtPhone, OrderDrawer, StageTag, useDebounced } from './shared.jsx';
 
 const fmtD = (s) => (s ? new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'Asia/Kolkata' }) : '');
 
+// Which desk page shows an order, and who may open that page.
+const CONFIRM = ['admin', 'confirmation']; const PACK = ['admin', 'packing'];
+const PAGES = {
+  confirm: ['confirm', CONFIRM], pending: ['pending', CONFIRM], cancelq: ['cancelq', CONFIRM], partialq: ['partialq', CONFIRM], refundq: ['refundq', CONFIRM],
+  dispatch: ['dispatch', PACK], hold: ['hold', PACK], dispatched: ['more/transit', [...CONFIRM, 'packing']], cancelled: ['more/cancelled', CONFIRM],
+};
+
 // Search box beside the desk title. Finds ANY order (all dates, any stage) by order number, name, phone, email or item.
-// Click a result (or press Enter for the first one) to open the full order drawer.
+// Click a result (or press Enter for the first one) to go to the queue that holds it, filtered to that order.
+// Orders in no queue (or a queue this person cannot open) show their details instead.
 export default function DeskSearch() {
   const [q, setQ] = useState('');
   const qd = useDebounced(q.trim(), 300);
@@ -34,7 +45,16 @@ export default function DeskSearch() {
     return () => document.removeEventListener('mousedown', away);
   }, []);
 
-  const pick = (o) => { setDrawer(o.orderId); setOpenList(false); };
+  const navigate = useNavigate();
+  const { user } = useStaff();
+  const pick = (o) => {
+    setOpenList(false);
+    const page = PAGES[o.held ? 'hold' : o.stage];
+    if (!page || !page[1].some((r) => rolesOf(user).includes(r))) { setDrawer(o.orderId); return; }
+    if (box.current) box.current.querySelector('input').blur();
+    setQ('');
+    navigate(`/orders/shopify-desk/${page[0]}?q=${encodeURIComponent(o.orderName)}&o=${o.orderId}`);
+  };
   const onKey = (e) => {
     const rows = (res && res.rows) || [];
     if (e.key === 'Escape') { setOpenList(false); e.target.blur(); }

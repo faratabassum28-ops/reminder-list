@@ -6,7 +6,7 @@ import { int } from '../../format.js';
 import { useToast } from '../../deskUi.jsx';
 import { useAutoRefresh } from '../../flowUi.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam } from './shared.jsx';
+import { Empty, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
 
 // Confirm queue (FU1 | FU2 | FU3) and Pending orders (Day 1 | Day 2 | Day 3) as boards, laid out like the Dispatch queue:
 // one column per follow-up with its own timing, count and (when switched on) its own team.
@@ -17,7 +17,7 @@ function CallBoard({ kind }) {
   const isAdmin = user.role === 'admin';
   const conf = useDeskConfig();
   const team = useTeam();
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => setWho('')); const qd = useDebounced(q);
   const [who, setWho] = useState('');
   const { data, error, loading, reload } = useApi(`/desk/board/${kind}`, { q: qd, assignee: who });
   useAutoRefresh(reload, 20);

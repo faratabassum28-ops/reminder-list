@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { useAutoRefresh, fmtWhen } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { fmtPhone, Empty, OrderDrawer, RefundButton, StageTag, notifyDesk, useDebounced, usePager } from './shared.jsx';
+import { fmtPhone, Empty, OrderDrawer, RefundButton, StageTag, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
 
 const useRefreshEvent = (reload) => useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 const Search = ({ q, setQ }) => <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />;
@@ -56,7 +56,7 @@ export function PartialPaid() {
 export function CancelledOrders() {
   const { user } = useStaff();
   const canRestore = can(user, 'confirmation'); // admins and the confirmation team: the same people who can open this tab
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => setReason('')); const qd = useDebounced(q);
   const [reason, setReason] = useState('');
   const { data, error, loading, reload } = useApi('/desk/queue/cancelled', { q: qd, limit: 200 });
   useAutoRefresh(reload, 30); useRefreshEvent(reload);

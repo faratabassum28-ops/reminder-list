@@ -5,7 +5,7 @@ import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, useClock, useDebounced, useDeskConfig, useLabels } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, useClock, useDebounced, useDeskConfig, useLabels, useUrlSearch } from './shared.jsx';
 
 // Cancel Queue: orders that sat in Pending for 48 hours (or got no answer on the last Pending follow-up) without the team confirming or cancelling them.
 // Nothing here is cancelled by the system. Each order needs a final decision from the team, through the same Update status form as everywhere else.
@@ -48,7 +48,7 @@ export default function CancelQueue() {
   const { L } = useLabels();
   const actor = can(user, 'confirmation');
   const conf = useDeskConfig();
-  const [q, setQ] = useState(''); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(); const qd = useDebounced(q);
   const { data, error, loading, reload } = useApi('/desk/board/cancelq', { q: qd });
   useAutoRefresh(reload, 20);
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps

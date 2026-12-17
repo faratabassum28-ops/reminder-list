@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { api, deskProofUrl, deskShotUrl, useApi } from '../../api.js';
 import { Sheet } from '../../deskUi.jsx';
 import { compressPhoto, duration, fmtWhen, hasRole, isAdmin, shortSpan, useNow, useServerOffset } from '../../flowUi.js';
@@ -590,6 +591,15 @@ export function OrderDrawer({ orderId, onClose }) {
 }
 
 // Search box that waits for a pause in typing.
+// A queue page's search box. The top "Search any order" box sends people here with ?q=<order>, which fills it in.
+export function useUrlSearch(onArrive) {
+  const [params] = useSearchParams(); const { key } = useLocation();
+  const fromUrl = params.get('q') || '';
+  const [q, setQ] = useState(fromUrl);
+  useEffect(() => { setQ(fromUrl); if (fromUrl && onArrive) onArrive(); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [q, setQ];
+}
+
 export function useDebounced(value, ms = 300) {
   const [v, setV] = useState(value);
   useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);

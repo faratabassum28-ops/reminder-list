@@ -460,6 +460,8 @@ async function withShop(desks, { ship = false } = {}) {
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Search by order number, customer name, phone, email or item. Returns null when there is nothing to search for.
 async function searchIds(q) {
+  const exact = String(q || '').trim().match(/^#(\d{1,9})(?:-C(\d{0,2}))?$/i); // "#1300" or "#1300-C" means that one order only
+  if (exact) return [exact[2] === undefined ? Number(exact[1]) : OK.replacementIdFor(exact[1], Number(exact[2] || 1))];
   const t = String(q || '').trim().replace(/^#/, '');
   if (!t) return null;
   const or = [];
@@ -1363,7 +1365,7 @@ async function ordersList(q = {}) {
     return {
       orderId: o.orderId, orderName: s.name || OK.displayName(o.orderId), createdAt: s.createdAt, name: (s.customer && s.customer.name) || (s.address && s.address.name) || null,
       phone: D.dialNumber((s.customer && s.customer.phone) || (s.address && s.address.phone)), city: s.address && s.address.city, items: s.itemsSummary || '',
-      total: s.total, payment: paymentLabel(s), financialStatus: s.financialStatus, stage: d ? d.stage : 'none', fu: d ? D.fuLabel(d) : '', fuShown: d ? D.fuName(dconf.labels, D.fuLabel(d)) : '', status: D.statusLabel(d, dconf.labels),
+      total: s.total, payment: paymentLabel(s), financialStatus: s.financialStatus, held: DP.isHeld(d), stage: d ? d.stage : 'none', fu: d ? D.fuLabel(d) : '', fuShown: d ? D.fuName(dconf.labels, D.fuLabel(d)) : '', status: D.statusLabel(d, dconf.labels),
       partialAmount: d && d.partial ? d.partial.amount : null, collect: D.collectAmount(s.total, s.financialStatus, d && d.partial), cancelReason: d && d.cancel ? d.cancel.reason : null,
       source: s.marketing && (s.marketing.sourceGroup || s.marketing.utmSource) || '',
       rtoRisk: d && d.rtoRisk && d.rtoRisk.level ? { level: d.rtoRisk.level, label: d.rtoRisk.label || '' } : null,
