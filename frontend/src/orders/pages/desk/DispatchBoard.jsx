@@ -19,7 +19,7 @@ function manifestHint(prov, message) {
   if (/not serviceable/.test(m)) return 'The courier cannot pick up from or deliver to this pincode. Change the courier in the courier\'s dashboard.';
   return '';
 }
-import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam } from './shared.jsx';
+import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam } from './shared.jsx';
 import { scoped } from '../../brand.js';
 
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
@@ -142,6 +142,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
         <div className="dq-row dq-actions">
           <button className="btn ghost dq-hold" disabled={busy} onClick={() => onHold(o)} title="Put this order on hold">⏸ Hold</button>
           <button className="btn ghost dq-cancel" disabled={busy} onClick={() => onCancel(o)} title="Cancel this order">Cancel order</button>
+          <RefundButton o={o} canAct={canAct} />
           {manifestCol && other && onSwitch && <button className="btn ghost dq-use" disabled={busy} onClick={() => onSwitch(o)} title="Booked with the other service? Move this order to it.">⇄ Use {providerLabel(other)}</button>}
         </div>
       )}

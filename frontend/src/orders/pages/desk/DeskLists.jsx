@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { useAutoRefresh, fmtWhen } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { fmtPhone, Empty, OrderDrawer, StageTag, notifyDesk, useDebounced, usePager } from './shared.jsx';
+import { fmtPhone, Empty, OrderDrawer, RefundButton, StageTag, notifyDesk, useDebounced, usePager } from './shared.jsx';
 
 const useRefreshEvent = (reload) => useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 const Search = ({ q, setQ }) => <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />;
@@ -13,6 +13,7 @@ const Stat = ({ label, value, tone, sub }) => <div className={`sd-stat ${tone ||
 
 // ---------------------------------------------------------------- Partial paid
 export function PartialPaid() {
+  const { user: me } = useStaff(); const canAct = can(me, 'confirmation');
   const [q, setQ] = useState(''); const qd = useDebounced(q);
   const { data, error, loading, reload } = useApi('/desk/queue/partial', { q: qd, limit: 200 });
   useAutoRefresh(reload, 30); useRefreshEvent(reload);
@@ -30,7 +31,7 @@ export function PartialPaid() {
       <Loading error={error} loading={loading && !data}>
         {data && (data.items.length === 0 ? <Empty title="No partial payments yet">When someone taps Update status, then Partial paid, the order is listed here. Click an order to see the payment screenshot.</Empty> : (
           <div className="tablewrap"><table className="sd-table">
-            <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th className="num">Order total</th><th className="num">Paid</th><th className="num">Balance</th><th>Taken by</th><th>When</th></tr></thead>
+            <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th className="num">Order total</th><th className="num">Paid</th><th className="num">Balance</th><th>Taken by</th><th>When</th><th></th></tr></thead>
             <tbody>{data.items.map((o) => (
               <tr key={o.orderId} className={`click ${o.stage === 'cancelled' ? 'cancelled' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                 <td><b>{o.orderName}</b></td>
@@ -41,6 +42,7 @@ export function PartialPaid() {
                 <td className="num">{inr(o.partial.balance)}</td>
                 <td>{o.partial.byName}{o.partial.fromFu ? <div className="muted">{o.partial.fromFu}</div> : null}{o.partial.notes && <div className="muted clip" title={o.partial.notes}>“{o.partial.notes}”</div>}</td>
                 <td>{fmtWhen(o.partial.at)}</td>
+                <td onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><RefundButton o={o} canAct={canAct} /></td>
               </tr>))}</tbody>
           </table></div>
         ))}

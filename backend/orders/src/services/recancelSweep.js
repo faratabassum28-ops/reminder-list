@@ -54,7 +54,7 @@ async function run(opts = {}, inject = null) {
   try {
     const { DeskOrder, ShopifyOrder, svc, SR } = inject || realDeps();
     const since = new Date(Date.now() - days * 864e5);
-    let q = DeskOrder.find({ stage: 'cancelled', 'cancel.at': { $gte: since }, ...(only.length ? { orderId: { $in: only } } : {}) }).select('orderId cancel rtoRisk').sort({ 'cancel.at': 1 }).lean();
+    let q = DeskOrder.find({ stage: 'cancelled', 'cancel.refunded': { $ne: true }, 'cancel.at': { $gte: since }, ...(only.length ? { orderId: { $in: only } } : {}) }).select('orderId cancel rtoRisk').sort({ 'cancel.at': 1 }).lean();
     if (limit) q = q.limit(limit);
     const orders = await q;
     onStart(orders.length);

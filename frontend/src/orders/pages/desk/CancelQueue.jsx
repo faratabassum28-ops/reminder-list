@@ -5,7 +5,7 @@ import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, UpdateStatusSheet, useClock, useDebounced, useDeskConfig, useLabels } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, useClock, useDebounced, useDeskConfig, useLabels } from './shared.jsx';
 
 // Cancel Queue: orders that sat in Pending for 48 hours (or got no answer on the last Pending follow-up) without the team confirming or cancelling them.
 // Nothing here is cancelled by the system. Each order needs a final decision from the team, through the same Update status form as everywhere else.
@@ -35,6 +35,7 @@ function CqCard({ o, canAct, now, offset, onChoose, onOpen }) {
             <button className="btn good" onClick={() => onChoose(o, 'confirm')}>Confirmed</button>
             <button className="btn ghost" onClick={() => onChoose(o, 'partial_paid')}>Partial paid</button>
             <button className="btn ghost dq-cancel" onClick={() => onChoose(o, 'cancel')}>Cancel</button>
+            <RefundButton o={o} canAct={canAct} />
           </div>
         </>
       )}

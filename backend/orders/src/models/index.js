@@ -184,7 +184,7 @@ const FlowProof = conn.model('FlowProof', new Schema({
 const deskOrderSchema = new Schema({
   orderId: { type: Number, unique: true },
   orderAt: { type: Date, index: true }, // Shopify created time
-  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | cancelq | partialq | dispatch | dispatched | cancelled
+  stage: { type: String, default: 'confirm', index: true }, // confirm | pending | cancelq | partialq | refundq | dispatch | dispatched | cancelled
   fuNo: { type: Number, default: 1 }, // 1..3 inside confirm (FU1-3) and pending (Day 1-3)
   dueAt: { type: Date, index: true },
   pendingSince: Date,
@@ -195,6 +195,8 @@ const deskOrderSchema = new Schema({
   confirmedAt: Date, confirmedAtFu: String, confirmedBy: String, confirmedVia: String, // confirmedVia: 'team_whatsapp' | 'partialq_auto' | ''
   // Partial-Pay queue (stage 'partialq'): worked like the hold queue, three logged follow-up calls (fuNo 1..3), then confirmed automatically
   partialQueue: { at: Date, byName: String, byId: String, fromStage: String, fromFu: String, note: String, calls: Number, fuAt: Date, fuByName: String, fuNote: String, autoConfirmed: Boolean },
+  // Refund queue (stage 'refundq'): step 'process' (refund the money) -> 'inform' (tell the customer) -> the order closes as Cancelled (reason 'Refunded')
+  refund: { at: Date, byName: String, byId: String, fromStage: String, fromFu: String, kind: String, amount: Number, note: String, step: String, ref: String, processedAt: Date, processedBy: String, processedById: String, informedAt: Date, informedBy: String, informedById: String, informVia: String, informNote: String, cancelResult: Schema.Types.Mixed },
   // Shiprocket's RTO risk for this order (High / Low), shown beside the COD tag
   rtoRisk: { level: String, label: String, at: Date },
   partial: { amount: Number, balance: Number, notes: String, screenshotId: String, at: Date, byName: String, fromFu: String },
@@ -204,7 +206,7 @@ const deskOrderSchema = new Schema({
   replacement: { awaiting: Boolean, expectedName: String, expectedTotal: Number, at: Date, orderId: Number, name: String, linkedAt: Date },
   replacementOf: { type: Number, default: null, index: true, sparse: true },
   paidEarlier: Number,
-  cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String, replaced: Boolean }, // replaced: partial-paid original whose -C twin carries on (no refund due)
+  cancel: { reason: String, note: String, at: Date, byName: String, auto: Boolean, fromStage: String, replaced: Boolean, refunded: Boolean }, // refunded: closed through the Refund queue (money already returned). replaced: partial-paid original whose -C twin carries on (no refund due)
   dispatch: { at: Date, byName: String, awb: String, courier: String, note: String },
   // Dispatch queue progress while stage === 'dispatch' (see lib/dispatch.js). Missing = still at the Generate label step step.
   dq: {

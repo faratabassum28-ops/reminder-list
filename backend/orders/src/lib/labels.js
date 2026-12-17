@@ -8,7 +8,7 @@ const GROUPS = [
   ] },
   { title: 'Tabs', items: [
     ['tabOverview', 'Overview', ''], ['tabOrders', 'Shopify orders', ''], ['tabAnalysis', 'Order analysis', ''], ['tabFunnel', 'Order funnel', ''],
-    ['tabConfirm', 'Confirm queue', ''], ['tabPending', 'Pending orders', ''], ['tabPartialq', 'Partial-Pay queue', ''], ['tabCancelq', 'Cancel Queue', ''], ['tabDispatch', 'Dispatch queue', ''],
+    ['tabConfirm', 'Confirm queue', ''], ['tabPending', 'Pending orders', ''], ['tabPartialq', 'Partial-Pay queue', ''], ['tabRefundq', 'Refund queue', ''], ['tabCancelq', 'Cancel Queue', ''], ['tabDispatch', 'Dispatch queue', ''],
     ['tabTransit', 'In-transit orders', ''], ['tabPartial', 'Partial paid', ''], ['tabCancelled', 'Cancelled orders', ''], ['tabSettings', 'Settings', ''],
   ] },
   { title: 'Confirm queue columns', items: [
@@ -23,10 +23,10 @@ const GROUPS = [
   { title: 'Buttons and outcomes', items: [
     ['btnCall', 'Call', 'Call button on a card'], ['btnUpdate', 'Update status', ''], ['btnDone', 'DONE', 'Button on a dispatch card'],
     ['actConfirm', 'Confirmed', ''], ['actDnp', 'DNP', 'Did not pick up'], ['actPartial', 'Partial paid', ''], ['actCancel', 'Cancelled', ''],
-    ['actConfirmWa', 'Confirmed via Team WhatsApp', ''], ['actToPartialq', 'Send to Partial Pay Queue', ''],
+    ['actConfirmWa', 'Confirmed via Team WhatsApp', ''], ['actToPartialq', 'Send to Partial Pay Queue', ''], ['actToRefundq', 'Send to Refund queue', 'Button on prepaid and partial-paid orders'],
   ] },
   { title: 'Stage names', items: [
-    ['stageConfirm', 'Confirm queue', ''], ['stagePending', 'Pending', ''], ['stagePartialq', 'Partial-pay queue', ''], ['stageCancelq', 'Cancel queue', ''], ['stageDispatch', 'To dispatch', ''],
+    ['stageConfirm', 'Confirm queue', ''], ['stagePending', 'Pending', ''], ['stagePartialq', 'Partial-pay queue', ''], ['stageRefundq', 'Refund queue', ''], ['stageCancelq', 'Cancel queue', ''], ['stageDispatch', 'To dispatch', ''],
     ['stageDispatched', 'Dispatched', ''], ['stageCancelled', 'Cancelled', ''], ['stageNone', 'Not in queue', ''],
   ] },
   { title: 'Payment tags', items: [

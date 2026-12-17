@@ -63,7 +63,7 @@ export const peopleFor = (team, kind) => team.filter((p) => isAdmin(p) || hasRol
 
 // ---------------------------------------------------------------- small pieces
 export const STAGE_NAME = { confirm: 'Confirm queue', pending: 'Pending', dispatch: 'To dispatch', dispatched: 'Dispatched', cancelled: 'Cancelled', none: 'Not in queue' };
-const STAGE_KEY = { confirm: 'stageConfirm', pending: 'stagePending', partialq: 'stagePartialq', dispatch: 'stageDispatch', dispatched: 'stageDispatched', cancelled: 'stageCancelled', none: 'stageNone' };
+const STAGE_KEY = { confirm: 'stageConfirm', pending: 'stagePending', partialq: 'stagePartialq', refundq: 'stageRefundq', dispatch: 'stageDispatch', dispatched: 'stageDispatched', cancelled: 'stageCancelled', none: 'stageNone' };
 export function StageTag({ stage, children }) { const { L } = useLabels(); return <span className={`sd-tag ${stage}`}>{children || (STAGE_KEY[stage] ? L(STAGE_KEY[stage]) : stage)}</span>; }
 export const PayTag = ({ o }) => {
   const { L } = useLabels();
@@ -373,8 +373,53 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
       <div className="sd-actions">
         {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`${L('btnCall')} ${fmtPhone(o.phone)}`}><span aria-hidden="true">☎</span> {fmtPhone(o.phone)}</a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
         {canAct && <button className="btn sd-update" onClick={() => onUpdate(o)}>{L('btnUpdate')}</button>}
+        <RefundButton o={o} canAct={canAct} />
       </div>
     </article>
+  );
+}
+
+// ---------------------------------------------------------------- Refund queue: the button on prepaid and partial-paid orders
+// Shows only when the server says the order is refundable (o.refundable = { kind: 'prepaid' | 'partial', amount }). It owns its own sheet and
+// shows the answer inside it, so it still works when the card disappears from the list a moment later. The lists reload when the sheet is closed.
+export function RefundButton({ o, canAct = true, className = 'btn ghost dq-cancel' }) {
+  const [open, setOpen] = useState(false);
+  if (!canAct || !o || !o.refundable) return null;
+  const kind = o.refundable.kind === 'prepaid' ? 'Prepaid' : 'Partial paid';
+  return (
+    <>
+      <button className={className} onClick={() => setOpen(true)} title={`${kind}: send to the Refund queue`}>↩ Refund</button>
+      {open && <RefundSendSheet o={o} onClose={(changed) => { setOpen(false); if (changed) { notifyDesk(); window.dispatchEvent(new Event('desk-refresh')); } }} />}
+    </>
+  );
+}
+
+function RefundSendSheet({ o, onClose }) {
+  const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [done, setDone] = useState(false);
+  const r = o.refundable;
+  const submit = async () => {
+    setBusy(true); setErr('');
+    try { await api.post(`/desk/orders/${o.orderId}/action`, { action: 'to_refundq', note: note.trim() }); setDone(true); }
+    catch (e) { setErr(e.message); if (e.status === 409) setDone(false); } finally { setBusy(false); }
+  };
+  return (
+    <Sheet title={`Refund · ${o.orderName}`} onClose={() => onClose(done)}>
+      <p className="muted">{o.name || 'No name'} · {inr(o.total)} · {r.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}{r.amount != null ? ` · to refund ${inr(r.amount)}` : ''}</p>
+      {done ? (
+        <>
+          <div className="banner">{o.orderName} is in the Refund queue. Next: Step 1, Process refund.</div>
+          <button className="btn big good" onClick={() => onClose(true)}>Close</button>
+        </>
+      ) : (
+        <>
+          <p>This takes {o.orderName} out of its queue so nothing is packed or shipped for it. Nothing is cancelled yet: that happens when the refund is processed.</p>
+          <label className="sheet-label" htmlFor="rf-note">Note (required): why is it being refunded?</label>
+          <textarea id="rf-note" className="sd-text" rows={3} maxLength={300} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: customer cancelled on call, wants money back" />
+          {err && <div className="banner warn">{err}</div>}
+          <button className="btn big good" disabled={busy || note.trim().length < 3} onClick={submit}>{busy ? 'Sending…' : 'Send to Refund queue'}</button>
+        </>
+      )}
+    </Sheet>
   );
 }
 

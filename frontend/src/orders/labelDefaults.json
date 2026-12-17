@@ -43,5 +43,8 @@
   "stageNone": "Not in queue",
   "payCod": "COD",
   "payPrepaid": "Prepaid",
-  "payPartial": "Partial paid"
+  "payPartial": "Partial paid",
+  "tabRefundq": "Refund queue",
+  "stageRefundq": "Refund queue",
+  "actToRefundq": "Send to Refund queue"
 }

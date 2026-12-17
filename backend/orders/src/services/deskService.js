@@ -156,24 +156,40 @@ async function loadForAction(orderId, user = null) {
   const doc = await DeskOrder.findOne({ orderId }).lean();
   if (!doc) throw httpErr(404, `Order #${orderId} is not in the Shopify Desk`);
   await assertCanWork(user, doc);
-  const so = await ShopifyOrder.findOne({ orderId }).select('total').lean();
-  return { doc, total: so ? so.total : null };
+  const so = await ShopifyOrder.findOne({ orderId }).select('total financialStatus').lean();
+  return { doc, total: so ? so.total : null, financialStatus: so ? so.financialStatus : '' };
 }
 
 async function act(user, orderId, action, input = {}) {
   if (action === 'partial_paid') throw httpErr(400, 'Use the partial payment form');
   if (action === 'to_cancelq') throw httpErr(400, 'Orders move to the Cancel queue by themselves');
-  const { doc, total } = await loadForAction(orderId, user);
+  const { doc, total, financialStatus } = await loadForAction(orderId, user);
+  if (action === 'restore' && doc.cancel && doc.cancel.refunded) throw httpErr(409, `${OK.displayName(orderId)} was refunded and cancelled in Shiprocket, Shipway and Shopify. It cannot be restored: ask the customer to place a new order.`);
   if (action === 'restore' && doc.cancel && doc.cancel.replaced && doc.replacement && doc.replacement.orderId) {
     // A partial-paid original whose "-C" order is live: bringing it back would make two live orders for one customer (double dispatch).
     const twin = await DeskOrder.findOne({ orderId: doc.replacement.orderId }).select('orderId stage').lean();
     if (twin && twin.stage !== 'cancelled') throw httpErr(409, `${OK.displayName(orderId)} was replaced by ${doc.replacement.name || OK.displayName(twin.orderId)} after a partial payment, and that order is still live. Restoring this one would create a duplicate. Cancel ${doc.replacement.name || OK.displayName(twin.orderId)} first if it was a mistake.`);
   }
-  const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId });
-  const out = brief(await applyTransition(doc, t));
+  const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId, financialStatus });
+  const out = brief(await applyTransition(doc, t, { assign: !REFUND_ACTIONS.includes(action) })); // refund orders leave the shared-out queues
+  if (action === 'refund_process') out.refundResult = await propagateRefund(orderId); // awaited on purpose: the money has moved, so the team must see at once what could not be cancelled
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
   if (action === 'cancel') propagateCancel(orderId); // Shipway + Shiprocket + Shopify, likewise not awaited
   return out;
+}
+
+const REFUND_ACTIONS = ['to_refundq', 'refund_process', 'refund_inform'];
+// Step 1 of the Refund queue is done (the money was refunded by a person): cancel the order everywhere and tag it "team-refund".
+// Each part logs its own result in the order's history and none can throw. The combined result is also saved on the order (refund.cancelResult)
+// and returned, so the screen can say exactly which system still needs a hand-cancel. Safe to repeat: every part treats "already cancelled" as done.
+async function propagateRefund(orderId) {
+  const [shipway, shiprocket] = await Promise.all([cancelInShipway(orderId), cancelInShiprocket(orderId, { force: true })]);
+  const shopify = await cancelInShopify(orderId, { refunded: true });
+  await tagShopify(orderId, 'refund');
+  const tag = await DeskOrder.findOne({ orderId }).select({ log: { $slice: -6 } }).lean().then((d) => ((d && d.log) || []).some((e) => e.action === 'shopify_tag_failed') ? 'failed' : 'done').catch(() => 'failed');
+  const res = { shipway: shipway || { state: 'skipped' }, shiprocket, shopify, tag: { state: tag } };
+  await DeskOrder.updateOne({ orderId }, { $set: { 'refund.cancelResult': res } }).catch(() => {});
+  return res;
 }
 
 async function savePartial(user, orderId, { amount, notes, file }) {
@@ -243,7 +259,7 @@ async function replaceInShiprocket(orderId) {
 // What the team did -> the tag the Shopify order gets (Shipway shows tags Shopify holds, if your Shipway setup syncs them).
 // Never blocks or fails the team's action: the result is written to the order's history instead.
 // Off until SHOPIFY_SCOPES includes write_orders (the app must be re-approved in Shopify for that scope).
-const TEAM_TAG = { confirm: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay', hold: 'team_onhold' }; // hold = Dispatch "Hold"; Resume goes back to team-confirmed (tagShopify removes team_onhold)
+const TEAM_TAG = { confirm: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay', hold: 'team_onhold', refund: D.REFUND_TAG }; // hold = Dispatch "Hold"; Resume goes back to team-confirmed (tagShopify removes team_onhold)
 async function tagShopify(orderId, action) {
   const tag = TEAM_TAG[action];
   if (!tag) return;
@@ -283,23 +299,24 @@ async function cancelInShipway(orderId) {
   const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
   try {
     const cfg = require('../config'); const client = require('./shipwayClient');
-    if (!cfg.shipway.cancelOnTeamCancel || !(client.isConfigured() || client.isMock())) return;
+    if (!cfg.shipway.cancelOnTeamCancel || !(client.isConfigured() || client.isMock())) return { state: 'off' };
     const d = await DeskOrder.findOne({ orderId }).select('dq').lean();
-    if (d && PR.providerOf(d) !== 'shipway' && d.dq && d.dq.provider) return; // booked with another service
+    if (d && PR.providerOf(d) !== 'shipway' && d.dq && d.dq.provider) return { state: 'skipped', message: 'booked with another service' }; // booked with another service
     const r = await client.cancelOrder(orderId);
-    if (r.cancelled) await log('shipway_cancel', 'Order cancelled in Shipway too');
-    else if (r.notFound) await log('shipway_cancel_skipped', 'Not cancelled in Shipway: the order is not in Shipway');
-    else await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${r.message}`);
+    if (r.cancelled) { await log('shipway_cancel', 'Order cancelled in Shipway too'); return { state: 'cancelled' }; }
+    else if (r.notFound) { await log('shipway_cancel_skipped', 'Not cancelled in Shipway: the order is not in Shipway'); return { state: 'not_found' }; }
+    else { await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${r.message}`); return { state: 'failed', message: r.message }; }
   } catch (e) {
     console.warn(`[desk] Shipway cancel for #${orderId} failed:`, e.message);
     await log('shipway_cancel_failed', `NOT cancelled in Shipway: ${e.message}`);
+    return { state: 'failed', message: e.message };
   }
 }
 // Cancel the order in Shopify itself, so the three systems agree. Never blocks the action, never throws; the result goes to the order's history.
 // Skipped (and said so in the history) when Shopify already shows it cancelled, when the order is paid (a refund is a money decision for a person),
 // when it is a "-C" order the website created in Shiprocket (it has no Shopify order), or when write_orders is not granted.
 // -> { state: 'cancelled' | 'already' | 'skipped' | 'failed' | 'off', message }
-async function cancelInShopify(orderId) {
+async function cancelInShopify(orderId, { refunded = false } = {}) {
   const log = (action, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action, stage: '', fu: '', label } } }).catch(() => {});
   try {
     const SC = require('./shopifyClient'); const cfg = require('../config');
@@ -307,8 +324,8 @@ async function cancelInShopify(orderId) {
     const so = await ShopifyOrder.findOne({ orderId }).select('shopifyId cancelledAt financialStatus').lean();
     if (!so || !so.shopifyId) { await log('shopify_cancel_skipped', 'Not cancelled in Shopify: this order has no Shopify order'); return { state: 'skipped', message: 'no Shopify id' }; }
     if (so.cancelledAt) return { state: 'already', message: 'Already cancelled in Shopify' };
-    if (/^(PAID|PARTIALLY_PAID|PARTIALLY_REFUNDED)$/i.test(String(so.financialStatus || ''))) { await log('shopify_cancel_skipped', `NOT cancelled in Shopify: it is ${so.financialStatus}. Cancel it in Shopify with the refund by hand.`); return { state: 'skipped', message: 'paid order' }; }
-    const r = await SC.cancelOrder(so.shopifyId, { note: 'Cancelled from the Reminder Hub' });
+    if (!refunded && /^(PAID|PARTIALLY_PAID|PARTIALLY_REFUNDED)$/i.test(String(so.financialStatus || ''))) { await log('shopify_cancel_skipped', `NOT cancelled in Shopify: it is ${so.financialStatus}. Cancel it in Shopify with the refund by hand.`); return { state: 'skipped', message: 'paid order' }; }
+    const r = await SC.cancelOrder(so.shopifyId, { note: refunded ? 'Refunded and cancelled from the Reminder Hub (team-refund)' : 'Cancelled from the Reminder Hub' });
     await ShopifyOrder.updateOne({ orderId }, { $set: { cancelledAt: new Date() } }).catch(() => {});
     await log('shopify_cancel', r.already ? 'Already cancelled in Shopify' : 'Order cancelled in Shopify too');
     return { state: r.already ? 'already' : 'cancelled', message: '' };
@@ -349,6 +366,7 @@ async function restoreToDispatch(orderId, who = { id: 'system', name: 'System' }
   const doc = await DeskOrder.findOne({ orderId }).lean();
   if (!doc) throw httpErr(404, `Order #${orderId} is not in the Shopify Desk`);
   if (doc.stage !== 'cancelled') throw httpErr(409, `Order #${orderId} is not cancelled.`);
+  if (doc.cancel && doc.cancel.refunded) throw httpErr(409, `Order #${orderId} was refunded: it cannot be restored.`);
   const now = new Date();
   const set = { stage: 'dispatch', fuNo: 0, dueAt: null, cancel: null, replacement: null, pendingSince: null, dq: null, confirmedAt: now, confirmedAtFu: 'Restored', confirmedBy: who.name, confirmedVia: 'restore_low_risk', restoredAt: now };
   const entries = [{ at: now, by: who.name, byId: who.id, stage: 'dispatch', fu: '', action: 'restore', label: `Brought back from Cancelled to the Dispatch queue (Generate label)${note ? ` · ${note}` : ''}` }];
@@ -398,7 +416,8 @@ function cardOf(desk, shop, conf, ship) {
     dq: desk.dq && desk.dq.step ? { step: desk.dq.step, provider: deskProviderOrNull(desk), shipCheck: desk.dq.shipCheck && desk.dq.shipCheck.state ? desk.dq.shipCheck : null, slip: desk.dq.slip || null, awb: desk.dq.awb && desk.dq.awb.awb ? desk.dq.awb : null, packed: desk.dq.packed || null, handover: desk.dq.handover || null, manifest: desk.dq.manifest && desk.dq.manifest.id ? desk.dq.manifest : null, manifestError: DP.manifestError(desk), hold: desk.dq.hold && desk.dq.hold.at ? desk.dq.hold : null } : null,
     partialQueue: desk.partialQueue && desk.partialQueue.at ? desk.partialQueue : null, confirmedVia: desk.confirmedVia || '',
     rtoRisk: desk.rtoRisk && desk.rtoRisk.level ? { level: desk.rtoRisk.level, label: desk.rtoRisk.label || '' } : null,
-    refundDue: !!(desk.stage === 'cancelled' && desk.partial && desk.partial.amount && !(desk.cancel && desk.cancel.replaced)),
+    refundDue: !!(desk.stage === 'cancelled' && desk.partial && desk.partial.amount && !(desk.cancel && (desk.cancel.replaced || desk.cancel.refunded))),
+    refund: desk.refund && desk.refund.at ? desk.refund : null, refundable: D.refundable(desk, s), // refundable: { kind, amount } when the Send to Refund queue button applies
     // "-C" flow: on the original -> what it was replaced by (or is still waiting for); on the twin -> what was already paid on the original
     replacement: desk.replacement && (desk.replacement.awaiting || desk.replacement.name) ? { awaiting: !!desk.replacement.awaiting, expectedName: desk.replacement.expectedName || '', expectedTotal: desk.replacement.expectedTotal == null ? null : desk.replacement.expectedTotal, name: desk.replacement.name || '' } : null,
     replacementOf: desk.replacementOf || null, replacesName: desk.replacementOf ? OK.displayName(desk.replacementOf) : '', paidEarlier: desk.paidEarlier || null,
@@ -475,7 +494,7 @@ async function countsFresh(now = new Date()) {
     getDispatchConfig(),
   ]);
   const dueBy = new Map(dueAgg.map((r) => [`${r._id.stage}:${r._id.fuNo}`, r.n]));
-  const out = { confirm: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, pending: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, partialq: { total: 0, fu: [0, 0, 0] }, cancelq: 0, dispatch: 0, dispatched: 0, cancelled: 0, partial: 0, now };
+  const out = { confirm: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, pending: { total: 0, due: 0, fu: [0, 0, 0], dueFu: [0, 0, 0] }, partialq: { total: 0, fu: [0, 0, 0] }, cancelq: 0, refundq: 0, dispatch: 0, dispatched: 0, cancelled: 0, partial: 0, now };
   for (const r of agg) {
     const { stage, fuNo } = r._id;
     if (stage === 'confirm' || stage === 'pending') {
@@ -517,7 +536,7 @@ async function queue(key, opts = {}) {
     const shops = await ShopifyOrder.find({ orderId: { $in: all.map((d) => d.orderId) } }).select('orderId total').lean();
     const tBy = new Map(shops.map((s) => [s.orderId, s.total || 0]));
     sums = key === 'cancelled'
-      ? { orders: all.length, value: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).reduce((n, d) => n + (tBy.get(d.orderId) || 0), 0)), auto: all.filter((d) => d.cancel && d.cancel.auto).length, refundDue: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)) } // a partial-paid original replaced by its -C twin is neither lost value nor a refund
+      ? { orders: all.length, value: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).reduce((n, d) => n + (tBy.get(d.orderId) || 0), 0)), auto: all.filter((d) => d.cancel && d.cancel.auto).length, refundDue: D.rupees(all.filter((d) => !(d.cancel && d.cancel.replaced)).filter((d) => !(d.cancel && d.cancel.refunded)).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)) } // a partial-paid original replaced by its -C twin is neither lost value nor a refund
       : { orders: all.length, collected: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason || d.cancel.replaced).reduce((n, d) => n + ((d.partial && d.partial.amount) || 0), 0)), balance: D.rupees(all.filter((d) => d.cancel == null || !d.cancel.reason).reduce((n, d) => n + ((d.partial && d.partial.balance) || 0), 0)) };
   }
   return { now, total, page, limit, items, counts: c, sums };
@@ -662,17 +681,17 @@ async function rebalance(user, slot = null) {
 
 // The Confirm queue and the Pending orders boards: one column per follow-up, like the Dispatch queue.
 async function callBoard(kind, opts = {}) {
-  if (kind !== 'confirm' && kind !== 'pending' && kind !== 'partialq' && kind !== 'cancelq') throw httpErr(404, 'Unknown board');
+  if (kind !== 'confirm' && kind !== 'pending' && kind !== 'partialq' && kind !== 'cancelq' && kind !== 'refundq') throw httpErr(404, 'Unknown board');
   await ingestIfStale();
   const now = new Date();
   const [acfg, ids] = await Promise.all([getAssignConfig(), searchIds(opts.q)]);
-  const oneList = kind === 'partialq' || kind === 'cancelq'; // not split into follow-up columns, not shared out to people
+  const oneList = kind === 'partialq' || kind === 'cancelq' || kind === 'refundq'; // not split into follow-up columns, not shared out to people
   const filter = { stage: kind, ...(oneList ? {} : assigneeFilter(opts, acfg)) };
   if (ids) filter.orderId = { $in: ids };
-  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : kind === 'cancelq' ? { 'cancelQueue.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
+  const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : kind === 'cancelq' ? { 'cancelQueue.at': 1 } : kind === 'refundq' ? { 'refund.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
   const [cards, c] = await Promise.all([withShop(desks), counts(now)]);
   const columns = { 0: [], 1: [], 2: [], 3: [] }; // 0: the Cancel queue has no follow-up columns, every card sits at 0
-  for (const card of cards) if (columns[card.fuNo]) columns[card.fuNo].push(card);
+  for (const card of cards) { const col = kind === 'refundq' ? (card.refund && card.refund.step === 'inform' ? 2 : 1) : card.fuNo; if (columns[col]) columns[col].push(card); } // Refund queue: column 1 = Process refund, 2 = Inform the customer
   return { now, kind, counts: c, columns, shown: cards.length, assign: oneList ? { modes: {} } : assignBrief(acfg, [1, 2, 3].map((n) => `${kind}${n}`)) };
 }
 

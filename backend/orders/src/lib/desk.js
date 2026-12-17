@@ -9,8 +9,8 @@ const { deferAfterHours } = require('./afterHours'); // a due time at or after 7
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
-const STAGES = ['confirm', 'pending', 'cancelq', 'partialq', 'dispatch', 'dispatched', 'cancelled'];
-const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore', 'to_partialq', 'ppq_followup', 'to_cancelq'];
+const STAGES = ['confirm', 'pending', 'cancelq', 'partialq', 'refundq', 'dispatch', 'dispatched', 'cancelled'];
+const ACTIONS = ['dnp', 'confirm', 'cancel', 'partial_paid', 'dispatch', 'restore', 'to_partialq', 'ppq_followup', 'to_cancelq', 'to_refundq', 'refund_process', 'refund_inform'];
 const MAX_FU = 3;
 const DUE_GRACE_MS = 60 * 1000; // a "No answer" tapped a few seconds before the timer hits zero is fine
 
@@ -125,7 +125,7 @@ function collectAmount(total, financialStatus, partial) {
 const hasPartial = (d) => !!(d && d.partial && d.partial.amount > 0); // Mongoose returns {} for an unset nested object: test the amount, not the object
 // fuLabel is the fixed name ('FU1', 'Day 2') that the history and the Overview key on. Whatever an admin renames it to is applied only when showing it (fuName).
 const fuLabel = (d) => (d.stage === 'confirm' ? `FU${d.fuNo}` : d.stage === 'pending' ? `Day ${d.fuNo}` : d.stage === 'partialq' ? `PP${d.fuNo}` : '');
-const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', cancelq: 'Cancel queue', partialq: 'Partial-pay queue', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
+const STAGE_LABEL = { confirm: 'Confirm queue', pending: 'Pending', cancelq: 'Cancel queue', partialq: 'Partial-pay queue', refundq: 'Refund queue', dispatch: 'Dispatch queue', dispatched: 'Dispatched', cancelled: 'Cancelled' };
 function statusLabel(d, labels) {
   const n = (k) => L.labelOf(labels, k);
   if (!d || d.stage === 'none') return n('stageNone');
@@ -133,6 +133,7 @@ function statusLabel(d, labels) {
   if (d.stage === 'pending') return `${n('stagePending')} · ${L.fuName(labels, `Day ${d.fuNo}`)}`;
   if (d.stage === 'cancelq') return n('stageCancelq');
   if (d.stage === 'partialq') return `Partial-pay queue · FU${d.fuNo}`;
+  if (d.stage === 'refundq') return `${n('stageRefundq')} · ${d.refund && d.refund.step === 'inform' ? 'Inform the customer' : 'Process refund'}`;
   if (d.stage === 'dispatch' && d.replacementOf) return `Auto-confirmed (${OK.suffixOf(d.orderId) || '-C'}) · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatch') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatch').toLowerCase()}` : `${n('actConfirm')} · ${n('stageDispatch').toLowerCase()}`;
   if (d.stage === 'dispatched') return hasPartial(d) ? `${n('payPartial')} · ${n('stageDispatched').toLowerCase()}` : n('stageDispatched');
@@ -169,6 +170,31 @@ function initialState(order, config, now = new Date()) {
     log: [{ at: now, by: 'System', action: 'enter_queue', stage: 'confirm', fu: 'FU1', label: `Order entered the confirm queue (${fu1})` }],
   };
 }
+
+
+// ------------------------------------------------------------------------------------------------ refunds
+// Refund queue (stage 'refundq'): a prepaid or partial-paid order the team has to refund. Two steps, always in this order:
+//   1. Process refund  - a person refunds the money (Shopify / Razorpay) and confirms it here. The website then cancels the order in
+//                        Shiprocket, Shipway and Shopify and adds the Shopify tag "team-refund".
+//   2. Inform the customer - a person tells the customer. The order then closes as Cancelled (reason "Refunded").
+// The money itself is never moved by this app: a refund is a money decision for a person.
+const REFUND_FROM = ['confirm', 'pending', 'cancelq', 'partialq', 'dispatch'];
+const REFUND_TAG = 'team-refund';
+const plain = (o) => (o && o.toObject ? o.toObject() : o) || {};
+// Handed to the courier (or past it): the parcel is moving, so it cannot be cancelled. It is refunded after it comes back (RTO), not from here.
+const withCourier = (d) => !!(d && (d.stage === 'dispatched' || (d.stage === 'dispatch' && d.dq && (d.dq.step === 'done' || (d.dq.handover && d.dq.handover.at)))));
+// order: { financialStatus, total } from Shopify. -> { kind: 'prepaid' | 'partial', amount } or null when nothing was paid up front.
+function refundInfo(doc, order = {}) {
+  if (!doc) return null;
+  const fs = String(order.financialStatus || '').toUpperCase();
+  if (fs === 'PAID') return { kind: 'prepaid', amount: order.total == null ? null : rupees(order.total) };
+  if (hasPartial(doc)) return { kind: 'partial', amount: rupees(doc.partial.amount) };
+  if (doc.paidEarlier > 0) return { kind: 'partial', amount: rupees(doc.paidEarlier) }; // a "-C" twin: the advance was paid on the original order
+  if (fs === 'PARTIALLY_PAID') return { kind: 'partial', amount: null };
+  return null;
+}
+// The card shows the button only when this is non-null.
+const refundable = (doc, order) => (doc && REFUND_FROM.includes(doc.stage) && !withCourier(doc) ? refundInfo(doc, order) : null);
 
 // ------------------------------------------------------------------------------------------------ transitions
 const isActive = (d) => d.stage === 'confirm' || d.stage === 'pending';
@@ -254,6 +280,39 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
     };
   }
 
+
+  if (action === 'to_refundq') {
+    if (withCourier(doc)) throw httpErr(409, `Order #${doc.orderId} is already with the courier and cannot be cancelled. Refund it after it comes back (RTO).`);
+    if (!REFUND_FROM.includes(doc.stage)) throw wrong();
+    const info = refundInfo(doc, order);
+    if (!info) throw httpErr(400, 'Only prepaid or partial-paid orders can go to the Refund queue.');
+    const note = String(input.note || '').trim().slice(0, 300);
+    if (note.length < 3) throw httpErr(400, 'Add a note: why is this order being refunded?');
+    const from = fu ? shown : STAGE_LABEL[doc.stage];
+    const refund = { at: now, byName: who.name, byId: who.id, fromStage: doc.stage, fromFu: fu, kind: info.kind, amount: info.amount, note, step: 'process' };
+    return { set: { stage: 'refundq', fuNo: 0, dueAt: null, refund }, entries: [{ ...base, action: 'to_refundq', label: `Sent to the Refund queue from ${from} · ${note}` }] };
+  }
+
+  if (action === 'refund_process') {
+    if (doc.stage !== 'refundq' || !doc.refund || doc.refund.step !== 'process') throw wrong();
+    const amount = rupees(input.amount);
+    if (!(amount > 0)) throw httpErr(400, 'Enter the amount you refunded.');
+    if (order.total != null && amount > Number(order.total) + 0.01) throw httpErr(400, `The refund cannot be more than the order total (₹${order.total}).`);
+    const ref = String(input.ref || '').trim().slice(0, 120);
+    const refund = { ...plain(doc.refund), step: 'inform', amount, ref, processedAt: now, processedBy: who.name, processedById: who.id };
+    return { set: { refund }, entries: [{ ...base, stage: 'refundq', fu: '', action: 'refund_process', amount, label: `Refund of ₹${amount} done${ref ? ` · ref ${ref}` : ''}. Order is being cancelled in Shiprocket, Shipway and Shopify (tag ${REFUND_TAG})` }] };
+  }
+
+  if (action === 'refund_inform') {
+    if (doc.stage !== 'refundq' || !doc.refund || doc.refund.step !== 'inform') throw wrong();
+    const via = ['whatsapp', 'call', 'email'].includes(input.via) ? input.via : '';
+    const note = String(input.note || '').trim().slice(0, 300);
+    const prev = plain(doc.refund);
+    const refund = { ...prev, informedAt: now, informedBy: who.name, informedById: who.id, informVia: via, informNote: note };
+    const cancel = { reason: 'Refunded', note: prev.note || '', at: now, byName: who.name, auto: false, fromStage: prev.fromStage || '', refunded: true };
+    return { set: { stage: 'cancelled', fuNo: 0, dueAt: null, refund, cancel }, entries: [{ ...base, stage: 'refundq', fu: '', action: 'refund_inform', label: `Customer informed about the refund${via ? ` (${via})` : ''}${note ? ` · ${note}` : ''}. Order closed as Cancelled (Refunded)` }] };
+  }
+
   if (action === 'confirm') {
     if (!canDecide(doc)) throw wrong();
     const viaWa = input.via === 'team_whatsapp';
@@ -323,7 +382,7 @@ function transition(doc, action, input = {}, config = DEFAULT_CONFIG, who = { id
 // ------------------------------------------------------------------------------------------------ analytics
 // rows: [{ desk, total }] for orders placed in the window. Returns every number the Overview tab shows.
 function overviewStats(rows, now = new Date()) {
-  const stageCount = { none: 0, confirm: 0, pending: 0, cancelq: 0, partialq: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
+  const stageCount = { none: 0, confirm: 0, pending: 0, cancelq: 0, partialq: 0, refundq: 0, dispatch: 0, dispatched: 0, cancelled: 0 };
   const money = { all: 0, confirmed: 0, cancelled: 0, open: 0, collected: 0, balance: 0 };
   const byFu = {}; const ensure = (k) => (byFu[k] = byFu[k] || { fu: k, confirmed: 0, partial: 0, cancelled: 0, dnp: 0, whatsappYes: 0, whatsappNo: 0 });
   ['FU1', 'FU2', 'FU3', 'Day 1', 'Day 2', 'Day 3'].forEach(ensure);
@@ -380,6 +439,6 @@ function overviewStats(rows, now = new Date()) {
 module.exports = {
   HOUR, DAY, STAGES, ACTIONS, MAX_FU, DEFAULT_CONFIG, DEFAULT_CANCEL_REASONS, DEFAULT_TEMPLATE, STAGE_LABEL,
   httpErr, normaliseConfig, tenDigits, dialNumber, renderTemplate, waLink, firstName, rupees, collectAmount,
-  fuLabel, hasPartial, statusLabel, initialState, transition, isActive, cancelQueueDue, overviewStats, migrateConfig,
+  fuLabel, hasPartial, refundInfo, refundable, withCourier, REFUND_TAG, statusLabel, initialState, transition, isActive, cancelQueueDue, overviewStats, migrateConfig,
   DEFAULT_LABELS: L.DEFAULT_LABELS, LABEL_GROUPS: L.GROUPS, labelOf: L.labelOf, fuName: L.fuName,
 };

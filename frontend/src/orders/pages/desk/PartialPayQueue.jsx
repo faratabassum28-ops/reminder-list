@@ -5,7 +5,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, UpdateStatusSheet, notifyDesk, useClock, useDebounced, useDeskConfig, useLabels } from './shared.jsx';
+import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, notifyDesk, useClock, useDebounced, useDeskConfig, useLabels } from './shared.jsx';
 
 // Partial-Pay queue: worked like the On hold queue. Three follow-up columns (FU1, FU2, FU3). "Follow-up done" logs a call and moves the order to the
 // next column; logging the third one confirms the order automatically and sends it to the Dispatch queue. A person can still confirm, take a
@@ -58,6 +58,7 @@ function PpCard({ o, canAct, onFollow, onChoose, onOpen }) {
             <button className="btn ghost" onClick={() => onChoose(o, 'confirm')}>Confirmed</button>
             <button className="btn ghost" onClick={() => onChoose(o, 'partial_paid')}>Partial paid</button>
             <button className="btn ghost dq-cancel" onClick={() => onChoose(o, 'cancel')}>Cancel</button>
+            <RefundButton o={o} canAct={canAct} />
           </div>
         </>
       )}

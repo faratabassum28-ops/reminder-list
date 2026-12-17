@@ -14,6 +14,7 @@ import TransitOrders from './TransitOrders.jsx';
 import HoldOrders from './HoldOrders.jsx';
 import PartialPayQueue from './PartialPayQueue.jsx';
 import CancelQueue from './CancelQueue.jsx';
+import RefundQueue from './RefundQueue.jsx';
 import DeskSettings from './DeskSettings.jsx';
 import DeskSearch from './DeskSearch.jsx';
 
@@ -27,6 +28,7 @@ function tabsFor(user, c, L, heldSeen) {
     ['pending', L('tabPending'), c && n(c.pending.total), ['admin', 'confirmation'], c && c.pending.due],
     ['cancelq', L('tabCancelq'), c && n(c.cancelq), ['admin', 'confirmation'], c && c.cancelq],
     ['partialq', L('tabPartialq'), c && n(c.partialq && c.partialq.total), ['admin', 'confirmation']],
+    ['refundq', L('tabRefundq'), c && n(c.refundq), ['admin', 'confirmation']],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
     ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
     ['more', 'More …', null, ALL],
@@ -134,6 +136,7 @@ function DeskInner() {
         <Route path="pending" element={guard('pending', <PendingQueue />)} />
         <Route path="cancelq" element={guard('cancelq', <CancelQueue />)} />
         <Route path="partialq" element={guard('partialq', <PartialPayQueue />)} />
+        <Route path="refundq" element={guard('refundq', <RefundQueue />)} />
         <Route path="dispatch" element={guard('dispatch', <DispatchBoard />)} />
         <Route path="hold" element={guard('hold', <HoldOrders />)} />
         <Route path="more/*" element={guard('more', <More user={user} counts={counts} L={L} />)} />
