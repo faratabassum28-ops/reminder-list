@@ -700,6 +700,7 @@ export async function reopenTmrCalls() {
   const leads = await Lead.find({
     workshop: { $in: names }, assignedTo: { $nin: [null, ""] },
     $or: [{ ts: { $gte: since } }, { assignedAt: { $gte: since } }],
+    tmrClearedAt: null,
     fus: { $elemMatch: { actual: null, skipped: true } },
   }).select("fus").lean();
   for (const l of leads) {
@@ -726,6 +727,7 @@ export async function reopenTmrCalls() {
 // ---------------------------------------------------------------------------
 export const isStopStatus = (cfg, s) => s === "Connected" || (cfg.closeStatuses || []).includes(s);
 export function dnpFix(l, set, cfg, now, pick) {
+  if (l.tmrClearedAt) return null; // TMR follow-ups were removed on purpose (clearTmrFollowups) — never bring them back
   const arr = l[set] || [], plan = (set === "fus" ? cfg.plan : cfg.attPlan) || [];
   const calls = arr.filter((f) => f.actual).sort((a, b) => new Date(a.actual) - new Date(b.actual));
   if (!calls.length || calls[calls.length - 1].status !== "DNP" || calls.some((f) => isStopStatus(cfg, f.status))) return null;
@@ -750,7 +752,7 @@ export async function reopenDnpCalls({ days = 30 } = {}) {
   const cursor = Lead.find({
     $or: [{ ts: { $gte: since } }, { updatedAt: { $gte: since } }],
     $and: [{ $or: ALLSETS.map((k) => ({ [k]: { $elemMatch: { actual: null, skipped: true } } })) }],
-  }, "fus d1Fus d2Fus d3Fus").lean().cursor();
+  }, "fus d1Fus d2Fus d3Fus tmrClearedAt").lean().cursor();
   for await (const l of cursor) {
     const $set = {};
     for (const set of ALLSETS) Object.assign($set, dnpFix(l, set, cfg, now, (f) => f.skipped) || {});
@@ -888,7 +890,7 @@ export async function stats(user) {
 // ---------------------------------------------------------------------------
 export function startJobs() {
   shareTick(); // catch up if the server was asleep at the daily share time
-  workingHoursOnce().then(slotTimesOnce).then(freshStartOnce).then(dnpReopenOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
+  workingHoursOnce().then(slotTimesOnce).then(freshStartOnce).then(dnpReopenOnce).then(tmrClearOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
@@ -969,7 +971,7 @@ export async function clearDelayed() {
   let calls = 0, kept = 0;
   // Leads whose latest call was DNP are still to be called: their old pending steps are moved to the next slots, never closed
   const stale = { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod }, dueBy: { $not: { $gt: now } } } }, ops = [];
-  for await (const l of Lead.find({ $or: ALLSETS.map((k) => ({ [k]: stale })) }, "fus d1Fus d2Fus d3Fus").lean().cursor()) {
+  for await (const l of Lead.find({ $or: ALLSETS.map((k) => ({ [k]: stale })) }, "fus d1Fus d2Fus d3Fus tmrClearedAt").lean().cursor()) {
     const $set = {};
     for (const set of ALLSETS) Object.assign($set, dnpFix(l, set, cfg, now, (f) => !f.skipped && f.planned && new Date(f.planned) < sod && !(f.dueBy && new Date(f.dueBy) > now)) || {});
     if (Object.keys($set).length) { ops.push({ updateOne: { filter: { _id: l._id }, update: { $set } } }); kept += Object.keys($set).length / 3; }
@@ -1014,6 +1016,42 @@ export async function dnpReopenOnce() {
   const r = await reopenDnpCalls();
   await LeadConfig.findByIdAndUpdate("main", { $set: { "v.dnpReopenV1": new Date() } }, { upsert: true });
   console.log(`[leads] DNP follow-ups re-opened: ${r.steps} step(s) on ${r.leads} lead(s)`);
+}
+
+
+// ---------------------------------------------------------------------------
+// Remove the pending FOLLOW-UP calls (FU2, FU3 ...) of Tarot Mastery Retreat leads whose first call has already been made.
+// They are closed (skipped) — not deleted — so they leave Today / Delayed Follow-ups, the Daily Board and Team Performance
+// (a skipped step is never counted as missed). The lead is stamped with tmrClearedAt so the DNP / TMR re-open jobs leave it alone.
+// Calls already made stay as history. FU1 (the first call) is never touched. Attendee follow-ups (Day 1 / Day 2) are not touched.
+// Runs once at start-up (tmrClearOnce) and from Settings -> POST /api/leadfms/leads/clear-tmr-followups, so it can be repeated.
+// ---------------------------------------------------------------------------
+export async function clearTmrFollowups() {
+  const names = (await Lead.distinct("workshop")).filter((w) => isTmrWorkshop(w));
+  if (!names.length) return { leads: 0, calls: 0 };
+  const ops = [], now = new Date();
+  let leads = 0, calls = 0;
+  const cursor = Lead.find({ workshop: { $in: names }, "fus.0.actual": { $ne: null }, fus: { $elemMatch: { actual: null, skipped: { $ne: true } } } }, "fus").lean().cursor();
+  for await (const l of cursor) {
+    const $set = {};
+    (l.fus || []).forEach((f, i) => { if (i >= 1 && !f.actual && !f.skipped) { $set[`fus.${i}.skipped`] = true; $set[`fus.${i}.dueBy`] = null; } });
+    const n = Object.keys($set).length / 2;
+    if (!n) continue;
+    $set.tmrClearedAt = now;
+    ops.push({ updateOne: { filter: { _id: l._id }, update: { $set, $push: { trail: trailOp("calls", `${n} pending TMR follow-up call${n > 1 ? "s" : ""} removed (admin)`) } } } });
+    leads++; calls += n;
+    if (ops.length >= 500) await Lead.bulkWrite(ops.splice(0));
+  }
+  if (ops.length) await Lead.bulkWrite(ops);
+  bustProgress();
+  return { leads, calls };
+}
+export async function tmrClearOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.tmrClearV1) return;
+  const r = await clearTmrFollowups();
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.tmrClearV1": new Date() } }, { upsert: true });
+  console.log(`[leads] TMR follow-ups removed: ${r.calls} call(s) on ${r.leads} lead(s)`);
 }
 
 // ---------------------------------------------------------------------------
