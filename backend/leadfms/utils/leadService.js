@@ -716,6 +716,56 @@ export async function reopenTmrCalls() {
 }
 
 // ---------------------------------------------------------------------------
+// DNP leads must keep being called. A call saved as DNP ("did not pick up") is NOT an outcome: FU2 and FU3 of that lead are the
+// retries. They were lost when a pending step got closed without a call (the "Fresh start" button / start-up fresh start, a step
+// added later to an auto-closed lead ...) — the lead then had FU1 = DNP and nothing left to call, so it never showed again.
+//   dnpFix       pure: the $set that re-opens (skipped=false) and re-plans from NOW the steps of one follow-up track of a lead whose
+//                latest call is DNP and that never reached an outcome (Connected / an auto-close status). pick(f) chooses the steps.
+//   reopenDnpCalls  runs dnpFix over recent leads (Settings -> "Bring back DNP follow-ups", and once at start-up)
+// Steps follow the Settings schedule counted from now (the first at its Settings time today, or tomorrow when that time has passed).
+// ---------------------------------------------------------------------------
+export const isStopStatus = (cfg, s) => s === "Connected" || (cfg.closeStatuses || []).includes(s);
+export function dnpFix(l, set, cfg, now, pick) {
+  const arr = l[set] || [], plan = (set === "fus" ? cfg.plan : cfg.attPlan) || [];
+  const calls = arr.filter((f) => f.actual).sort((a, b) => new Date(a.actual) - new Date(b.actual));
+  if (!calls.length || calls[calls.length - 1].status !== "DNP" || calls.some((f) => isStopStatus(cfg, f.status))) return null;
+  const idx = arr.map((_, i) => i).filter((i) => i < plan.length && !arr[i].actual && pick(arr[i]));
+  if (!idx.length) return null;
+  // follow the Settings schedule, counted from now: the first re-opened step at its own time (today, or the next day if that time has
+  // passed), the others at the same gaps Settings uses between them (FU1 14:00 / FU2 16:00 / FU3 18:00 on day 0 -> same-day retries).
+  // Never earlier than the step before it.
+  const d0 = +plan[idx[0]].days || 0, $set = {};
+  let prev = null;
+  idx.forEach((i) => {
+    let at = slotAt(now, cfg, Math.max(0, (+plan[i].days || 0) - d0), plan[i].time);
+    while (prev && at <= prev) at = adj(new Date(+at + 864e5), cfg);
+    prev = at;
+    $set[`${set}.${i}.skipped`] = false; $set[`${set}.${i}.planned`] = at; $set[`${set}.${i}.dueBy`] = null;
+  });
+  return $set;
+}
+export async function reopenDnpCalls({ days = 30 } = {}) {
+  const cfg = await getCfg(), now = new Date(), since = new Date(+now - Math.max(1, Math.min(365, Math.floor(+days) || 30)) * 864e5), ops = [];
+  let leads = 0, steps = 0;
+  const cursor = Lead.find({
+    $or: [{ ts: { $gte: since } }, { updatedAt: { $gte: since } }],
+    $and: [{ $or: ALLSETS.map((k) => ({ [k]: { $elemMatch: { actual: null, skipped: true } } })) }],
+  }, "fus d1Fus d2Fus d3Fus").lean().cursor();
+  for await (const l of cursor) {
+    const $set = {};
+    for (const set of ALLSETS) Object.assign($set, dnpFix(l, set, cfg, now, (f) => f.skipped) || {});
+    const n = Object.keys($set).length / 3;
+    if (!n) continue;
+    ops.push({ updateOne: { filter: { _id: l._id }, update: { $set, $push: { trail: trailOp("calls", `${n} DNP follow-up${n > 1 ? "s" : ""} re-opened — the lead has not been reached yet`) } } } });
+    leads++; steps += n;
+    if (ops.length >= 500) await Lead.bulkWrite(ops.splice(0));
+  }
+  if (ops.length) await Lead.bulkWrite(ops);
+  bustProgress();
+  return { leads, steps };
+}
+
+// ---------------------------------------------------------------------------
 // Activity log
 // ---------------------------------------------------------------------------
 export const logAct = (l, step, f, by, set, cfg) =>
@@ -838,7 +888,7 @@ export async function stats(user) {
 // ---------------------------------------------------------------------------
 export function startJobs() {
   shareTick(); // catch up if the server was asleep at the daily share time
-  workingHoursOnce().then(slotTimesOnce).then(freshStartOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
+  workingHoursOnce().then(slotTimesOnce).then(freshStartOnce).then(dnpReopenOnce).catch((e) => console.error("[leads] startup migration failed:", e.message));
   // the old demo feature is gone — sweep out any demo leads still left in the database
   Lead.deleteMany({ source: "demo" }).then(() => LeadActivity.deleteMany({ demo: true })).catch(() => {});
   // make existing leads match the plan saved in Settings (removes stray FU4+ that Settings no longer declares)
@@ -915,8 +965,17 @@ export async function performance(fromYmd, toYmd) {
 // "Fresh start": close every call that was planned before today and is still not done, so nothing is "delayed".
 // Closed calls count as passed, so each lead's next call (planned today or later) still comes up normally.
 export async function clearDelayed() {
-  const sod = startOfDay(new Date());
-  let calls = 0;
+  const cfg = await getCfg(), now = new Date(), sod = startOfDay(now);
+  let calls = 0, kept = 0;
+  // Leads whose latest call was DNP are still to be called: their old pending steps are moved to the next slots, never closed
+  const stale = { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod }, dueBy: { $not: { $gt: now } } } }, ops = [];
+  for await (const l of Lead.find({ $or: ALLSETS.map((k) => ({ [k]: stale })) }, "fus d1Fus d2Fus d3Fus").lean().cursor()) {
+    const $set = {};
+    for (const set of ALLSETS) Object.assign($set, dnpFix(l, set, cfg, now, (f) => !f.skipped && f.planned && new Date(f.planned) < sod && !(f.dueBy && new Date(f.dueBy) > now)) || {});
+    if (Object.keys($set).length) { ops.push({ updateOne: { filter: { _id: l._id }, update: { $set } } }); kept += Object.keys($set).length / 3; }
+    if (ops.length >= 500) await Lead.bulkWrite(ops.splice(0));
+  }
+  if (ops.length) await Lead.bulkWrite(ops);
   for (const set of ALLSETS) {
     const r = await Lead.updateMany(
       { [set]: { $elemMatch: { actual: null, skipped: { $ne: true }, planned: { $lt: sod }, dueBy: { $not: { $gt: new Date() } } } } },
@@ -926,7 +985,7 @@ export async function clearDelayed() {
     calls += r.modifiedCount || 0;
   }
   bustProgress();
-  return { leads: calls };
+  return { leads: calls, keptDnp: kept };
 }
 
 // One time: working hours become 09:30 – 19:00 (24-hour clock) and the retired auto-retry settings are dropped.
@@ -945,6 +1004,16 @@ export async function freshStartOnce() {
   const r = await clearDelayed();
   await LeadConfig.findByIdAndUpdate("main", { $set: { "v.freshStartV2": new Date() } }, { upsert: true });
   console.log(`[leads] fresh start: closed ${r.leads} old pending calls`);
+}
+
+// One time: bring back the DNP follow-ups that an earlier fresh start closed (leads of the last 30 days). The same repair is the
+// "Bring back DNP follow-ups" button in Settings, so it can be repeated at any time.
+export async function dnpReopenOnce() {
+  const saved = (await LeadConfig.findById("main").lean())?.v || {};
+  if (saved.dnpReopenV1) return;
+  const r = await reopenDnpCalls();
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.dnpReopenV1": new Date() } }, { upsert: true });
+  console.log(`[leads] DNP follow-ups re-opened: ${r.steps} step(s) on ${r.leads} lead(s)`);
 }
 
 // ---------------------------------------------------------------------------

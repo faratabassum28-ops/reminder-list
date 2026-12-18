@@ -22,7 +22,13 @@ export default function Settings() {
 function Form({ cfg, load, sync, toast, leads, workshops }) {
   const [c, setC] = useState(cfg), [st, setSt] = useState(cfg.statuses.join(", ")), [cs, setCs] = useState(cfg.closeStatuses.join(", "));
   const [saving, setSaving] = useState(false);
-  const [log, setLog] = useState(null), [clearing, setClearing] = useState(false);
+  const [log, setLog] = useState(null), [clearing, setClearing] = useState(false), [dnping, setDnping] = useState(false);
+  const bringBackDnp = async () => {
+    setDnping(true);
+    try { const r = await api.ldReopenDnp(); await load(); toast(r.steps ? `${r.steps} DNP follow-up${r.steps > 1 ? "s" : ""} brought back on ${r.leads} lead${r.leads > 1 ? "s" : ""}` : "Nothing to bring back — every DNP lead already has its next call", "good"); }
+    catch (e) { toast(e.message, "bad"); }
+    setDnping(false);
+  };
   const clearOld = async () => {
     if (!window.confirm("Close ALL calls planned before today that are still not done? This cannot be undone.")) return;
     setClearing(true);
@@ -129,8 +135,13 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       <WhatsAppPanel c={c} setC={setC} cfg={cfg} statuses={csv(st)} toast={toast} saving={saving} />
 
       <Panel title="🧹 Fresh start">
-        <p className="ld-small" style={{ marginTop: 0 }}>Closes every call that was planned before today and is still not done, so nothing is left over as "delayed". Each lead's next call (today or later) still comes up as normal. This cannot be undone.</p>
+        <p className="ld-small" style={{ marginTop: 0 }}>Closes every call that was planned before today and is still not done, so nothing is left over as "delayed". Each lead's next call (today or later) still comes up as normal. Leads whose last call was DNP are not closed — their pending calls move to the next slots. This cannot be undone.</p>
         <button type="button" className="ld-btn ld-btn-remove" disabled={clearing} onClick={clearOld}>{clearing ? "Clearing…" : "Clear all old pending calls"}</button>
+      </Panel>
+
+      <Panel title="📞 DNP follow-ups">
+        <p className="ld-small" style={{ marginTop: 0 }}>A lead whose last call was DNP (did not pick up) must keep getting FU2 and FU3. If such a lead shows no next call (it was closed by an old fresh start), this opens it again: the calls are planned from now, one working day apart, for leads of the last 30 days. Safe to press more than once.</p>
+        <button type="button" className="ld-btn ld-btn-solid" disabled={dnping} onClick={bringBackDnp}>{dnping ? "Working…" : "Bring back DNP follow-ups"}</button>
       </Panel>
 
       <Panel title="📜 Import log">

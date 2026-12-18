@@ -20,6 +20,7 @@
     "seed:emi": "node emi/src/seed.js",
     "fix:emi-count": "node emi/src/scripts/normalize-emis.js",
     "test:leadfms": "node leadfms/test/integrations.test.mjs",
+    "test:leadfms:dnp": "node leadfms/test/dnp.test.mjs",
     "test:leadfms:flow": "node leadfms/test/flow.test.mjs",
     "test:salesfms": "node salesfms/test/integrations.test.mjs && node --test salesfms/salesDashboard/test/analytics.test.js salesfms/salesDashboard/test/clean.test.js salesfms/test/closerPerf.test.js salesfms/test/dueTime.test.mjs salesfms/test/teamHub.test.mjs",
     "test:salesfms:flow": "node salesfms/test/flow.test.mjs",
