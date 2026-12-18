@@ -1,0 +1,51 @@
+/* ---------------------------------------------------------------------
+   Admin Settings → People & access: one tab per app (Users.jsx, pages/access/*).
+   Every table here is fixed-layout so a tab fits the screen with no sideways scroll.
+------------------------------------------------------------------------*/
+.acc-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 12px; margin-top: 8px; }
+.acc-hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.acc-muted { font-size: 12.5px; color: var(--muted); }
+.acc-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.acc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.acc-inactive { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.acc-admins { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; margin-bottom: 8px; background: var(--accent-light); color: var(--accent-dark); border-radius: 10px; font-size: 13px; }
+.acc-onall { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 0 4px; }
+.acc-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13.5px; }
+.acc-table th { text-align: left; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 8px 8px; border-bottom: 1px solid var(--line); }
+.acc-table td { padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+.acc-table .acc-c-tick { width: 34px; }
+.acc-table .acc-c-acc { width: 104px; }
+.acc-table .acc-c-x { width: 74px; text-align: right; }
+.acc-table .acc-c-role { width: 38%; }
+.acc-table .acc-c-act { width: 30%; }
+.acc-email { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal !important; }
+.acc-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.acc-table .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.acc-av { width: 26px; height: 26px; font-size: 11px; flex: none; }
+.acc-grp td { background: var(--panel-alt); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink); padding: 7px 8px; }
+.acc-grp-no td { color: var(--muted); }
+.acc-count { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--line); color: var(--muted); font-size: 11px; }
+.acc-none { color: var(--muted); font-style: italic; }
+.acc-inline { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.acc-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.acc-name-in { width: 150px; max-width: 100%; }
+.acc-table select { max-width: 100%; }
+.acc-hl td { background: var(--accent-light) !important; transition: background 0.4s ease; }
+.acc-apps { line-height: 1.7; }
+.acc-all .row-actions { flex-wrap: wrap; gap: 4px 12px; }
+.acc-added { margin: 10px 0 12px; padding: 12px 14px; border: 1px solid var(--accent); background: var(--accent-light); border-radius: 12px; display: flex; flex-direction: column; gap: 6px; }
+.acc-added-top { display: flex; justify-content: space-between; align-items: center; }
+.acc-added-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.acc-modal { width: min(560px, 100%); }
+.acc-pick { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; margin: 10px 0 14px; }
+.acc-pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13.5px; }
+.acc-pick-row:last-child { border-bottom: none; }
+.acc-pick-row:hover { background: var(--panel-alt); }
+.acc-pick-all { background: var(--panel-alt); font-weight: 600; position: sticky; top: 0; }
+.acc-pick-name { display: flex; flex-direction: column; min-width: 0; }
+.acc-pick-name small { color: var(--muted); font-size: 12px; }
+.acc-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; font-weight: 400; }
+.acc-empty { color: var(--muted); font-size: 13px; padding: 10px 2px; }
+.acc-preview { background: var(--panel-alt); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+.acc-preview ul { margin: 6px 0; padding-left: 18px; }
+.acc-preview small { color: var(--muted); }
