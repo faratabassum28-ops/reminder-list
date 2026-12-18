@@ -5,7 +5,6 @@ import { useAuth } from "../context/AuthContext.jsx";
 import PageHeader from "../components/PageHeader.jsx";
 import TableSkeleton from "../components/TableSkeleton.jsx";
 import ToggleSwitch from "../components/ToggleSwitch.jsx";
-import ConfirmDeleteButton from "../components/ConfirmDeleteButton.jsx";
 import SearchInput from "../components/SearchInput.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { avatarStyleFromString, initials } from "../utils/colorFromString.js";
@@ -37,6 +36,7 @@ export default function Users({ embedded = false }) {
   const [addModal, setAddModal] = useState(null); // { app, pre }
   const [copyFor, setCopyFor] = useState(null); // the person who is getting someone else's access
   const [highlightId, setHighlightId] = useState(null);
+  const [menuId, setMenuId] = useState(null); // which row's "⋯" menu is open
   const toast = useToast();
 
   const load = () => api.getUsers().then(setUsers).catch((e) => setError(e.message));
@@ -56,6 +56,13 @@ export default function Users({ embedded = false }) {
     const t2 = setTimeout(() => setHighlightId(null), 3500);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [highlightId, appTab]);
+
+  useEffect(() => {
+    if (!menuId) return;
+    const close = (e) => { if (!e.target.closest?.(".acc-menu-wrap")) setMenuId(null); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menuId]);
 
   const replace = (updated) => setUsers((prev) => prev.map((x) => (x._id === updated._id ? updated : x)));
 
@@ -266,8 +273,9 @@ export default function Users({ embedded = false }) {
         <div className="acc-panel">
           <p className="acc-hint">Accounts at a glance. Help Tickets and Help Slip are on for everyone, so they are not listed. Click an app name to open its tab with that person highlighted.</p>
           <table className="acc-table acc-all">
+            <colgroup><col className="w-name" /><col className="w-email" /><col className="w-role" /><col className="w-status" /><col /><col className="w-act" /></colgroup>
             <thead>
-              <tr><th>Name</th><th>Email</th><th className="acc-c-acc">Account role</th><th className="acc-c-acc">Status</th><th>Apps</th><th className="acc-c-act"></th></tr>
+              <tr><th>Name</th><th>Email</th><th>Account role</th><th>Status</th><th>Apps</th><th></th></tr>
             </thead>
             <tbody>
               {!users && <TableSkeleton columns={6} rows={5} />}
@@ -277,47 +285,56 @@ export default function Users({ embedded = false }) {
                   <td>
                     <div className="name-cell">
                       <span className="avatar acc-av" style={avatarStyleFromString(u.name)}>{initials(u.name)}</span>
-                      <span className="acc-nm">{u.name}</span>{u._id === currentUser?.id && <span className="badge badge-neutral">You</span>}
+                      <span className="acc-nm" title={u.name}>{u.name}</span>{u._id === currentUser?.id && <span className="badge badge-neutral">You</span>}
                     </div>
                   </td>
                   <td className="acc-email" title={u.email}>{u.email}</td>
-                  <td className="acc-c-acc">
+                  <td>
                     <button type="button" className={"role-toggle " + (u.role === "admin" ? "role-admin" : "role-member")} disabled={busyId === u._id} onClick={() => toggleRole(u)}
                       title={u.role === "admin" ? "Click to make this person a Member" : "Click to make this person an Admin"}>{u.role === "admin" ? "Admin" : "Member"}</button>
                   </td>
-                  <td className="acc-c-acc">
-                    <div className="status-cell">
+                  <td>
+                    <label className="acc-status">
                       <ToggleSwitch checked={u.active !== false} disabled={busyId === u._id} label={`Toggle ${u.name} active status`} onChange={() => toggleActive(u)} />
-                      <span className={"badge " + (u.active !== false ? "badge-good" : "badge-bad")}>{u.active !== false ? "Active" : "Inactive"}</span>
+                      <span className={u.active !== false ? "acc-on" : "acc-off"}>{u.active !== false ? "Active" : "Inactive"}</span>
+                    </label>
+                  </td>
+                  <td>
+                    <div className="acc-chip-row">
+                      {u.role === "admin" ? <span className="acc-chip acc-chip-all">All apps</span> : (
+                        ASSIGNABLE.filter((a) => u.apps.includes(a)).map((a) => (
+                          <button key={a} type="button" className="acc-chip" title={`Open ${APP_LABEL[a]} with ${u.name} highlighted`} onClick={() => jump(a, u._id)}>{APP_LABEL[a]}</button>
+                        ))
+                      )}
+                      {u.role !== "admin" && !ASSIGNABLE.some((a) => u.apps.includes(a)) && <span className="acc-muted">No apps yet</span>}
                     </div>
                   </td>
-                  <td className="acc-apps">
-                    {u.role === "admin" ? <span className="acc-muted">All apps</span> : (
-                      ASSIGNABLE.filter((a) => u.apps.includes(a)).map((a, i, arr) => (
-                        <React.Fragment key={a}><button type="button" className="link-btn" onClick={() => jump(a, u._id)}>{APP_LABEL[a]}</button>{i < arr.length - 1 ? ", " : ""}</React.Fragment>
-                      ))
-                    )}
-                    {u.role !== "admin" && !ASSIGNABLE.some((a) => u.apps.includes(a)) && <span className="acc-muted">No apps yet</span>}
-                  </td>
-                  <td className="acc-c-act">
+                  <td className="acc-act">
                     {resetId === u._id ? (
-                      <form className="reset-pw-form" onSubmit={(e) => submitReset(e, u._id)}>
+                      <form className="reset-pw-form acc-inlineform" onSubmit={(e) => submitReset(e, u._id)}>
                         <input type="password" placeholder="New password" required minLength={8} value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} />
                         <button type="submit" className="link-btn">Save</button>
                         <button type="button" className="link-btn" onClick={() => { setResetId(null); setResetPassword(""); }}>Cancel</button>
                       </form>
                     ) : slackEditId === u._id ? (
-                      <div className="row-actions">
-                        <input className="cell-edit-input" placeholder="Slack ID" value={slackEditValue} onChange={(e) => setSlackEditValue(e.target.value)} style={{ width: 110 }} />
+                      <div className="acc-inlineform">
+                        <input className="cell-edit-input" placeholder="Slack ID" value={slackEditValue} onChange={(e) => setSlackEditValue(e.target.value)} />
                         <button type="button" className="link-btn" disabled={slackSaving} onClick={() => saveSlackId(u._id)}>{slackSaving ? "Saving…" : "Save"}</button>
                         <button type="button" className="link-btn" disabled={slackSaving} onClick={() => setSlackEditId(null)}>Cancel</button>
                       </div>
                     ) : (
-                      <div className="row-actions">
-                        {u.role !== "admin" && <button type="button" className="link-btn" onClick={() => setCopyFor(u)}>Copy access from…</button>}
-                        <button type="button" className="link-btn" onClick={() => { setSlackEditId(u._id); setSlackEditValue(u.slackId || ""); }} title="Slack ID">{u.slackId ? `Slack: ${u.slackId}` : "Slack ID"}</button>
-                        <button type="button" className="link-btn" onClick={() => setResetId(u._id)}>Reset password</button>
-                        {u._id !== currentUser?.id && <ConfirmDeleteButton onConfirm={() => removeUser(u)} />}
+                      <div className="acc-act-row">
+                        {u.role !== "admin" && <button type="button" className="acc-btn-sm" onClick={() => setCopyFor(u)}>Copy access…</button>}
+                        <div className="acc-menu-wrap">
+                          <button type="button" className="acc-more" aria-label={`More actions for ${u.name}`} aria-expanded={menuId === u._id} onClick={() => setMenuId(menuId === u._id ? null : u._id)}>⋯</button>
+                          {menuId === u._id && (
+                            <div className="acc-menu" role="menu">
+                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); setSlackEditId(u._id); setSlackEditValue(u.slackId || ""); }}>{u.slackId ? `Slack ID: ${u.slackId}` : "Add Slack ID"}</button>
+                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); setResetId(u._id); }}>Reset password</button>
+                              {u._id !== currentUser?.id && <button type="button" role="menuitem" className="danger" onClick={() => { setMenuId(null); if (window.confirm(`Delete ${u.name}'s account? This cannot be undone.`)) removeUser(u); }}>Delete account</button>}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </td>
