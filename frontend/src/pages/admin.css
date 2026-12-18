@@ -3,10 +3,11 @@
 .adm-top { text-decoration: none; }
 .adm-top a.hub-ghost { text-decoration: none; }
 .adm-sub { margin-bottom: 22px; max-width: 70ch; }
-.adm-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; width: fit-content; max-width: 100%; margin-bottom: 22px; }
-.adm-tab { padding: 8px 18px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--muted); text-decoration: none; transition: background 0.15s, color 0.15s; }
-.adm-tab:hover { color: var(--ink); }
-.adm-tab.on { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #fff; }
+.adm-tabs { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 4px; width: 100%; margin: 0 0 22px; padding: 0; background: none; border: none; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; scrollbar-width: none; }
+.adm-tabs::-webkit-scrollbar { display: none; }
+.adm-tab { display: inline-flex; align-items: center; flex: 0 0 auto; white-space: nowrap; padding: 12px 20px; margin-bottom: -1px; border-radius: 10px 10px 0 0; border-bottom: 3px solid transparent; font-size: 14.5px; font-weight: 600; color: var(--muted); text-decoration: none; transition: background 0.15s, color 0.15s, border-color 0.15s; }
+.adm-tab:hover { color: var(--ink); background: var(--panel-alt); }
+.adm-tab.on, .adm-tab.on:hover { background: var(--accent-light); color: var(--accent-dark); border-bottom-color: var(--accent-2); }
 .adm-body { min-width: 0; }
 .adm-lead { margin: 0 0 18px; color: var(--muted); font-size: 14.5px; line-height: 1.55; max-width: 78ch; }
 .adm-muted { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
