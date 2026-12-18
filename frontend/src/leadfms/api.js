@@ -58,6 +58,7 @@ export const api = {
   ldReports: (months) => request(`/reports?months=${months}`),
   ldCallers: () => request("/callers"),
   ldClearDelayed: () => request("/clear-delayed", { method: "POST" }),
+  ldClearTmrFollowups: () => request("/clear-tmr-followups", { method: "POST" }),
   ldReopenDnp: (days) => request("/reopen-dnp", { method: "POST", body: JSON.stringify({ days }) }),
   ldProgress: () => request("/progress"),
   ldPerformance: (from, to) => request(`/performance?from=${from}&to=${to}`),

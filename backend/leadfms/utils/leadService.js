@@ -1031,9 +1031,10 @@ export async function clearTmrFollowups() {
   if (!names.length) return { leads: 0, calls: 0 };
   const ops = [], now = new Date();
   let leads = 0, calls = 0;
-  const cursor = Lead.find({ workshop: { $in: names }, "fus.0.actual": { $ne: null }, fus: { $elemMatch: { actual: null, skipped: { $ne: true } } } }, "fus").lean().cursor();
+  const cursor = Lead.find({ workshop: { $in: names }, fus: { $elemMatch: { actual: null, skipped: { $ne: true } } } }, "fus").lean().cursor();
   for await (const l of cursor) {
     const $set = {};
+    if (l.fus?.[0] && !l.fus[0].actual && !l.fus[0].skipped) continue; // the FIRST call is still to be made: leave the lead alone
     (l.fus || []).forEach((f, i) => { if (i >= 1 && !f.actual && !f.skipped) { $set[`fus.${i}.skipped`] = true; $set[`fus.${i}.dueBy`] = null; } });
     const n = Object.keys($set).length / 2;
     if (!n) continue;
@@ -1048,9 +1049,9 @@ export async function clearTmrFollowups() {
 }
 export async function tmrClearOnce() {
   const saved = (await LeadConfig.findById("main").lean())?.v || {};
-  if (saved.tmrClearV1) return;
+  if (saved.tmrClearV2) return; // V2: V1 only matched leads whose FU1 had a saved call
   const r = await clearTmrFollowups();
-  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.tmrClearV1": new Date() } }, { upsert: true });
+  await LeadConfig.findByIdAndUpdate("main", { $set: { "v.tmrClearV2": new Date() } }, { upsert: true });
   console.log(`[leads] TMR follow-ups removed: ${r.calls} call(s) on ${r.leads} lead(s)`);
 }
 

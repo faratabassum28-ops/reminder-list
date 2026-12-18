@@ -29,6 +29,14 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
     catch (e) { toast(e.message, "bad"); }
     setDnping(false);
   };
+  const [tmrClearing, setTmrClearing] = useState(false);
+  const clearTmr = async () => {
+    if (!window.confirm("Remove the pending follow-up calls (FU2, FU3 ...) of all Tarot Mastery Retreat / TMR leads whose first call is done? FU1 is not touched. This cannot be undone.")) return;
+    setTmrClearing(true);
+    try { const r = await api.ldClearTmrFollowups(); await load(); toast(r.calls ? `${r.calls} TMR follow-up call${r.calls > 1 ? "s" : ""} removed on ${r.leads} lead${r.leads > 1 ? "s" : ""}` : "No pending TMR follow-ups found", "good"); }
+    catch (e) { toast(e.message, "bad"); }
+    setTmrClearing(false);
+  };
   const clearOld = async () => {
     if (!window.confirm("Close ALL calls planned before today that are still not done? This cannot be undone.")) return;
     setClearing(true);
@@ -137,6 +145,11 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
       <Panel title="🧹 Fresh start">
         <p className="ld-small" style={{ marginTop: 0 }}>Closes every call that was planned before today and is still not done, so nothing is left over as "delayed". Each lead's next call (today or later) still comes up as normal. Leads whose last call was DNP are not closed — their pending calls move to the next slots. This cannot be undone.</p>
         <button type="button" className="ld-btn ld-btn-remove" disabled={clearing} onClick={clearOld}>{clearing ? "Clearing…" : "Clear all old pending calls"}</button>
+      </Panel>
+
+      <Panel title="🧹 TMR follow-ups">
+        <p className="ld-small" style={{ marginTop: 0 }}>Removes the pending follow-up calls (FU2, FU3 ...) of every Tarot Mastery Retreat / TMR lead whose first call is already done. They leave Today / Delayed Follow-ups and Team Performance, and the DNP re-open does not bring them back. FU1 and calls already made are not touched. This cannot be undone.</p>
+        <button type="button" className="ld-btn ld-btn-remove" disabled={tmrClearing} onClick={clearTmr}>{tmrClearing ? "Removing…" : "Remove TMR follow-up calls"}</button>
       </Panel>
 
       <Panel title="📞 DNP follow-ups">
