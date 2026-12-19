@@ -87,6 +87,7 @@ function shape(s, byId, req, viewer = null) {
     pcAccountable: s.pcAccountable || s.pcAccountableName ? pick(s.pcAccountable, s.pcAccountableName) : null,
     lastUpdatedVia: s.lastUpdatedVia || "",
     canUpdate: mayUpdate(s, req, viewer),
+    canResolve: s.status !== "Resolved", // anyone signed in may mark a slip resolved; only the person it is raised to may do anything else
   };
 }
 
@@ -327,8 +328,9 @@ router.post("/reminders/run", async (req, res) => {
 });
 
 // ------------------------------------------------------------- update ----
-// Status / resolution note / planned date — ONLY by the person the slip is
-// raised to. Not the submitter, not admins. (Same rule as the Slack buttons.)
+// Status / resolution note / planned date — by the person the slip is raised to.
+// The ONE exception: ANYONE signed in may mark a slip Resolved (optionally with a note).
+// Start working / Reopen / planned date stay with the person it is raised to.
 router.patch("/:id", async (req, res) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ error: "Invalid Help Slip ID" });
@@ -336,7 +338,8 @@ router.patch("/:id", async (req, res) => {
     if (!slip) return res.status(404).json({ error: "Help Slip not found" });
 
     const me = await myDoer(req);
-    const allowed = mayUpdate(slip, req, me);
+    const resolveOnly = req.body?.status === "Resolved" && req.body.plannedResolution === undefined;
+    const allowed = mayUpdate(slip, req, me) || resolveOnly;
     // Someone uninvolved (and not an admin) gets a 404 so existence isn't leaked.
     if (!isAdmin(req) && !allowed && !isOwner(slip, req, me)) return res.status(404).json({ error: "Help Slip not found" });
     if (!allowed) {
@@ -351,6 +354,7 @@ router.patch("/:id", async (req, res) => {
       slip.resolvedAt = status === "Resolved" ? new Date() : null;
     }
     if (resolutionNote !== undefined) slip.resolutionNote = String(resolutionNote || "").trim().slice(0, 2000);
+    if (status === "Resolved" && before !== "Resolved" && !slip.resolutionNote && !mayUpdate(slip, req, me)) slip.resolutionNote = `Marked resolved by ${me?.name || req.user.name}.`;
     if (plannedResolution !== undefined) {
       if (plannedResolution === null || plannedResolution === "") slip.plannedResolution = null;
       else {

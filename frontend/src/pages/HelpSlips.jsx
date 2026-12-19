@@ -214,11 +214,15 @@ function SlipCard({ s, box, open, onToggle, onChanged, toast }) {
           ) : (
             <>
               {s.resolutionNote && <p className="ticket-note"><strong>Note from {s.raisedTo?.name}:</strong> {s.resolutionNote}</p>}
-              {s.status === "Open" && (
-                <div className="ticket-actions">
-                  <button type="button" className="btn-ghost danger" disabled={busy} onClick={withdraw}>Withdraw Help Slip</button>
-                </div>
+              {s.canResolve && (
+                <label className="modal-field">Resolution note (optional)
+                  <textarea rows={2} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} placeholder="How was it resolved?" />
+                </label>
               )}
+              <div className="ticket-actions">
+                {s.canResolve && <button type="button" disabled={busy} onClick={() => setStatus("Resolved")}>Mark resolved</button>}
+                {s.status === "Open" && <button type="button" className="btn-ghost danger" disabled={busy} onClick={withdraw}>Withdraw Help Slip</button>}
+              </div>
             </>
           )}
         </div>

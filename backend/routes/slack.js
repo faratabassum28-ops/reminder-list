@@ -113,9 +113,9 @@ async function handleSlipAction(payload) {
     return respondToInteraction(responseUrl, { replace_original: true, ...buildClosedNote("This Help Slip no longer exists.") });
   }
 
-  // Same rule as the website: ONLY the person it was raised to may update it (not admins).
+  // Same rule as the website: ANYONE may press Resolved; "In Progress" is only for the person it was raised to.
   // A name that is not in the Doer List has no inbox, so the submitter updates it instead.
-  if (String(slip.raisedTo || slip.submittedBy) !== String(clicker._id)) {
+  if (kind !== "Resolved" && String(slip.raisedTo || slip.submittedBy) !== String(clicker._id)) {
     return respondToInteraction(responseUrl, ephemeral(`Only ${slip.raisedTo ? slip.raisedToName || "the person it was raised to" : slip.submittedByName} can update Help Slip #${slip.slipNo}.`));
   }
 

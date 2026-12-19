@@ -109,7 +109,7 @@ export default function HelpSlipsAll({ onChanged }) {
     <div className="page">
       <PageHeader
         title="All Help Slips"
-        subtitle="Every Help Slip, newest first — only the person it was raised to can change its status"
+        subtitle="Every Help Slip, newest first — anyone can mark a slip resolved; only the person it was raised to can change it otherwise"
         meta={data.rows && <span className="chip"><strong>{total.toLocaleString()}</strong> {debouncedQ || status || dateFilter.active ? "in view" : "total"}</span>}
       />
       {error && <p className="error">{error}</p>}
@@ -183,10 +183,11 @@ export default function HelpSlipsAll({ onChanged }) {
                         {STATUS_FILTERS.map((x) => <option key={x}>{x}</option>)}
                       </select>
                     ) : (
-                      <span title={`Only ${s.raisedTo?.name || "the person it was raised to"} can change this`}>
+                      <span title={`Only ${s.raisedTo?.name || "the person it was raised to"} can change this, except marking it resolved`}>
                         <StatusBadge status={s.status} />
                       </span>
                     )}
+                    {!s.canUpdate && s.canResolve && <button type="button" className="link-btn" disabled={busyId === s._id} onClick={() => changeStatus(s, "Resolved")}>✓ Mark resolved</button>}
                   </td>
                   <td className="col-note">
                     <NoteCell slip={s} busy={busyId === s._id} onSave={saveNote} readOnly={!s.canUpdate} />
