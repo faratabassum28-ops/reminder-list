@@ -18,20 +18,21 @@ function usableShip(ship, doc) {
   if (!ship || ship.found === false || !ship.awb) return null;
   if (!MOVED_ON.includes(ship.group)) return null;
   const chosen = doc && doc.dq && doc.dq.provider && doc.dq.provider.name;
-  if (chosen && (ship.provider || 'shipway') !== chosen) return null;
+  if (chosen && (ship.provider || 'shipway') !== chosen && !ship.awbMatch) return null; // awbMatch: found under the AWB the team used, so whichever service answers is right
   return ship;
 }
 
 // doc: held DeskOrder. ship: its own ShipwayShipment. twin: the -C DeskOrder linked to it (or null). twinShip: the twin's ShipwayShipment (or null).
 function decide({ doc, ship, twin = null, twinShip = null }) {
   if (!doc || doc.stage !== 'dispatch' || !(doc.dq && doc.dq.hold && doc.dq.hold.at)) return null;
-  const own = usableShip(ship, doc);
-  if (own) return { action: 'handed_over', ship: own };
-  // The original of a partial payment: its "-C" twin is the order that ships. The twin counts as shipped when it was handed over here, or its parcel has moved.
+  // The original of a partial payment: its "-C" twin is the order that ships, so the original is closed as replaced (never counted as a second dispatched order).
+  // The twin counts as shipped when it was handed over here, or its parcel has moved. This comes BEFORE the order's own status.
   if (!doc.replacementOf && twin && twin.stage !== 'cancelled') {
     const twinMoved = twin.stage === 'dispatched' || !!usableShip(twinShip, twin);
     if (twinMoved) return { action: 'replaced', twin };
   }
+  const own = usableShip(ship, doc);
+  if (own) return { action: 'handed_over', ship: own };
   return null;
 }
 

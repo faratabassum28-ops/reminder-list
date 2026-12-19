@@ -343,7 +343,7 @@ async function trackHeldByAwb(d, cache) {
       let td = null;
       try { td = await rocket.trackByAwb(awb); } catch (e) { if (e.code === 'auth' || e.code === 'not_configured') throw e; }
       const shaped = td && fromShiprocket({ channel_order_id: OK.channelId(d.orderId), shipments: [{ awb, courier: '' }] }, td);
-      cache.set(awb, shaped ? { ...normalizeShiprocket(shaped, OK.channelId(d.orderId)), provider: 'shiprocket' } : null);
+      cache.set(awb, shaped ? { ...normalizeShiprocket(shaped, OK.channelId(d.orderId)), provider: 'shiprocket', awbMatch: true } : null);
       await new Promise((r) => setTimeout(r, 120));
     }
     const hit = cache.get(awb);
@@ -354,7 +354,7 @@ async function trackHeldByAwb(d, cache) {
 async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now = new Date() } = {}) {
   if (holdSweepBusy) throw httpErr(409, 'The Hold queue check is already running');
   holdSweepBusy = true;
-  const out = { checked: 0, handedOver: [], replaced: [], refreshed: 0, trackedByAwb: 0, failed: [] };
+  const out = { checked: 0, handedOver: [], replaced: [], left: [], refreshed: 0, trackedByAwb: 0, failed: [] };
   try {
     const held = await DeskOrder.find({ stage: 'dispatch', 'dq.hold.at': { $ne: null } }).sort({ 'dq.hold.at': 1 }).limit(limit).lean();
     out.checked = held.length;
@@ -390,13 +390,26 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
     }
     const ships = await ShipwayShipment.find({ orderId: { $in: watchIds }, found: true }).lean();
     const shipOf = new Map(ships.map((x) => [x.orderId, x]));
-    const awbCache = new Map();
+    const awbCache = new Map(); const asked = new Map(); // asked: what the couriers said about orders that stay on hold
     // the saved answer when it proves the parcel moved; otherwise (refresh on) ask the courier about the AWB the team used
     const shipFor = async (d) => {
       const saved = shipOf.get(d.orderId);
       if (HS.usableShip(saved, d)) return saved;
       if (!refresh) return saved;
       try { const t = await trackHeldByAwb(d, awbCache); if (t) { out.trackedByAwb++; return t; } } catch (e) { out.failed.push({ orderId: d.orderId, error: e.message }); }
+      // The team may have booked it in one service and shipped it from the other (Shipway lookups need no AWB). Trusted only when it carries the AWB the team used.
+      const client = require('./shipwayClient');
+      if (client.isConfigured() && !(saved && (saved.provider || 'shipway') === 'shipway' && HS.usableShip(saved, d))) {
+        try {
+          const r = await client.getOrderShipmentDetails(d.orderId);
+          if (r.found) {
+            const { normalizeShipment } = require('../lib/shipwayMap');
+            const x = { ...normalizeShipment(r.response, r.id), provider: 'shipway' };
+            if (x.awb && (heldAwbs(d).includes(x.awb) || !(d.dq && d.dq.provider && d.dq.provider.name))) { x.awbMatch = true; if (HS.usableShip(x, d)) { out.trackedByAwb++; return x; } }
+            asked.set(d.orderId, `Shipway: ${x.status || '?'} (AWB ${x.awb || '-'})`);
+          }
+        } catch (e) { if (e.code !== 'auth' && e.code !== 'not_configured') out.failed.push({ orderId: d.orderId, error: e.message }); }
+      }
       return saved;
     };
     for (const d of held) {
@@ -406,8 +419,13 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
         const k = keyTwins(d).find((id) => HS.usableShip(shipOf.get(id), { dq: {} }));
         if (k) { twin = { orderId: k, stage: null }; twinShip = shipOf.get(k); }
       }
-      const verdict = HS.decide({ doc: d, ship: await shipFor(d), twin, twinShip });
-      if (!verdict) continue;
+      const own = await shipFor(d);
+      const verdict = HS.decide({ doc: d, ship: own, twin, twinShip });
+      if (!verdict) { // why it stays: what we saw, so a person can tell "nothing yet" from "we cannot see it"
+        const seen = heldAwbs(d).map((a) => (awbCache.has(a) ? `${a}: ${awbCache.get(a) ? awbCache.get(a).status + ' [' + awbCache.get(a).group + ']' : 'courier has no tracking'}` : null)).filter(Boolean);
+        out.left.push({ orderId: d.orderId, name: OK.displayName(d.orderId), step: d.dq && d.dq.step, provider: (d.dq && d.dq.provider && d.dq.provider.name) || null, deskAwb: heldAwbs(d), saved: own ? `${own.status} [${own.group}] AWB ${own.awb || '-'} (${own.provider || 'shipway'})` : 'none', byAwb: seen, other: asked.get(d.orderId) || null, twin: twin ? OK.displayName(twin.orderId) : null });
+        continue;
+      }
       try {
         if (verdict.action === 'handed_over') {
           if (!dryRun) await applyTransition(d, HS.handedOverUpdate(d, verdict.ship, now), { assign: false });
