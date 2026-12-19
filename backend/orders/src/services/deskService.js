@@ -439,8 +439,10 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
           if (r.found) {
             const { normalizeShipment } = require('../lib/shipwayMap');
             const x = { ...normalizeShipment(r.response, r.id), provider: 'shipway' };
-            if (x.awb && (heldAwbs(d).includes(x.awb) || !(d.dq && d.dq.provider && d.dq.provider.name))) { x.awbMatch = true; if (HS.usableShip(x, d)) { out.trackedByAwb++; return x; } }
-            asked.set(d.orderId, `Shipway: ${x.status || '?'} (AWB ${x.awb || '-'})`);
+            // Shipway answered for this exact order number with a tracking number, so the order really is in Shipway. When its parcel has moved (usableShip checks the group),
+            // that is proof enough, even if the AWB is not the one the team typed here (the team booked it again in Shipway, or shipped it from there directly).
+            if (x.awb) { x.awbMatch = true; if (HS.usableShip(x, d)) { out.trackedByAwb++; return x; } }
+            asked.set(d.orderId, `Shipway: ${x.status || '?'} [${x.group || '-'}] (AWB ${x.awb || '-'})`);
           }
         } catch (e) { if (e.code !== 'auth' && e.code !== 'not_configured') out.failed.push({ orderId: d.orderId, error: e.message }); }
       }
@@ -448,6 +450,7 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
     };
     for (const d of held) {
       let twin = twinFor(d); let twinShip = null;
+      if (twin && twin.stage === 'cancelled') twin = null; // a cancelled -C order proves nothing: look for the live one below (key, then Shiprocket by name)
       if (twin) twinShip = await shipFor(twin);
       else { // no desk order for the twin, but the courier may still hold one under its key
         const k = keyTwins(d).find((id) => HS.usableShip(shipOf.get(id), { dq: {} }));
@@ -456,8 +459,14 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
       // A "-C" twin made in Shiprocket itself leaves no trace here (no desk order, no saved status): ask Shiprocket for "<number>-C" by name.
       const twinProven = twin && (twin.stage === 'dispatched' || HS.usableShip(twinShip, twin.dq ? twin : { dq: {} }));
       if (refresh && !twinProven && !d.replacementOf && d.orderId < OK.C_OFFSET) {
-        const t = await twinAtShiprocket(OK.replacementIdFor(d.orderId, 1), twinCache, asked, d.orderId);
-        if (t) { twin = twin || { orderId: OK.replacementIdFor(d.orderId, 1), stage: null }; twinShip = t; }
+        const notes = [];
+        for (const n of [1, 2]) { // #1300-C, then #1300-C2
+          const key = OK.replacementIdFor(d.orderId, n);
+          const t = await twinAtShiprocket(key, twinCache, asked, d.orderId);
+          notes.push(asked.get(d.orderId));
+          if (t) { twin = twin && twin.orderId === key ? twin : { orderId: key, stage: null }; twinShip = t; break; }
+        }
+        if (!twinShip || !HS.usableShip(twinShip, { dq: {} })) asked.set(d.orderId, notes.filter(Boolean).join(' | '));
       }
       const own = await shipFor(d);
       const verdict = HS.decide({ doc: d, ship: own, twin, twinShip });
@@ -471,12 +480,13 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
           if (!dryRun) await applyTransition(d, HS.handedOverUpdate(d, verdict.ship, now), { assign: false });
           out.handedOver.push({ orderId: d.orderId, name: OK.displayName(d.orderId), status: verdict.ship.status, group: verdict.ship.group, awb: verdict.ship.awb });
         } else {
-          const name = (d.replacement && d.replacement.name) || OK.displayName(twin.orderId);
+          const name = (d.replacement && d.replacement.orderId === twin.orderId && d.replacement.name) || OK.displayName(twin.orderId);
           if (!dryRun) await applyTransition(d, HS.replacedUpdate(d, twin, name, now), { assign: false });
           out.replaced.push({ orderId: d.orderId, name: OK.displayName(d.orderId), twin: name });
         }
       } catch (e) { if (e.status !== 409) out.failed.push({ orderId: d.orderId, error: e.message }); } // 409: someone just resumed or moved it, which is fine
     }
+    if (out.left.length || out.failed.length) console.log(`[desk] Hold sweep: ${out.left.length} still on hold (${out.left.slice(0, 15).map((x) => `${x.name}: ${x.other || x.saved}`).join('; ')}), ${out.failed.length} lookup/save problems${out.failed.length ? ` (${out.failed.slice(0, 5).map((f) => `#${f.orderId}: ${f.error}`).join('; ')})` : ''}`);
     if (!dryRun && (out.handedOver.length || out.replaced.length)) {
       transitCache = new Map(); // the In-transit tab must show the new orders at once
       console.log(`[desk] Hold sweep: ${out.handedOver.length} moved to In-transit orders, ${out.replaced.length} closed as replaced by their -C order`);

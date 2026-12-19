@@ -227,20 +227,21 @@ test('an original whose own AWB shows delivered is still closed as replaced when
   assert.deepEqual(r.replaced.map((x) => x.orderId), [3826]); assert.equal(r.handedOver.length, 0);
 });
 
-test('booked at one service, shipped from the other: the other service counts when it carries the AWB the team used', async () => {
+test('booked at one service, shipped from the other: the other service counts, whatever AWB it carries, once its parcel has moved', async () => {
   reset();
   const shipwayPath = require.resolve('../src/services/shipwayClient');
   const real = require(shipwayPath);
-  const fake = { ...real, isConfigured: () => true, getOrderShipmentDetails: async (id) => (id === 3708 ? { found: true, id: '3708', response: { current_status_code: 'RTD', current_status: 'RTO delivered', awbno: 'A3708', carrier: 'Xpressbees', time: '2026-12-17 10:00:00' } } : id === 3709 ? { found: true, id: '3709', response: { current_status_code: 'DEL', current_status: 'Delivered', awbno: 'SOMEONE-ELSES', carrier: 'X' } } : { found: false }) };
+  const fake = { ...real, isConfigured: () => true, getOrderShipmentDetails: async (id) => (id === 3708 ? { found: true, id: '3708', response: { current_status_code: 'RTD', current_status: 'RTO delivered', awbno: 'A3708', carrier: 'Xpressbees', time: '2026-12-17 10:00:00' } } : id === 3709 ? { found: true, id: '3709', response: { current_status_code: 'DEL', current_status: 'Delivered', awbno: 'SOMEONE-ELSES', carrier: 'X' } } : id === 3710 ? { found: true, id: '3710', response: { current_status_code: 'SCH', current_status: 'Shipment booked', awbno: 'B3710', carrier: 'X' } } : { found: false }) };
   require.cache[shipwayPath].exports = fake;
   try {
     await withRocket(async () => {
       held(3708, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A3708' } } }); ship(3708, { provider: 'shiprocket', awb: 'NEWER', status: 'Unknown', statusCode: '', group: 'other', final: false });
-      held(3709, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A3709' } } }); // Shipway answers with a DIFFERENT AWB: not trusted
+      held(3709, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A3709' } } }); // Shipway answers with a DIFFERENT AWB, but it is delivered: the parcel moved
+      held(3710, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A3710' } } }); // Shipway only has it booked: stays on hold
       const r = await svc.reconcileHeld({ dryRun: true });
-      assert.deepEqual(r.handedOver.map((x) => x.orderId), [3708]);
-      assert.equal(r.handedOver[0].group, 'rto');
-      assert.equal(r.left.length, 1); assert.equal(r.left[0].orderId, 3709); assert.match(r.left[0].other, /Shipway: Delivered/);
+      assert.deepEqual(r.handedOver.map((x) => x.orderId).sort(), [3708, 3709]);
+      assert.equal(r.handedOver.find((x) => x.orderId === 3708).group, 'rto');
+      assert.equal(r.left.length, 1); assert.equal(r.left[0].orderId, 3710); assert.match(r.left[0].other, /Shipway: Shipment booked/);
     });
   } finally { require.cache[shipwayPath].exports = real; }
 });
@@ -265,4 +266,18 @@ test('track-debug returns only status fields', async () => {
     const r = await svc.trackDebug(['ZZ1', 'NONE']);
     assert.equal(r[0].current_status, 'Delivered'); assert.equal(r[1].tracking, 'none');
   });
+});
+
+test('a cancelled -C desk order does not hide the live -C2 twin, and -C2 is also asked at Shiprocket', async () => {
+  reset();
+  const delivered = (name) => ({ found: true, id: name, response: { order: { channel_order_id: name, shipments: [{ awb: 'AC2', courier: 'Delhivery' }] }, track: { shipment_track: [{ current_status: 'Delivered', awb_code: 'AC2' }], shipment_status: 7, shipment_track_activities: [] } } });
+  const fake3 = { ...fakeRocket, getOrderShipment: async (id) => (id === 20003214 ? delivered('3214-C2') : { found: false }) };
+  const keep = require.cache[rocketPath].exports; require.cache[rocketPath].exports = fake3;
+  try {
+    held(3214, { replacement: { orderId: 10003214, name: '#3214-C' } });
+    models.DeskOrder.docs.push({ _id: newId(), orderId: 10003214, orderAt: T0, stage: 'cancelled', replacementOf: 3214, rev: 0, log: [], dq: { step: 'slip' } });
+    const r = await svc.reconcileHeld({ dryRun: true });
+    assert.deepEqual(r.replaced.map((x) => x.orderId), [3214]);
+    assert.equal(r.replaced[0].twin, '#3214-C2');
+  } finally { require.cache[rocketPath].exports = keep; }
 });
