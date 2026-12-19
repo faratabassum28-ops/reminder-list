@@ -177,7 +177,7 @@ test('a dry run reports but changes nothing; running again after a real run does
 const rocketPath = require.resolve('../src/services/shiprocketClient');
 const realRocket = require(rocketPath);
 const tracks = {};
-const fakeRocket = { ...realRocket, isConfigured: () => true, isMock: () => false, trackByAwb: async (awb) => tracks[awb] || null };
+const fakeRocket = { ...realRocket, isConfigured: () => true, isMock: () => false, trackByAwb: async (awb) => tracks[awb] || null, getOrderShipment: async () => ({ found: false }) };
 const withRocket = async (fn) => { const keep = require.cache[rocketPath].exports; require.cache[rocketPath].exports = fakeRocket; try { await fn(); } finally { require.cache[rocketPath].exports = keep; } };
 const track = (awb, text, num) => { tracks[awb] = { shipment_track: [{ current_status: text, courier_name: 'Delhivery', awb_code: awb }], shipment_status: num, shipment_track_activities: [{ date: '2026-12-18 10:00:00', 'sr-status-label': text.toUpperCase() }] }; };
 
@@ -243,4 +243,26 @@ test('booked at one service, shipped from the other: the other service counts wh
       assert.equal(r.left.length, 1); assert.equal(r.left[0].orderId, 3709); assert.match(r.left[0].other, /Shipway: Delivered/);
     });
   } finally { require.cache[shipwayPath].exports = real; }
+});
+
+test('a -C twin that exists only inside Shiprocket (no desk order, nothing saved) closes its held original once it is delivered', async () => {
+  reset();
+  const fake2 = { ...fakeRocket, getOrderShipment: async (id) => (id === 10002973 ? { found: true, id: '2973-C', response: { order: { channel_order_id: '2973-C', shipments: [{ awb: 'AC1', courier: 'Delhivery' }] }, track: { shipment_track: [{ current_status: 'Delivered', awb_code: 'AC1' }], shipment_status: 7, shipment_track_activities: [] } } } : { found: false }) };
+  const keep = require.cache[rocketPath].exports; require.cache[rocketPath].exports = fake2;
+  try {
+    held(2973, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A2973' } } });
+    held(2974, { dq: { provider: { name: 'shiprocket' }, awb: { awb: 'A2974' } } });
+    const r = await svc.reconcileHeld({ dryRun: true });
+    assert.deepEqual(r.replaced.map((x) => x.orderId), [2973]);
+    assert.equal(r.replaced[0].twin, '#2973-C');
+    assert.match(r.left.find((x) => x.orderId === 2974).other, /#2974-C at Shiprocket: not found/);
+  } finally { require.cache[rocketPath].exports = keep; }
+});
+
+test('track-debug returns only status fields', async () => {
+  await withRocket(async () => {
+    track('ZZ1', 'Delivered', 7);
+    const r = await svc.trackDebug(['ZZ1', 'NONE']);
+    assert.equal(r[0].current_status, 'Delivered'); assert.equal(r[1].tracking, 'none');
+  });
 });

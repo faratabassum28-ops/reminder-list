@@ -351,6 +351,40 @@ async function trackHeldByAwb(d, cache) {
   }
   return null;
 }
+// "#1300-C" looked up in Shiprocket by its name -> its stored shape when its parcel has moved, else null. Remembers the answer for this run.
+async function twinAtShiprocket(twinKey, cache, asked, forOrderId) {
+  const rocket = require('./shiprocketClient');
+  if (!rocket.isConfigured()) return null;
+  if (!cache.has(twinKey)) {
+    let doc = null; let said = 'not found';
+    try {
+      const r = await rocket.getOrderShipment(twinKey);
+      if (r.found) {
+        const { fromShiprocket, normalizeShiprocket } = require('../lib/shiprocketMap');
+        const shaped = fromShiprocket(r.response.order, r.response.track);
+        if (shaped) { doc = { ...normalizeShiprocket(shaped, r.id), provider: 'shiprocket', awbMatch: true }; said = `${doc.status} [${doc.group}] AWB ${doc.awb}`; } else said = 'in Shiprocket, no AWB yet';
+      }
+    } catch (e) { said = `lookup failed: ${e.message}`; } // never stops the sweep: the reason is shown in the report
+    cache.set(twinKey, { doc, said });
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  const hit = cache.get(twinKey);
+  asked.set(forOrderId, `${OK.displayName(twinKey)} at Shiprocket: ${hit.said}`);
+  return hit.doc && HS.usableShip(hit.doc, { dq: {} }) ? hit.doc : null;
+}
+// Admin helper: what Shiprocket's tracking really answers for these AWBs (status fields only), for orders that stay "Unknown".
+async function trackDebug(awbs) {
+  const rocket = require('./shiprocketClient');
+  if (!rocket.isConfigured()) throw httpErr(400, 'Shiprocket is not connected on this server');
+  const out = [];
+  for (const awb of [...new Set((awbs || []).map((a) => String(a).trim()).filter(Boolean))].slice(0, 20)) {
+    const td = await rocket.trackByAwb(awb);
+    const t = (td && td.shipment_track && td.shipment_track[0]) || {};
+    out.push(td ? { awb, track_status: td.track_status, shipment_status: td.shipment_status, error: td.error || null, current_status: t.current_status || null, courier: t.courier_name || null, pickup_date: t.pickup_date || null, delivered_date: t.delivered_date || null, activities: (td.shipment_track_activities || []).slice(0, 4).map((a) => ({ date: a.date, status: a.status, label: a['sr-status-label'], activity: a.activity, location: a.location })) } : { awb, tracking: 'none' });
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return out;
+}
 async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now = new Date() } = {}) {
   if (holdSweepBusy) throw httpErr(409, 'The Hold queue check is already running');
   holdSweepBusy = true;
@@ -390,7 +424,7 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
     }
     const ships = await ShipwayShipment.find({ orderId: { $in: watchIds }, found: true }).lean();
     const shipOf = new Map(ships.map((x) => [x.orderId, x]));
-    const awbCache = new Map(); const asked = new Map(); // asked: what the couriers said about orders that stay on hold
+    const awbCache = new Map(); const twinCache = new Map(); const asked = new Map(); // asked: what the couriers said about orders that stay on hold
     // the saved answer when it proves the parcel moved; otherwise (refresh on) ask the courier about the AWB the team used
     const shipFor = async (d) => {
       const saved = shipOf.get(d.orderId);
@@ -418,6 +452,12 @@ async function reconcileHeld({ limit = 300, refresh = true, dryRun = false, now 
       else { // no desk order for the twin, but the courier may still hold one under its key
         const k = keyTwins(d).find((id) => HS.usableShip(shipOf.get(id), { dq: {} }));
         if (k) { twin = { orderId: k, stage: null }; twinShip = shipOf.get(k); }
+      }
+      // A "-C" twin made in Shiprocket itself leaves no trace here (no desk order, no saved status): ask Shiprocket for "<number>-C" by name.
+      const twinProven = twin && (twin.stage === 'dispatched' || HS.usableShip(twinShip, twin.dq ? twin : { dq: {} }));
+      if (refresh && !twinProven && !d.replacementOf && d.orderId < OK.C_OFFSET) {
+        const t = await twinAtShiprocket(OK.replacementIdFor(d.orderId, 1), twinCache, asked, d.orderId);
+        if (t) { twin = twin || { orderId: OK.replacementIdFor(d.orderId, 1), stage: null }; twinShip = t; }
       }
       const own = await shipFor(d);
       const verdict = HS.decide({ doc: d, ship: own, twin, twinShip });
@@ -1786,4 +1826,4 @@ function start() {
   try { require('./recancelSweep').start(); } catch (e) { console.warn('[desk] weekly cancelled-orders sweep did not start:', e.message); } // off unless RECANCEL_SWEEP=1
 }
 
-module.exports = { advanceFromSheet, healTeamTags, reconcileHeld, tagShopify, sweepCancelQueue, restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { advanceFromSheet, healTeamTags, reconcileHeld, trackDebug, tagShopify, sweepCancelQueue, restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };

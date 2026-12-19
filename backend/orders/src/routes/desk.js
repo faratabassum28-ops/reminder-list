@@ -132,6 +132,7 @@ router.post('/orders/:orderId/partial/sync-shopify', need('confirmation'), wrap(
 router.get('/dispatch/config', wrap(async (req, res) => res.json(await svc.getDispatchConfig())));
 // Admin: move held orders whose parcel already shipped / was delivered out of the Hold queue now (it also runs by itself every 15 minutes). { dryRun: true } only reports.
 router.post('/dispatch/reconcile-held', adminOnly, wrap(async (req, res) => res.json(await svc.reconcileHeld({ dryRun: !!(req.body && req.body.dryRun), limit: 500 }))));
+router.post('/dispatch/track-debug', adminOnly, wrap(async (req, res) => res.json(await svc.trackDebug(req.body && req.body.awbs))));
 router.put('/dispatch/config', adminOnly, wrap(async (req, res) => res.json(await svc.saveDispatchConfig(req.body || {}))));
 router.get('/dispatch/board', need('packing'), wrap(async (req, res) => res.json(await svc.dispatchBoard({ ...req.query, viewer: req.staff }))));
 router.get('/dispatch/:orderId/awb', need('packing'), wrap(async (req, res) => res.json(await svc.liveAwb(orderIdOf(req)))));
