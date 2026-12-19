@@ -5,26 +5,28 @@ import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, useClock, useDebounced, useDeskConfig, useLabels, useUrlSearch } from './shared.jsx';
+import { isAdmin as isAdminUser } from '../../flowUi.js';
+import { AssigneeRow, Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, WhoFilter, Workload, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
 
 // Cancel Queue: orders that sat in Pending for 48 hours (or got no answer on the last Pending follow-up) without the team confirming or cancelling them.
 // Nothing here is cancelled by the system. Each order needs a final decision from the team, through the same Update status form as everywhere else.
 const waited = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 48) return `${h} h`; return `${Math.floor(h / 24)} d`; };
 
-function CqCard({ o, canAct, now, offset, onChoose, onOpen }) {
+function CqCard({ o, canAct, now, offset, onChoose, onOpen, assign, picked, onPick }) {
   const cq = o.cancelQueue || {};
   const since = cq.at ? waited(now + offset - new Date(cq.at).getTime()) : null;
   const meta = [cq.fromFu ? `From ${cq.fromFu}` : null, o.dnpCount ? `${o.dnpCount} unanswered ${o.dnpCount === 1 ? 'call' : 'calls'}` : null, cq.at ? `Since ${fmtWhen(cq.at)}` : null].filter(Boolean);
   return (
     <article className="cq-card" aria-label={`${o.orderName}, cancel queue`}>
       <header className="cq-head">
-        <div className="cq-id"><button className="cq-link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+        <div className="cq-id">{onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}<button className="cq-link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
         {since && <span className="cq-wait" title="Time in this queue">Waiting {since}</span>}
       </header>
       <div className="cq-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
       <div className="cq-line"><span className="cq-amt">{inr(o.total)}</span><span className="cq-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
       {meta.length > 0 && <div className="cq-meta">{meta.map((m) => <span key={m}>{m}</span>)}</div>}
       {o.lastAction && <p className="cq-last" title={o.lastAction.label}>{o.lastAction.label}</p>}
+      {assign && <AssigneeRow o={o} {...assign} />}
       {canAct && (
         <>
           <div className="cq-contact">
@@ -47,9 +49,12 @@ export default function CancelQueue() {
   const { user } = useStaff();
   const { L } = useLabels();
   const actor = can(user, 'confirmation');
+  const isAdmin = isAdminUser(user);
   const conf = useDeskConfig();
-  const [q, setQ] = useUrlSearch(); const qd = useDebounced(q);
-  const { data, error, loading, reload } = useApi('/desk/board/cancelq', { q: qd });
+  const team = useTeam(); const people = peopleFor(team, 'confirmation');
+  const [q, setQ] = useUrlSearch(() => setWho('')); const qd = useDebounced(q);
+  const [who, setWho] = useState('');
+  const { data, error, loading, reload } = useApi('/desk/board/cancelq', { q: qd, assignee: who });
   useAutoRefresh(reload, 20);
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const { now, offset } = useClock(data && data.now);
@@ -57,6 +62,10 @@ export default function CancelQueue() {
   const [open, setOpen] = useState(null); const [sheet, setSheet] = useState(null);
   const items = (data && data.columns && [...(data.columns[0] || []), ...(data.columns[1] || []), ...(data.columns[2] || []), ...(data.columns[3] || [])]) || [];
   const total = data && data.counts ? data.counts.cancelq : null;
+  const mode = data && data.assign && data.assign.modes ? data.assign.modes.cancelq : 'off';
+  const assign = useAssign({ reload, show });
+  const bulk = useBulkAssign({ items, enabled: isAdmin && mode !== 'off', people, reload, show });
+  const assignProp = mode && mode !== 'off' ? { mode, isAdmin, me: user.id, people, onAssign: assign } : null;
   const hours = conf && conf.cancelQueueHours ? conf.cancelQueueHours : 48;
   const done = () => { setSheet(null); reload(); };
   return (
@@ -71,14 +80,17 @@ export default function CancelQueue() {
       )}
       <div className="filters">
         <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+        <WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />
         <span className="grow" />
         {data && <span className="muted">{data.shown} {data.shown === 1 ? 'order' : 'orders'}</span>}
       </div>
+      {mode !== 'off' && isAdmin && <Workload items={items} />}
+      {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
           items.length === 0
-            ? <Empty title="Nothing to decide">{q ? 'No orders match this.' : `Orders arrive here ${hours} hours after they move to ${L('tabPending')} if nobody has confirmed or cancelled them.`}</Empty>
-            : <div className="cq-grid">{items.map((o) => <CqCard key={o.orderId} o={o} canAct={actor} now={now} offset={offset} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} />)}</div>
+            ? <Empty title="Nothing to decide">{q || who ? 'No orders match this.' : `Orders arrive here ${hours} hours after they move to ${L('tabPending')} if nobody has confirmed or cancelled them.`}</Empty>
+            : <div className="cq-grid">{items.map((o) => <CqCard key={o.orderId} o={o} canAct={actor} now={now} offset={offset} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} assign={assignProp} picked={isAdmin && assignProp ? bulk.picked.includes(o.orderId) : null} onPick={isAdmin && assignProp ? bulk.pick : null} />)}</div>
         )}
       </Loading>
       {sheet && <UpdateStatusSheet order={sheet.order} start={sheet.start} conf={conf} now={now} offset={offset} show={show} onClose={() => setSheet(null)} onDone={done} />}

@@ -14,9 +14,42 @@ test('an order sits in the slot of the column it is in', () => {
   assert.equal(A.slotOf({ stage: 'cancelled' }), null);
 });
 
-test('every column starts switched off, so nothing changes until an admin turns assignment on', () => {
-  assert.ok(A.SLOTS.every((k) => A.DEFAULT_ASSIGN.slots[k].mode === 'off'));
+test('the Confirm, Pending and Dispatch columns start switched off, so nothing changes there until an admin turns assignment on', () => {
+  assert.ok(A.SLOTS.filter((k) => !A.MANUAL_BY_DEFAULT.includes(k)).every((k) => A.DEFAULT_ASSIGN.slots[k].mode === 'off'));
   assert.equal(A.DEFAULT_ASSIGN.visibility, 'all');
+});
+
+test('Hold, Cancel, Partial-pay and Refund queues sit in their own slots and start on Manual, so an admin can assign at once', () => {
+  assert.equal(A.slotOf({ stage: 'cancelq' }), 'cancelq');
+  assert.equal(A.slotOf({ stage: 'partialq', fuNo: 2 }), 'partialq');
+  assert.equal(A.slotOf({ stage: 'refundq', refund: { step: 'process' } }), 'refund1');
+  assert.equal(A.slotOf({ stage: 'refundq', refund: { step: 'inform' } }), 'refund2');
+  assert.equal(A.slotOf({ stage: 'dispatch', dq: { step: 'packed', hold: { at: new Date() } } }), 'hold'); // held: out of its step column, into the Hold list
+  assert.equal(A.slotOf({ stage: 'dispatch', dq: { step: 'packed' } }), 'packed');
+  for (const k of ['hold', 'cancelq', 'partialq', 'refund1', 'refund2']) assert.equal(A.DEFAULT_ASSIGN.slots[k].mode, 'manual');
+  // a setting saved before these columns existed has no entry for them: they still come up as Manual, the older columns keep what was saved
+  const old = { visibility: 'all', keepSamePerson: false, slots: { confirm1: { mode: 'auto', members: [{ id: 'a', weight: 1, on: true }] } } };
+  const next = A.normaliseAssignConfig({}, old, team);
+  assert.equal(next.slots.cancelq.mode, 'manual'); assert.equal(next.slots.confirm1.mode, 'auto'); assert.equal(next.slots.slip.mode, 'off');
+  assert.equal(A.normaliseAssignConfig({ slots: { cancelq: { mode: 'off' } } }, old, team).slots.cancelq.mode, 'off'); // an admin can still switch one off
+});
+
+test('Cancel, Partial-pay and Refund go to the confirmation team, Hold to the packing team', () => {
+  assert.equal(A.roleFits('cancelq', { role: 'confirmation' }), true);
+  assert.equal(A.roleFits('refund1', { role: 'confirmation' }), true);
+  assert.equal(A.roleFits('partialq', { role: 'packing' }), false);
+  assert.equal(A.roleFits('hold', { role: 'packing' }), true);
+  assert.equal(A.roleFits('hold', { role: 'confirmation' }), false);
+  assert.throws(() => cfg({ hold: { members: [{ id: 'a' }] } }), /wrong team/);
+  assert.doesNotThrow(() => cfg({ cancelq: { mode: 'manual', members: [{ id: 'a' }, { id: 'x' }] } }));
+});
+
+test('an order that moves from Pending to the Cancel queue is released from the person it had, and waits for an admin', () => {
+  const doc = { stage: 'cancelq', assignee: { id: 'a', slot: 'pending3' } };
+  const slotConf = { mode: 'manual', members: [] };
+  assert.deepEqual(A.decide(doc, slotConf), { assigneeId: null, reason: 'new_column' });
+  assert.equal(A.decide({ stage: 'cancelq' }, slotConf), null); // nobody yet, and nothing to change: it waits for an admin
+  assert.equal(A.decide({ stage: 'cancelq', assignee: { id: 'b', slot: 'cancelq' } }, slotConf), null); // an admin's choice stays
 });
 
 test('settings are validated in plain words', () => {

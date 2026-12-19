@@ -354,6 +354,32 @@ export function WhoFilter({ value, onChange, people, show = true }) {
   );
 }
 
+// Pick several orders and give them to one person: used by the Cancel, Partial-pay, Refund and On-hold queues. Admins only, and only where assignment is on.
+// items: every order on the page. Returns { picked, pick, bar }: put `bar` above the cards, and give each card `picked` / `onPick={pick}`.
+export function useBulkAssign({ items, enabled, people, reload, show }) {
+  const [picked, setPicked] = useState([]); const [to, setTo] = useState(''); const [busy, setBusy] = useState(false);
+  const pick = useCallback((id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id])), []);
+  const key = items.map((o) => o.orderId).join(',');
+  useEffect(() => { setPicked((p) => { const keep = p.filter((id) => items.some((o) => o.orderId === id)); return keep.length === p.length ? p : keep; }); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post('/desk/assign/bulk', { orderIds: picked, userId: to || null });
+      notifyDesk(); show(r.failed.length ? `${r.done} updated, ${r.failed.length} could not be changed. ${r.failed[0].error}` : `${r.done} order${r.done === 1 ? '' : 's'} updated.`, r.failed.length ? 'err' : 'ok');
+      setPicked([]); reload();
+    } catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
+  };
+  const bar = enabled && picked.length > 0 ? (
+    <div className="bulk-bar" role="region" aria-label="Assign selected orders">
+      <b>{picked.length} selected</b>
+      <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Give to"><option value="">Take off their person</option>{people.map((p) => <option key={p.id} value={p.id}>Give to {p.name}</option>)}</select>
+      <button className="btn good" disabled={busy} onClick={apply}>{busy ? 'Saving…' : 'Apply'}</button>
+      <button className="btn ghost" onClick={() => setPicked([])}>Clear</button>
+    </div>
+  ) : null;
+  return { picked, pick, bar };
+}
+
 // Tiny per-person count under a column title: "Asha 4 · Bala 3 · Unassigned 1".
 export function Workload({ items }) {
   if (!items.length) return null;

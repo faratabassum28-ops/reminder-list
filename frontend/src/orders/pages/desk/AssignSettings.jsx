@@ -4,11 +4,15 @@ import { useToast } from '../../deskUi.jsx';
 import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
 import { notifyDesk, useLabels } from './shared.jsx';
 
-// Settings, Team assignment: for every column of the three queues choose Off / Manual / Auto, who is on it and each person's share.
+// Settings, Team assignment: for every column of the queues choose Off / Manual / Auto, who is on it and each person's share.
 const GROUPS = [
   { title: 'Confirm queue', kind: 'confirmation', slots: [['confirm1', 'fu1'], ['confirm2', 'fu2'], ['confirm3', 'fu3']] },
   { title: 'Pending orders', kind: 'confirmation', slots: [['pending1', 'day1'], ['pending2', 'day2'], ['pending3', 'day3']] },
   { title: 'Dispatch queue', kind: 'packing', slots: [['slip', 'stepSlip'], ['manifest', 'stepManifest'], ['packed', 'stepPacked'], ['handover', 'stepHandover']] },
+  { title: 'On hold', kind: 'packing', slots: [['hold', null, 'On hold']] },
+  { title: 'Cancel queue', kind: 'confirmation', slots: [['cancelq', null, 'Waiting for a decision']] },
+  { title: 'Partial-pay queue', kind: 'confirmation', slots: [['partialq', null, 'Follow-ups']] },
+  { title: 'Refund queue', kind: 'confirmation', slots: [['refund1', null, 'Step 1 · Process refund'], ['refund2', null, 'Step 2 · Inform the customer']] },
 ];
 const MODES = [['off', 'Off', 'Everyone sees every order.'], ['manual', 'Manual', 'An admin gives each order to a person, or a person takes it.'], ['auto', 'Auto', 'Orders are shared out by themselves, in the ratio below.']];
 const ratioText = (members, name) => {
@@ -50,14 +54,15 @@ export default function AssignSettings() {
       {GROUPS.map((g) => (
         <div key={g.title} className="asg-group">
           <h3>{g.title}</h3>
-          {g.slots.map(([k, labelKey], gi) => {
+          {g.slots.map(([k, labelKey, plain]) => {
+            const title = labelKey ? L(labelKey) : plain;
             const s = cfg.slots[k]; const people = eligible(g.kind); const load = (data.load[k]) || {};
             return (
               <div className="asg-slot" key={k}>
                 <div className="asg-head">
-                  <b>{L(labelKey)}</b>
+                  <b>{title}</b>
                   <span className="muted">{(load.none || 0) + Object.entries(load).filter(([x]) => x !== 'none').reduce((n, [, v]) => n + v, 0)} open{load.none ? ` · ${load.none} unassigned` : ''}</span>
-                  <div className="sd-seg asg-modes" role="radiogroup" aria-label={`${L(labelKey)} assignment`}>
+                  <div className="sd-seg asg-modes" role="radiogroup" aria-label={`${title} assignment`}>
                     {MODES.map(([m, label, tip]) => <button key={m} type="button" role="radio" aria-checked={s.mode === m} title={tip} className={s.mode === m ? 'on' : ''} onClick={() => setSlot(k, { mode: m })}>{label}</button>)}
                   </div>
                 </div>
@@ -84,7 +89,7 @@ export default function AssignSettings() {
                     {s.mode === 'auto' && ratioText(s.members, nameOf) && <p className="sd-sum">Ratio: {ratioText(s.members, nameOf)}</p>}
                     <div className="asg-tools">
                       {s.mode === 'auto' && <button type="button" className="btn ghost" disabled={busy} onClick={() => reshare(k)}>Share out again</button>}
-                      <button type="button" className="btn ghost" onClick={() => copyTo(g, k)}>Copy this to the other {g.title} columns</button>
+                      {g.slots.length > 1 && <button type="button" className="btn ghost" onClick={() => copyTo(g, k)}>Copy this to the other {g.title} columns</button>}
                     </div>
                   </>
                 )}

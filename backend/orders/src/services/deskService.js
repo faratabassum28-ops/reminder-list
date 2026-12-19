@@ -16,6 +16,9 @@ const { rolesOf, isAdmin } = require('../lib/staffAuth');
 const httpErr = D.httpErr;
 const ACTIVE = ['confirm', 'pending', 'dispatch'];
 const OPEN_STAGES = [...ACTIVE, 'cancelq', 'partialq']; // orders cancelled in Shopify are cancelled here too, from any of these
+// Every stage where somebody has to work the order, so every one of them can be given to a person (see lib/assign.js for the slots).
+const ASSIGNABLE = [...ACTIVE, 'cancelq', 'partialq', 'refundq'];
+const ASSIGN_FIELDS = 'orderId stage fuNo dq assignee refund.step confirmedAt dueAt orderAt rev';
 
 // ---------------------------------------------------------------- settings
 // The queue starts from the day the desk was first opened, so the last 60 days of old orders do not flood it. Admins can move the date back.
@@ -78,6 +81,7 @@ async function sweepCancelQueue(now = new Date()) {
     try { await applyTransition(doc, D.transition(doc, 'to_cancelq', {}, conf, { id: 'system', name: 'System' }, {}, now), { assign: false }); moved++; }
     catch (e) { if (e.status !== 409) console.warn(`[desk] cancel-queue move for #${doc.orderId} failed:`, e.message); } // 409: someone just decided it, which is exactly what we want
   }
+  if (moved) await autoAssign().catch((e) => console.warn('[desk] auto-assign failed:', e.message)); // one pass for the whole batch: the Cancel queue has its own person rule
   return moved;
 }
 // "#1300-C" is in the desk: write the link on both sides (the original shows "replaced by #1300-C", the twin shows how much was already paid).
@@ -173,14 +177,13 @@ async function act(user, orderId, action, input = {}) {
     if (twin && twin.stage !== 'cancelled') throw httpErr(409, `${OK.displayName(orderId)} was replaced by ${doc.replacement.name || OK.displayName(twin.orderId)} after a partial payment, and that order is still live. Restoring this one would create a duplicate. Cancel ${doc.replacement.name || OK.displayName(twin.orderId)} first if it was a mistake.`);
   }
   const t = D.transition(doc, action, input, await getConfig(), user, { total, orderId, financialStatus });
-  const out = brief(await applyTransition(doc, t, { assign: !REFUND_ACTIONS.includes(action) })); // refund orders leave the shared-out queues
+  const out = brief(await applyTransition(doc, t)); // the order is now in its next column: give it to that column's person (refund steps have their own too)
   if (action === 'refund_process') out.refundResult = await propagateRefund(orderId); // awaited on purpose: the money has moved, so the team must see at once what could not be cancelled
   tagShopify(orderId, action === 'ppq_followup' && out.stage === 'dispatch' ? 'confirm' : action); // not awaited: Shopify being slow must never slow the team down
   if (action === 'cancel') out.cancelResult = await propagateCancel(orderId); // awaited, so the screen can say what was NOT cancelled
   return out;
 }
 
-const REFUND_ACTIONS = ['to_refundq', 'refund_process', 'refund_inform'];
 // Step 1 of the Refund queue is done (the money was refunded by a person): cancel the order everywhere and tag it "team-refund".
 // Each part logs its own result in the order's history and none can throw. The combined result is also saved on the order (refund.cancelResult)
 // and returned, so the screen can say exactly which system still needs a hand-cancel. Safe to repeat: every part treats "already cancelled" as done.
@@ -404,7 +407,8 @@ function cardOf(desk, shop, conf, ship) {
   const itemsShort = String(s.itemsSummary || '').slice(0, 90);
   const text = D.renderTemplate(conf.whatsappTemplate, { name: D.firstName(c.name || a.name), order: s.name || OK.displayName(desk.orderId), items: itemsShort, amount: total == null ? '' : Math.round(total), balance: collect == null ? '' : Math.round(collect) });
   const last = (desk.log || []).filter((e) => e.action !== 'enter_queue' && e.action !== 'assign').slice(-1)[0];
-  const asg = desk.assignee && desk.assignee.id ? desk.assignee : null;
+  const slotNow = AS.slotOf(desk);
+  const asg = desk.assignee && desk.assignee.id && (!desk.assignee.slot || !slotNow || desk.assignee.slot === slotNow) ? desk.assignee : null; // a person given the order in an earlier column does not show here
   return {
     orderId: desk.orderId, orderName: s.name || OK.displayName(desk.orderId), orderAt: desk.orderAt, stage: desk.stage, fuNo: desk.fuNo, fu: D.fuLabel(desk), fuShown: D.fuName(conf.labels, D.fuLabel(desk)), status: D.statusLabel(desk, conf.labels),
     assignee: asg ? { id: asg.id, name: asg.name, auto: !!asg.auto, at: asg.at || null } : null,
@@ -587,9 +591,9 @@ let assignChain = Promise.resolve();
 function autoAssign(opts = {}) { const run = assignChain.then(() => doAutoAssign(opts)); assignChain = run.catch(() => {}); return run; }
 async function doAutoAssign({ orderIds = null } = {}) {
   const [cfg, users] = await Promise.all([getAssignConfig(), StaffUser.find({ active: true }).select('name').lean()]);
-  if (AS.SLOTS.every((k) => cfg.slots[k].mode === 'off') && !(await DeskOrder.exists({ stage: { $in: ACTIVE }, 'assignee.id': { $ne: null } }))) return { assigned: 0 };
+  if (AS.SLOTS.every((k) => cfg.slots[k].mode === 'off') && !(await DeskOrder.exists({ stage: { $in: ASSIGNABLE }, 'assignee.id': { $ne: null } }))) return { assigned: 0 };
   const nameOf = new Map(users.map((u) => [String(u._id), u.name]));
-  const all = await DeskOrder.find({ stage: { $in: ACTIVE } }).select('orderId stage fuNo dq assignee confirmedAt dueAt orderAt rev').lean();
+  const all = await DeskOrder.find({ stage: { $in: ASSIGNABLE } }).select(ASSIGN_FIELDS).lean();
   const loads = loadsOf(all);
   const want = orderIds ? new Set(orderIds) : null;
   const targets = all.filter((d) => !want || want.has(d.orderId)).sort((x, y) => urgency(x) - urgency(y));
@@ -613,7 +617,7 @@ async function doAutoAssign({ orderIds = null } = {}) {
 }
 
 async function assignOverview() {
-  const [config, people, docs] = await Promise.all([getAssignConfig(), team(), DeskOrder.find({ stage: { $in: ACTIVE } }).select('orderId stage fuNo dq assignee').lean()]);
+  const [config, people, docs] = await Promise.all([getAssignConfig(), team(), DeskOrder.find({ stage: { $in: ASSIGNABLE } }).select('orderId stage fuNo dq assignee refund.step').lean()]);
   const load = Object.fromEntries(AS.SLOTS.map((k) => [k, { none: 0 }]));
   for (const d of docs) { const slot = AS.slotOf(d); if (!slot) continue; const a = d.assignee && d.assignee.id && d.assignee.slot === slot ? d.assignee.id : null; if (a) load[slot][a] = (load[slot][a] || 0) + 1; else load[slot].none++; }
   return { config, team: people, load, slots: AS.SLOTS };
@@ -669,7 +673,7 @@ async function rebalance(user, slot = null) {
   if (slot && !AS.SLOTS.includes(slot)) throw httpErr(400, 'Unknown column');
   if (slot && cfg.slots[slot].mode !== 'auto') throw httpErr(400, 'Share out again only works on a column set to Auto.');
   await autoAssign(); // first make sure every order has someone
-  const all = await DeskOrder.find({ stage: { $in: ACTIVE } }).select('orderId stage fuNo dq assignee confirmedAt dueAt orderAt rev').lean();
+  const all = await DeskOrder.find({ stage: { $in: ASSIGNABLE } }).select(ASSIGN_FIELDS).lean();
   const now = new Date(); const ops = []; let moved = 0;
   for (const k of slots) {
     const docs = all.filter((d) => AS.slotOf(d) === k).sort((x, y) => urgency(x) - urgency(y));
@@ -692,14 +696,14 @@ async function callBoard(kind, opts = {}) {
   await ingestIfStale();
   const now = new Date();
   const [acfg, ids] = await Promise.all([getAssignConfig(), searchIds(opts.q)]);
-  const oneList = kind === 'partialq' || kind === 'cancelq' || kind === 'refundq'; // not split into follow-up columns, not shared out to people
-  const filter = { stage: kind, ...(oneList ? {} : assigneeFilter(opts, acfg)) };
+  const filter = { stage: kind, ...assigneeFilter(opts, acfg) };
   if (ids) filter.orderId = { $in: ids };
   const desks = await DeskOrder.find(filter).sort(kind === 'partialq' ? { 'partialQueue.at': 1 } : kind === 'cancelq' ? { 'cancelQueue.at': 1 } : kind === 'refundq' ? { 'refund.at': 1 } : { dueAt: 1 }).limit(1000).select({ log: { $slice: -10 } }).lean();
   const [cards, c] = await Promise.all([withShop(desks), counts(now)]);
   const columns = { 0: [], 1: [], 2: [], 3: [] }; // 0: the Cancel queue has no follow-up columns, every card sits at 0
   for (const card of cards) { const col = kind === 'refundq' ? (card.refund && card.refund.step === 'inform' ? 2 : 1) : card.fuNo; if (columns[col]) columns[col].push(card); } // Refund queue: column 1 = Process refund, 2 = Inform the customer
-  return { now, kind, counts: c, columns, shown: cards.length, assign: oneList ? { modes: {} } : assignBrief(acfg, [1, 2, 3].map((n) => `${kind}${n}`)) };
+  const slots = kind === 'cancelq' || kind === 'partialq' ? [kind] : kind === 'refundq' ? ['refund1', 'refund2'] : [1, 2, 3].map((n) => `${kind}${n}`);
+  return { now, kind, counts: c, columns, shown: cards.length, assign: assignBrief(acfg, slots) };
 }
 
 // ---------------------------------------------------------------- Dispatch queue: Generate label -> order packed -> order handover -> in-transit
@@ -851,7 +855,7 @@ async function dispatchBoard(opts = {}) {
     count: columns.handover.filter((c) => provOfCard(c) === provider).length,
     configured: providerClient(provider).isConfigured(),
   });
-  return { now, config: dconf, cancelReasons: (await getConfig()).cancelReasons, columns, manifests: groups, looseHandover: loose.map((c) => c.orderId), manifestCouriers: DP.manifestCouriers(everyone), handover: { shipway: sideOf('shipway'), shiprocket: sideOf('shiprocket') }, hold, counts: DP.stepCounts(all, dconf, now), collectTotal: D.rupees(collect), shown: cards.length, assign: assignBrief(acfg, ['slip', 'manifest', 'packed', 'handover']) };
+  return { now, config: dconf, cancelReasons: (await getConfig()).cancelReasons, columns, manifests: groups, looseHandover: loose.map((c) => c.orderId), manifestCouriers: DP.manifestCouriers(everyone), handover: { shipway: sideOf('shipway'), shiprocket: sideOf('shiprocket') }, hold, counts: DP.stepCounts(all, dconf, now), collectTotal: D.rupees(collect), shown: cards.length, assign: assignBrief(acfg, ['slip', 'manifest', 'packed', 'handover', 'hold']) };
 }
 
 // provider: 'shipway' | 'shiprocket'. The packing team must say which one this order ships from before the slip can be marked done.
@@ -932,7 +936,7 @@ async function dispatchProvider(user, orderId, { provider } = {}) {
 // Hold, resume and cancel from the Dispatch queue (packing team and admins). Hold and cancel both need a note.
 async function dispatchHold(user, orderId, { note }) {
   const { doc } = await loadForAction(orderId, user);
-  const out = brief(await applyTransition(doc, DP.holdOrder(doc, { note }, user), { assign: false }));
+  const out = brief(await applyTransition(doc, DP.holdOrder(doc, { note }, user))); // moves to the Hold list: its own person rule
   tagShopify(orderId, 'hold'); // not awaited: Shopify being slow must never slow the team down
   return out;
 }
@@ -952,7 +956,7 @@ async function dispatchCancel(user, orderId, { reason, note }) {
   const clean = DP.cleanNote(note, { label: 'note saying why the order is cancelled' });
   const t = D.transition(doc, 'cancel', { reason, note: clean }, await getConfig(), user, { total, orderId });
   t.set['dq.hold'] = null; // a cancelled order is not "on hold" any more
-  const out = brief(await applyTransition(doc, t, { assign: false }));
+  const out = brief(await applyTransition(doc, t)); // it leaves every queue: whoever held it is released
   tagShopify(orderId, 'cancel');
   out.cancelResult = await propagateCancel(orderId); // Shipway + Shiprocket + Shopify
   return out;

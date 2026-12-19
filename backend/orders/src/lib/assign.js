@@ -1,10 +1,14 @@
 // Who works which order: pure functions only (no database, no network), so every rule can be unit-tested.
 // Every open order sits in exactly one "slot" (the column it is in on a board): FU1, FU2, FU3, Pending Day 1-3, Generate label, Schedule pickup / Manifest, Order packed, Order handover.
+// Orders in the Hold, Cancel, Partial-pay and Refund queues sit in slots too (hold, cancelq, partialq, refund1 = Process refund, refund2 = Inform the customer).
 // Each slot has its own rule: off (everyone sees it), manual (an admin picks the person) or auto (shared out in a ratio).
 // The service (services/deskService.js) stores what these functions return.
 const DP = require('./dispatch');
 
-const SLOTS = ['confirm1', 'confirm2', 'confirm3', 'pending1', 'pending2', 'pending3', 'slip', 'manifest', 'packed', 'handover'];
+const SLOTS = ['confirm1', 'confirm2', 'confirm3', 'pending1', 'pending2', 'pending3', 'slip', 'manifest', 'packed', 'handover', 'hold', 'cancelq', 'partialq', 'refund1', 'refund2'];
+// The queues added later start on Manual, so an admin can give orders to people at once without opening Settings. The older columns stay Off until switched on.
+const MANUAL_BY_DEFAULT = ['hold', 'cancelq', 'partialq', 'refund1', 'refund2'];
+const defaultMode = (slot) => (MANUAL_BY_DEFAULT.includes(slot) ? 'manual' : 'off');
 const MODES = ['off', 'manual', 'auto'];
 const MAX_WEIGHT = 100;
 const MAX_MEMBERS = 60;
@@ -16,19 +20,22 @@ function slotOf(doc) {
   if (!doc) return null;
   if (doc.stage === 'confirm' && doc.fuNo >= 1 && doc.fuNo <= 3) return `confirm${doc.fuNo}`;
   if (doc.stage === 'pending' && doc.fuNo >= 1 && doc.fuNo <= 3) return `pending${doc.fuNo}`;
-  if (doc.stage === 'dispatch') return DP.stepOf(doc);
+  if (doc.stage === 'cancelq') return 'cancelq';
+  if (doc.stage === 'partialq') return 'partialq';
+  if (doc.stage === 'refundq') return doc.refund && doc.refund.step === 'inform' ? 'refund2' : 'refund1';
+  if (doc.stage === 'dispatch') return DP.isHeld(doc) ? 'hold' : DP.stepOf(doc);
   return null;
 }
 
-// Confirmation people work the call queues, packing people the dispatch queue. Admins can be put on any slot.
-const slotKind = (slot) => (/^(confirm|pending)/.test(slot) ? 'confirmation' : 'packing');
+// Confirmation people work the call queues (Confirm, Pending, Cancel, Partial-pay, Refund), packing people the dispatch queue and its Hold list. Admins can be put on any slot.
+const slotKind = (slot) => (/^(confirm|pending|cancelq|partialq|refund)/.test(slot) ? 'confirmation' : 'packing');
 // `who` may be a role string, a list of roles, or a person ({ role, roles }). A person with both teams fits both kinds of column.
 const rolesIn = (who) => (who && typeof who === 'object' && !Array.isArray(who) ? (Array.isArray(who.roles) && who.roles.length ? who.roles : [who.role]) : Array.isArray(who) ? who : [who]);
 const roleFits = (slot, who) => { const r = rolesIn(who); return r.includes('admin') || r.includes(slotKind(slot)); };
 const isAdminish = (who) => rolesIn(who).includes('admin');
 
-const emptySlot = () => ({ mode: 'off', members: [] });
-const DEFAULT_ASSIGN = { visibility: 'all', keepSamePerson: false, slots: Object.fromEntries(SLOTS.map((k) => [k, emptySlot()])) };
+const emptySlot = (slot) => ({ mode: defaultMode(slot), members: [] });
+const DEFAULT_ASSIGN = { visibility: 'all', keepSamePerson: false, slots: Object.fromEntries(SLOTS.map((k) => [k, emptySlot(k)])) };
 
 // body: only what changed. team: [{ id, role, active }] when known, so a member that does not exist (or is the wrong role) is refused.
 function normaliseAssignConfig(body = {}, current = DEFAULT_ASSIGN, team = null) {
@@ -36,7 +43,7 @@ function normaliseAssignConfig(body = {}, current = DEFAULT_ASSIGN, team = null)
   const next = {
     visibility: cur.visibility === 'own' ? 'own' : 'all',
     keepSamePerson: !!cur.keepSamePerson,
-    slots: Object.fromEntries(SLOTS.map((k) => [k, { mode: (cur.slots && cur.slots[k] && cur.slots[k].mode) || 'off', members: ((cur.slots && cur.slots[k] && cur.slots[k].members) || []).map((m) => ({ ...m })) }])),
+    slots: Object.fromEntries(SLOTS.map((k) => [k, { mode: (cur.slots && cur.slots[k] && cur.slots[k].mode) || defaultMode(k), members: ((cur.slots && cur.slots[k] && cur.slots[k].members) || []).map((m) => ({ ...m })) }])),
   };
   if (body.visibility !== undefined) {
     if (!['all', 'own'].includes(body.visibility)) throw httpErr(400, 'Choose whether team members see all orders or only their own');
@@ -139,4 +146,4 @@ function canWork(staff, doc, visibility) {
   return !id || String(id) === String(staff.id);
 }
 
-module.exports = { SLOTS, MODES, MAX_WEIGHT, DEFAULT_ASSIGN, slotOf, slotKind, roleFits, normaliseAssignConfig, pickAssignee, planRebalance, decide, canWork, httpErr };
+module.exports = { SLOTS, MODES, MANUAL_BY_DEFAULT, MAX_WEIGHT, DEFAULT_ASSIGN, slotOf, slotKind, roleFits, normaliseAssignConfig, pickAssignee, planRebalance, decide, canWork, httpErr };

@@ -5,7 +5,8 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, notifyDesk, useClock, useDebounced, useDeskConfig, useLabels, useUrlSearch } from './shared.jsx';
+import { isAdmin as isAdminUser } from '../../flowUi.js';
+import { AssigneeRow, Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
 
 // Partial-Pay queue: worked like the On hold queue. Three follow-up columns (FU1, FU2, FU3). "Follow-up done" logs a call and moves the order to the
 // next column; logging the third one confirms the order automatically and sends it to the Dispatch queue. A person can still confirm, take a
@@ -36,18 +37,19 @@ function FollowUpSheet({ order: o, show, onClose, onDone }) {
   );
 }
 
-function PpCard({ o, canAct, onFollow, onChoose, onOpen }) {
+function PpCard({ o, canAct, onFollow, onChoose, onOpen, assign, picked, onPick }) {
   const pq = o.partialQueue || {};
   return (
     <article className="sd-card dispatch dq-card held" aria-label={`${o.orderName}, partial-pay queue`}>
       <header>
-        <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+        <div className="sd-id">{onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}<button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
         <span className="sd-due wait" title={pq.at ? `In this queue since ${fmtWhen(pq.at)}` : ''}>FU{o.fuNo}/3</span>
       </header>
       <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
       <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
       {pq.at && <div className="dq-note"><b>Sent here</b>{pq.note ? <> “{pq.note}”</> : ''}<span className="muted"> · {pq.byName}, {fmtWhen(pq.at)}{pq.fromFu ? ` · from ${pq.fromFu}` : ''}</span></div>}
       {pq.fuAt && <div className="dq-note"><b>Last follow-up</b>{pq.fuNote ? <> “{pq.fuNote}”</> : ' done'}<span className="muted"> · {pq.fuByName}, {fmtWhen(pq.fuAt)}{pq.calls > 1 ? ` · ${pq.calls} calls` : ''}</span></div>}
+      {assign && <AssigneeRow o={o} {...assign} />}
       {canAct && (
         <>
           <div className="dq-row dq-actions">
@@ -69,15 +71,23 @@ function PpCard({ o, canAct, onFollow, onChoose, onOpen }) {
 export default function PartialPayQueue() {
   const { user } = useStaff();
   const actor = can(user, 'confirmation');
+  const isAdmin = isAdminUser(user);
   const conf = useDeskConfig();
-  const [q, setQ] = useUrlSearch(); const qd = useDebounced(q);
-  const { data, error, loading, reload } = useApi('/desk/board/partialq', { q: qd });
+  const team = useTeam(); const people = peopleFor(team, 'confirmation');
+  const [q, setQ] = useUrlSearch(() => setWho('')); const qd = useDebounced(q);
+  const [who, setWho] = useState('');
+  const { data, error, loading, reload } = useApi('/desk/board/partialq', { q: qd, assignee: who });
   useAutoRefresh(reload, 20);
   useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const { now, offset } = useClock(data && data.now);
   const [toast, show] = useToast();
   const [open, setOpen] = useState(null); const [follow, setFollow] = useState(null); const [sheet, setSheet] = useState(null);
   const counts = data && data.counts && data.counts.partialq;
+  const all = data && data.columns ? COLS.flatMap((n) => data.columns[n] || []) : [];
+  const mode = data && data.assign && data.assign.modes ? data.assign.modes.partialq : 'off';
+  const assign = useAssign({ reload, show });
+  const bulk = useBulkAssign({ items: all, enabled: isAdmin && mode !== 'off', people, reload, show });
+  const assignProp = mode && mode !== 'off' ? { mode, isAdmin, me: user.id, people, onAssign: assign } : null;
   const done = (setter) => () => { setter(null); reload(); };
   return (
     <section>
@@ -92,9 +102,12 @@ export default function PartialPayQueue() {
       )}
       <div className="filters">
         <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+        <WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />
         <span className="grow" />
         {data && <span className="muted">{data.shown} {data.shown === 1 ? 'order' : 'orders'}</span>}
       </div>
+      {mode !== 'off' && isAdmin && <Workload items={all} />}
+      {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
           <div className="dq-board">
@@ -108,8 +121,8 @@ export default function PartialPayQueue() {
                   </div>
                   <div className="dq-cards">
                     {items.length === 0
-                      ? <Empty title="Nothing here">{q ? 'No orders match this.' : n === 1 ? 'Use “Send to Partial Pay Queue” on a Confirm queue card.' : 'Cards arrive here after a follow-up in the column before.'}</Empty>
-                      : items.map((o) => <PpCard key={o.orderId} o={o} canAct={actor} onFollow={setFollow} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} />)}
+                      ? <Empty title="Nothing here">{q || who ? 'No orders match this.' : n === 1 ? 'Use “Send to Partial Pay Queue” on a Confirm queue card.' : 'Cards arrive here after a follow-up in the column before.'}</Empty>
+                      : items.map((o) => <PpCard key={o.orderId} o={o} canAct={actor} onFollow={setFollow} onChoose={(ord, start) => setSheet({ order: ord, start })} onOpen={setOpen} assign={assignProp} picked={isAdmin && assignProp ? bulk.picked.includes(o.orderId) : null} onPick={isAdmin && assignProp ? bulk.pick : null} />)}
                   </div>
                 </div>
               );
