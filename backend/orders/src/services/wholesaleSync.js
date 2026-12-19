@@ -17,7 +17,7 @@ async function saveStatus(value) { await Setting.findOneAndUpdate({ key: 'wholes
 async function getStatus() { const s = await Setting.findOne({ key: 'wholesale.sync' }).lean(); return (s && s.value) || null; }
 
 // Pure-ish core: applies parsed entries to the database. Exported for tests with fake models.
-async function apply(entries, { now = new Date(), models = { WholesaleOrder, WholesaleCustomer, ShopifyOrder, DeskOrder }, autoAssign = null } = {}) {
+async function apply(entries, { now = new Date(), models = { WholesaleOrder, WholesaleCustomer, ShopifyOrder, DeskOrder }, autoAssign = null, advance = null } = {}) {
   const { WholesaleOrder: WO, WholesaleCustomer: WC, ShopifyOrder: SO, DeskOrder: DO } = models;
   const seen = new Set(entries.map((e) => e.sheetRow));
   const before = new Map((await WO.find({}).select('sheetRow queued').lean()).map((o) => [o.sheetRow, o]));
@@ -68,7 +68,17 @@ async function apply(entries, { now = new Date(), models = { WholesaleOrder, Who
     }
   }
   if (added && autoAssign) await Promise.resolve(autoAssign({ orderIds: fresh.map((e) => e.sheetRow) })).catch((e) => console.warn('[wholesale] auto-assign failed:', e.message));
-  return { rows: entries.length, customers: per.size, queuedNow: added, inSheet: entries.length, removed: gone.length };
+
+  // 4. Rows the sheet already calls Dispatched / Delivered were manifested and picked up outside this app: any of them still waiting at Schedule pickup / Manifest moves on to Order packed.
+  let advanced = 0;
+  if (advance) {
+    const outside = entries.filter((e) => e.statusKind === 'dispatched' || e.statusKind === 'delivered').map((e) => ({ orderId: e.sheetRow, awb: e.awb }));
+    if (outside.length) {
+      const r = await Promise.resolve(advance(outside)).catch((e) => { console.warn('[wholesale] could not move dispatched rows on:', e.message); return null; });
+      if (r) { advanced = r.moved.length; if (r.skipped.length) console.log(`[wholesale] ${r.skipped.length} dispatched rows stay at Schedule pickup / Manifest: ${r.skipped.slice(0, 5).map((x) => `#${x.orderId} ${x.why}`).join('; ')}`); }
+    }
+  }
+  return { rows: entries.length, customers: per.size, queuedNow: added, inSheet: entries.length, removed: gone.length, advanced };
 }
 
 async function syncFromSheet(trigger = 'manual') {
@@ -81,7 +91,7 @@ async function syncFromSheet(trigger = 'manual') {
       const rows = await fetchWholesaleRows(sc);
       const { entries, headerRow } = W.parseRows(rows);
       const desk = require('./deskService');
-      const r = await apply(entries, { now: at, autoAssign: desk.autoAssign });
+      const r = await apply(entries, { now: at, autoAssign: desk.autoAssign, advance: desk.advanceFromSheet });
       await saveStatus({ at, ok: true, trigger, ...r, headerRow });
       return { ok: true, ...r };
     } catch (e) {

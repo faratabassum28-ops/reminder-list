@@ -168,12 +168,27 @@ async function shipState(orderId, provider) {
 // Has the team made the manifest for this order INSIDE Shiprocket? -> { found, manifested, status, awb, courier, pickupDate, url }.
 // Status past the manifest (picked up, out for pickup, in transit ...) proves it. "Pickup scheduled" is ambiguous, so Shiprocket is asked to print the
 // manifest (read-only): a link back means it exists. Set SHIPROCKET_MANIFEST_PRINT_CHECK=0 to skip that ask. Login and setup problems are thrown.
-async function shiprocketManifestState(orderId) {
+// By AWB: for an order Shiprocket does not know by our order number. Wholesale orders are the usual case: the team books them in Shiprocket under their own
+// reference (the PI number), not under the sheet row this app uses, so the order-number search never finds them and they waited at Schedule pickup / Manifest for good
+// even after the courier had picked them up. The AWB on the card (typed, or fetched earlier) is looked up directly instead: tracking answers for any AWB.
+async function manifestStateByAwb(awb) {
+  const td = await rocket.trackByAwb(awb); // null when Shiprocket has no scans for it; a login problem is thrown
+  if (!td) return null;
+  const t = (Array.isArray(td.shipment_track) && td.shipment_track[0]) || {};
+  const last = Array.isArray(td.shipment_track_activities) && td.shipment_track_activities[0];
+  const status = [clean(t.current_status), last ? clean(last['sr-status-label']) : ''].filter(Boolean).join(' ');
+  const out = { found: true, manifested: false, status: clean(t.current_status) || status, awb: clean(t.awb_code) || clean(awb), courier: clean(t.courier_name), pickupDate: clean(t.pickup_date || t.pickedup_date), url: '', byAwb: true };
+  if (SM.manifestSeen(status) === 'yes') out.manifested = true; // "pickup scheduled" alone proves nothing here: there is no order id to ask for the manifest print
+  return out;
+}
+
+async function shiprocketManifestState(orderId, { awb = '' } = {}) {
+  const typed = clean(awb);
   const r = await rocket.getOrderShipment(orderId);
-  if (!r.found) return { found: false, manifested: false, status: '' };
+  if (!r.found) { const b = typed ? await manifestStateByAwb(typed) : null; return b || { found: false, manifested: false, status: '' }; }
   const o = r.response.order;
   const shaped = fromShiprocket(o, r.response.track);
-  if (!shaped || !shaped.awbno) return { found: true, manifested: false, status: clean(o.status), awb: '' };
+  if (!shaped || !shaped.awbno) { const b = typed ? await manifestStateByAwb(typed) : null; return b || { found: true, manifested: false, status: clean(o.status), awb: '' }; }
   const status = `${clean(o.status)} ${clean(shaped.current_status)}`.trim();
   const out = { found: true, manifested: false, status: clean(o.status) || clean(shaped.current_status), awb: shaped.awbno, courier: shaped.carrier || '', pickupDate: shaped.pickup_date || '', url: '' };
   const seen = SM.manifestSeen(status);

@@ -264,8 +264,17 @@ async function replaceInShiprocket(orderId) {
 // What the team did -> the tag the Shopify order gets (Shipway shows tags Shopify holds, if your Shipway setup syncs them).
 // Never blocks or fails the team's action: the result is written to the order's history instead.
 // Off until SHOPIFY_SCOPES includes write_orders (the app must be re-approved in Shopify for that scope).
-const TEAM_TAG = { confirm: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay', hold: 'team_onhold', refund: D.REFUND_TAG }; // hold = Dispatch "Hold"; Resume goes back to team-confirmed (tagShopify removes team_onhold)
-async function tagShopify(orderId, action) {
+const TEAM_TAG = { confirm: 'team-confirmed', restore: 'team-confirmed', cancel: 'team-cancelled', partial_paid: 'team-partial-pay', hold: 'team_onhold', refund: D.REFUND_TAG }; // hold = Dispatch "Hold"; Resume goes back to team-confirmed (tagShopify removes team_onhold)
+// Tag writes for ONE order run strictly one after the other (Hold, then Resume, in the order they were pressed). They used to run side by side, so a slow
+// "team_onhold" call could finish AFTER the "team-confirmed" call that followed it and leave the order on hold in Shopify.
+const tagChain = new Map();
+function tagShopify(orderId, action) {
+  const next = (tagChain.get(orderId) || Promise.resolve()).then(() => tagShopifyNow(orderId, action));
+  tagChain.set(orderId, next);
+  next.finally(() => { if (tagChain.get(orderId) === next) tagChain.delete(orderId); });
+  return next; // never rejects (tagShopifyNow catches everything)
+}
+async function tagShopifyNow(orderId, action) {
   const tag = TEAM_TAG[action];
   if (!tag) return;
   const log = (action2, label) => DeskOrder.updateOne({ orderId }, { $push: { log: { at: new Date(), by: 'System', action: action2, stage: '', fu: '', label } } }).catch(() => {});
@@ -283,6 +292,39 @@ async function tagShopify(orderId, action) {
     await log('shopify_tag_failed', `Tag “${tag}” NOT added in Shopify: ${e.message}`);
   }
 }
+// Self-healing for the hold tag. What the order's state says it must carry: held -> team_onhold, confirmed and not held (still in Dispatch, or handed over) -> team-confirmed.
+// Any single Shopify call can fail (busy store, token refresh, a restart between the desk change and the tag call), and nothing retried it, so Shopify kept saying "on hold"
+// after the team had resumed the order. This sweep compares the two and fixes the difference. Every try, good or bad, is written to the order's history by tagShopifyNow.
+const HOLD_TAG = TEAM_TAG.hold;
+const healTried = new Map(); // orderId -> when we last tried, so one order that keeps failing is not hammered
+async function healTeamTags({ limit = 25, retryAfterMs = 30 * 60 * 1000, now = Date.now() } = {}) {
+  const out = { resumed: 0, held: 0, skipped: 0 };
+  const fresh = (id) => !(healTried.get(id) > now - retryAfterMs);
+  const touch = (id) => healTried.set(id, now);
+  // 1. Shopify still shows team_onhold, but the desk order is not held any more (resumed, packed or handed over)
+  const tagged = await ShopifyOrder.find({ tags: HOLD_TAG, shopifyId: { $nin: [null, ''] } }).select('orderId').limit(500).lean();
+  if (tagged.length) {
+    const desks = await DeskOrder.find({ orderId: { $in: tagged.map((t) => t.orderId) }, stage: { $in: ['dispatch', 'dispatched'] } }).select('orderId stage dq.hold').lean();
+    for (const d of desks) {
+      if (out.resumed + out.held >= limit) break;
+      if (DP.isHeld(d) || !fresh(d.orderId)) { out.skipped++; continue; }
+      touch(d.orderId); await tagShopify(d.orderId, 'confirm'); out.resumed++;
+    }
+  }
+  // 2. The desk order IS held, but Shopify does not show team_onhold
+  const held = await DeskOrder.find({ stage: 'dispatch', 'dq.hold.at': { $ne: null } }).select('orderId stage dq.hold').limit(500).lean();
+  if (held.length) {
+    const have = new Set((await ShopifyOrder.find({ orderId: { $in: held.map((d) => d.orderId) }, tags: HOLD_TAG }).select('orderId').lean()).map((x) => x.orderId));
+    const real = new Set((await ShopifyOrder.find({ orderId: { $in: held.map((d) => d.orderId) }, shopifyId: { $nin: [null, ''] } }).select('orderId').lean()).map((x) => x.orderId)); // wholesale rows have no Shopify order
+    for (const d of held) {
+      if (out.resumed + out.held >= limit) break;
+      if (!DP.isHeld(d) || have.has(d.orderId) || !real.has(d.orderId) || !fresh(d.orderId)) { out.skipped++; continue; }
+      touch(d.orderId); await tagShopify(d.orderId, 'hold'); out.held++;
+    }
+  }
+  return out;
+}
+
 // A partial payment is also recorded ON the Shopify order (a manual payment), so Shopify's Paid and Balance lines show it, not only a note.
 // Never blocks the team's action: the result, good or bad, is written to the order's history. Needs the write_orders scope.
 async function recordPartialInShopify(orderId) {
@@ -1056,7 +1098,7 @@ async function adoptShiprocketManifests({ orderIds } = {}) {
     for (const d of docs) {
       if (DP.isHeld(d)) continue;
       let st;
-      try { st = await sync.shiprocketManifestState(d.orderId); }
+      try { st = await sync.shiprocketManifestState(d.orderId, { awb: DP.awbOf(d).awb }); }
       catch (e) { if (e.code === 'auth' || e.code === 'not_configured') { out.problems.push(e.message); break; } out.waiting.push({ orderId: d.orderId, status: 'error', note: e.message }); continue; }
       out.checked++;
       const keep = DP.awbOf(d);
@@ -1080,6 +1122,35 @@ async function adoptShiprocketManifests({ orderIds } = {}) {
     }
     return out;
   } finally { adoptState.running = false; adoptState.last = Date.now(); }
+}
+// Wholesale: the sheet is the team's own record. A row whose Status says Dispatched / Delivered (and has an AWB, on the card or in the sheet) was manifested and picked up
+// outside this app, so its card must not sit at Schedule pickup / Manifest for ever. It moves to Order packed with a manifest reference of its own (WH-<day>-<courier>),
+// because an order at Order packed with no manifest is sent straight back by returnUnmanifestedPacked. items: [{ orderId, awb }]. -> { moved: [orderId], skipped: [{ orderId, why }] }
+const WH_SYSTEM = { id: 'system', name: 'Wholesale sheet (auto)' };
+async function advanceFromSheet(items = []) {
+  const out = { moved: [], skipped: [] };
+  const byId = new Map(items.map((i) => [Number(i.orderId), i]));
+  if (!byId.size) return out;
+  const docs = await DeskOrder.find({ orderId: { $in: [...byId.keys()] }, stage: 'dispatch', 'dq.step': 'manifest' }).lean();
+  for (const d of docs) {
+    try {
+      if (DP.isHeld(d)) { out.skipped.push({ orderId: d.orderId, why: 'on hold' }); continue; }
+      const have = DP.awbOf(d);
+      const awb = have.awb || (byId.get(d.orderId).awb ? DP.cleanAwb(byId.get(d.orderId).awb) : '');
+      if (!awb) { out.skipped.push({ orderId: d.orderId, why: 'no AWB on the card or in the sheet' }); continue; }
+      if (!have.awb) { const { clash } = await awbClash(d.orderId, awb); if (clash) { out.skipped.push({ orderId: d.orderId, why: `AWB ${awb} is already on order #${clash.orderId}` }); continue; } }
+      const courier = have.courier || 'Wholesale';
+      const now = new Date();
+      const day = fmtDate(now).replace(/-/g, '').slice(2);
+      const ref = `WH-${day}-${String(courier).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 10) || 'COURIER'}`;
+      const doc = have.awb ? d : { ...d, dq: { ...d.dq, awb: { awb, courier, source: 'manual', at: now, byName: WH_SYSTEM.name, byId: 'system' } } };
+      const t = DP.manifestChecked(doc, { manifestId: ref, courier }, WH_SYSTEM, now);
+      t.set.dq.awb = doc.dq.awb;
+      await applyTransition(d, t, { assign: false });
+      out.moved.push(d.orderId);
+    } catch (e) { out.skipped.push({ orderId: d.orderId, why: e.message }); }
+  }
+  return out;
 }
 // Board opened: look in Shiprocket in the background (not awaited) so the cards move on without anyone pressing a button.
 function adoptSoon() {
@@ -1582,7 +1653,12 @@ function start() {
     setTimeout(tick, 45000);
     setInterval(tick, every * 60 * 1000);
   }
+  if (process.env.HEAL_TEAM_TAGS !== '0') { // fixes Shopify tags that disagree with the order's state (turn off with HEAL_TEAM_TAGS=0)
+    const run = () => healTeamTags().catch((e) => console.warn('[desk] tag heal failed:', e.message));
+    setTimeout(run, 2 * 60 * 1000);
+    setInterval(run, 10 * 60 * 1000);
+  }
   try { require('./recancelSweep').start(); } catch (e) { console.warn('[desk] weekly cancelled-orders sweep did not start:', e.message); } // off unless RECANCEL_SWEEP=1
 }
 
-module.exports = { sweepCancelQueue, restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };
+module.exports = { advanceFromSheet, healTeamTags, tagShopify, sweepCancelQueue, restoreToDispatch, cancelInShiprocket, cancelInShopify, propagateCancel, autoSlipSweep, keepAwb, staleQueue, getAssignConfig, saveAssignConfig, assignOverview, autoAssign, assignManual, assignBulk, rebalance, team, callBoard, analysisData, analysisSheet, getConfig, saveConfig, getDispatchConfig, saveDispatchConfig, liveAwb, createManifest, adoptShiprocketManifests, dispatchBoard, dispatchHold, dispatchHoldFollowUp, dispatchResume, dispatchCancel, dispatchSlip, dispatchAwb, dispatchProvider, dispatchCheck, dispatchPacked, dispatchPackedGroup, syncShiprocketManifests, dispatchHandover, proofFile, transitList, refreshTransit, ingest, ingestIfStale, act, savePartial, shotFile, counts, queue, ordersList, orderDetail, overview, funnel, refresh, start, cardOf };

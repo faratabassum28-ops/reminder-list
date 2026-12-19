@@ -458,6 +458,8 @@ const groupDay = (g) => istDay(g.at);
 const inRange = (day, from, to) => !(from || to) || (!!day && (!from || day >= from) && (!to || day <= to));
 const courierOf = (g) => String(g.courier || '').trim();
 const filterGroups = (groups, { from, to, courier }) => groups.filter((x) => { const g = x.g || x; return inRange(groupDay(g), from, to) && (!courier || courierOf(g).toLowerCase() === courier.toLowerCase()); });
+// Orders without a manifest (loose) are filtered by the day they came to the step (dq.stepAt) and by their courier, the same as a manifest group.
+const filterLoose = (orders, { from, to, courier }) => orders.filter((o) => inRange(istDay(o.dq.stepAt), from, to) && (!courier || String(awbCourierOf(o) || '').trim().toLowerCase() === courier.toLowerCase()));
 function GroupFilter({ f, setF, couriers, shown, total, today, label = 'Manifest made' }) {
   const quick = [['Today', today, today], ['Yesterday', shiftDay(today, -1), shiftDay(today, -1)], ['Last 7 days', shiftDay(today, -6), today]];
   const active = f.from || f.to || f.courier;
@@ -706,12 +708,12 @@ function ProviderTabs({ view, setView, counts }) {
 // Date filter for Generate label: judged on the day the order CAME to this step (dq.stepAt), in Indian time.
 const istDay = (d) => (d ? new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
 const shiftDay = (iso, n) => { const t = new Date(`${iso}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
-function SlipDateFilter({ from, to, setFrom, setTo, shown, total, today }) {
+function SlipDateFilter({ from, to, setFrom, setTo, shown, total, today, label: heading = 'Came on' }) {
   const quick = [['Today', today, today], ['Yesterday', shiftDay(today, -1), shiftDay(today, -1)], ['Last 7 days', shiftDay(today, -6), today]];
   const active = from || to;
   return (
     <div className="filters dq-datefilter" role="group" aria-label="Filter by the day the order came">
-      <span className="muted"><b>Came on:</b></span>
+      <span className="muted"><b>{heading}:</b></span>
       {quick.map(([label, f, t]) => <button key={label} type="button" className={`btn ghost ${from === f && to === t ? 'on' : ''}`} aria-pressed={from === f && to === t} onClick={() => { setFrom(f); setTo(t); }}>{label}</button>)}
       <label className="muted">From <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
       <label className="muted">To <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
@@ -733,7 +735,7 @@ export default function DispatchBoard() {
   const actor = can(user, 'packing');
   const isAdmin = user.role === 'admin';
   const team = useTeam(); const people = peopleFor(team, 'dispatch');
-  const [q, setQ] = useUrlSearch(() => { setWho(''); setView(''); setSlipFrom(''); setSlipTo(''); }); const qd = useDebounced(q);
+  const [q, setQ] = useUrlSearch(() => { setWho(''); setView(''); setSlipFrom(''); setSlipTo(''); setManFrom(''); setManTo(''); }); const qd = useDebounced(q);
   const [who, setWho] = useState('');
   const { data, error, loading, reload } = useApi('/desk/dispatch/board', { q: qd, assignee: who });
   useAutoRefresh(reload, 20);
@@ -743,6 +745,7 @@ export default function DispatchBoard() {
   const [open, setOpen] = useState(null);
   const assign = useAssign({ reload, show });
   const [slipFrom, setSlipFrom] = useState(''); const [slipTo, setSlipTo] = useState('');
+  const [manFrom, setManFrom] = useState(''); const [manTo, setManTo] = useState(''); // date filter of Schedule pickup / Manifest (same as Generate label)
   const [stage, setStage] = useState('slip'); // 'slip' | 'manifest' | 'packed' | 'handover'. Always opens on Step 1 (Generate label).
   const [view, setView] = usePersisted('dq.view', '', ['', ...PROVIDERS]); // '' = every service, or one
   const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState([]); const [making, setMaking] = useState(null); // making = a service key | null
@@ -874,6 +877,7 @@ export default function DispatchBoard() {
   const slipAll = data ? data.columns.slip : [];
   const slipList = slipAll.filter((o) => { const d = istDay(o.dq.stepAt); return !(slipFrom || slipTo) || (d && (!slipFrom || d >= slipFrom) && (!slipTo || d <= slipTo)); });
   useEffect(() => { setSelSlip((v) => v.filter((id) => slipList.some((o) => o.orderId === id))); }, [slipFrom, slipTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSelMan((v) => v.filter((id) => { const o = manifestAll.find((x) => x.orderId === id); return o && inRange(istDay(o.dq.stepAt), manFrom, manTo); })); }, [manFrom, manTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const lateN = (arr) => arr.filter((o) => o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset).length;
   const assignFor = (key) => (data.assign.modes[key] !== 'off' ? { mode: data.assign.modes[key], isAdmin, me: user.id, people, onAssign: assign } : null);
   const cardFor = (o, col, extra) => <Card key={o.orderId} o={o} col={col} title={L(col.label)} assign={assignFor(col.key)} now={now} offset={offset} canAct={actor} busy={busyId === o.orderId} fetching={fetching.has(o.orderId)} onDone={done} onHold={setHolding} onCancel={setCancelling} onSwitch={switchService} onFetch={fetchAwb} onType={setTyping} onOpen={setOpen} {...extra} />;
@@ -898,7 +902,9 @@ export default function DispatchBoard() {
     const pl = providerLabel(pv);
     const all = manifestAll.filter((o) => provOf(o) === pv);
     const filt = shipFilters[pv] || '';
-    const list = filt ? all.filter((o) => awbGroup(o) === filt) : all;
+    const byAwb = filt ? all.filter((o) => awbGroup(o) === filt) : all;
+    const list = byAwb.filter((o) => inRange(istDay(o.dq.stepAt), manFrom, manTo)); // the day the order CAME to this step, like Generate label
+    const dated = !!(manFrom || manTo);
     const ready = all.filter((o) => awbGroup(o) === 'ready').length;
     const side = data.handover ? data.handover[pv] : null;
     const couriers = (side && side.couriers) || [];
@@ -917,8 +923,9 @@ export default function DispatchBoard() {
           {!fromShiprocket && actor && <button className="btn good" disabled={!canMake} onClick={() => setMaking(pv)} title={canMake ? '' : 'An order needs an AWB and a courier name first'}>Create {pl} manifest{canMake ? ` (${couriers.reduce((n, x) => n + x.count, 0)})` : ''}</button>}
         </div>
         {all.length > 0 && <PackedBar pl={pl} items={all} filter={filt} setFilter={(v) => setShipFilters((f) => ({ ...f, [pv]: v }))} onCheck={() => runCheck(pv)} checking={checking === pv} canCheck={actor} />}
+        {all.length > 0 && <SlipDateFilter label="Came on" from={manFrom} to={manTo} setFrom={setManFrom} setTo={setManTo} shown={list.length} total={byAwb.length} today={istDay(new Date(now + offset))} />}
         {list.length === 0
-          ? <Empty title={filt ? 'No orders in this filter' : `No ${pl} orders here`}>{filt ? 'Pick another filter above, or press “All”.' : q ? 'No orders match this search.' : `Orders whose slip was marked ${pl} appear here.`}</Empty>
+          ? <Empty title={dated ? 'No orders came in this date range' : filt ? 'No orders in this filter' : `No ${pl} orders here`}>{dated ? 'Change the dates above, or press “Clear dates”.' : filt ? 'Pick another filter above, or press “All”.' : q ? 'No orders match this search.' : `Orders whose slip was marked ${pl} appear here.`}</Empty>
           : <>
             {actor && !fromShiprocket && <SelectBar total={eligible.length} count={mineSel.length} onAll={() => setSelMan((v) => [...new Set([...v, ...eligible.map((o) => o.orderId)])])} onClear={() => setSelMan((v) => v.filter((id) => !eligible.some((o) => o.orderId === id)))} actionLabel={`Create ${pl} manifest`} onAction={() => setMaking(pv)} hint="Tick the orders for one manifest. Orders still without an AWB cannot be ticked." />}
             <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && !fromShiprocket && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
@@ -936,6 +943,7 @@ export default function DispatchBoard() {
     const groups = ((side && side.packedGroups) || []).map((g) => ({ g, orders: g.orders.map((id) => byOrder.get(id)).filter(Boolean) })).filter((x) => x.orders.length);
     const loose = ((side && side.packedLoose) || []).map((id) => byOrder.get(id)).filter(Boolean);
     const shownGroups = filterGroups(groups, packFilter);
+    const shownLoose = filterLoose(loose, packFilter);
     const tickable = shownGroups.filter((x) => actor);
     const mineSel = tickable.filter((x) => selPack.includes(x.g.manifestId));
     const selOrders = mineSel.reduce((n, x) => n + x.orders.length, 0);
@@ -950,14 +958,14 @@ export default function DispatchBoard() {
           <span className="grow" style={{ flex: 1 }} />
           {pv === 'shiprocket' && actor && <button className="btn good" disabled={fetchingManifests} onClick={fetchManifests}>{fetchingManifests ? 'Fetching…' : '↻ Fetch manifest'}</button>}
         </div>
-        {groups.length > 0 && <GroupFilter f={packFilter} setF={setPackFilter} couriers={couriersOf(groups)} shown={shownGroups.length} total={groups.length} today={istDay(new Date(now + offset))} />}
+        {(groups.length > 0 || loose.length > 0) && <GroupFilter f={packFilter} setF={setPackFilter} couriers={couriersOf(groups)} shown={shownGroups.length + shownLoose.length} total={groups.length + loose.length} today={istDay(new Date(now + offset))} />}
         {actor && tickable.length > 0 && <SelectBar total={tickable.length} count={mineSel.length} onAll={() => setSelPack((v) => [...new Set([...v, ...tickable.map((x) => x.g.manifestId)])])} onClear={() => setSelPack((v) => v.filter((id) => !tickable.some((x) => x.g.manifestId === id)))} actionLabel={packingMany ? 'Packing…' : `Pack selected${mineSel.length ? ` · ${selOrders} ${selOrders === 1 ? 'order' : 'orders'}` : ''}`} onAction={() => { if (!packingMany) packMany(mineSel); }} hint="Tick the manifests (use the date and delivery partner filters above), then pack them all at once." />}
         {all.length === 0
           ? <Empty title={`No ${pl} orders to pack`}>{q ? 'No orders match this search.' : pv === 'shiprocket' ? 'Create the manifest in Shiprocket, then press Fetch manifest. Its orders appear here, grouped by manifest.' : `Orders appear here once their ${pl} manifest is created.`}</Empty>
           : <>
-            {groups.length > 0 && shownGroups.length === 0 && <Empty title="No manifests in this filter">Change the dates or the delivery partner above, or press “Clear filters”.</Empty>}
+            {(groups.length > 0 || loose.length > 0) && shownGroups.length === 0 && shownLoose.length === 0 && <Empty title="Nothing in this filter">Change the dates or the delivery partner above, or press “Clear filters”.</Empty>}
             {shownGroups.length > 0 && <div className="dq-grid">{shownGroups.map(({ g, orders }) => <PackGroup key={g.manifestId} g={g} orders={orders} canAct={actor} busy={busyGroup === g.manifestId || packingMany} onDone={packGroup} onOpen={setOpen} forceOpen={!!q} sel={actor ? { checked: selPack.includes(g.manifestId), onToggle: () => toggleSel(g.manifestId) } : null} />)}</div>}
-            {loose.length > 0 && <div className="dq-grid">{loose.map((o) => cardFor(o, COLS[2]))}</div>}
+            {shownLoose.length > 0 && <div className="dq-grid">{shownLoose.map((o) => cardFor(o, COLS[2]))}</div>}
           </>}
       </section>
     );
@@ -966,7 +974,8 @@ export default function DispatchBoard() {
   // STEP 4, one service: select the manifest the courier is taking and hand it over with 1 photo.
   const renderHandover = (pv) => {
     const pl = providerLabel(pv);
-    const { side, loose } = sideOf(pv);
+    const { side, loose: looseAll } = sideOf(pv);
+    const loose = filterLoose(looseAll, handFilter); // loose = the orders without a manifest that pass the date / partner filter
     const groups = side ? side.manifests || [] : [];
     const count = side ? side.count : handoverAll.filter((o) => provOf(o) === pv).length;
     const mine = picked.filter((id) => loose.some((o) => o.orderId === id));
@@ -986,12 +995,12 @@ export default function DispatchBoard() {
           <span className="grow" style={{ flex: 1 }} />
           {actor && <button className="btn good" disabled={!n} onClick={handNow}>{n ? `Handover selected (${selGroups.length ? `${selGroups.length} ${selGroups.length === 1 ? 'manifest' : 'manifests'} · ` : ''}${n} ${n === 1 ? 'order' : 'orders'})` : 'Handover selected'}</button>}
         </div>
-        {groups.length > 0 && <GroupFilter f={handFilter} setF={setHandFilter} couriers={couriersOf(groups)} shown={shownGroups.length} total={groups.length} today={istDay(new Date(now + offset))} label="Packed on" />}
+        {(groups.length > 0 || looseAll.length > 0) && <GroupFilter f={handFilter} setF={setHandFilter} couriers={couriersOf(groups)} shown={shownGroups.length + loose.length} total={groups.length + looseAll.length} today={istDay(new Date(now + offset))} label="Packed on" />}
         {actor && shownGroups.length > 0 && <SelectBar total={shownGroups.length} count={selGroups.length} onAll={() => { setPicked([]); setSelM((v) => [...new Set([...v, ...shownGroups.map((g) => g.manifestId)])]); }} onClear={() => setSelM((v) => v.filter((id) => !shownGroups.some((g) => g.manifestId === id)))} actionLabel="Handover selected" onAction={handNow} hint="Tick the manifests the courier is taking (filter by date or delivery partner first), then upload the manifest image(s)." />}
-        {groups.length === 0 && loose.length === 0
+        {groups.length === 0 && looseAll.length === 0
           ? <Empty title="Nothing to hand over">{q ? 'No orders match this search.' : `Packed ${pl} orders wait here, grouped by manifest, for the courier.`}</Empty>
-          : groups.length > 0 && (shownGroups.length === 0
-            ? <Empty title="No manifests in this filter">Change the dates or the delivery partner above, or press “Clear filters”.</Empty>
+          : (groups.length > 0 || looseAll.length > 0) && (shownGroups.length === 0 && loose.length === 0
+            ? <Empty title="Nothing in this filter">Change the dates or the delivery partner above, or press “Clear filters”.</Empty>
             : <div className="dq-grid">{shownGroups.map((g) => <ManifestGroup key={g.manifestId} g={g} canAct={actor} selected={selM.includes(g.manifestId)} onSelect={selectManifest} onOpen={setOpen} onHandover={(x) => { setHandingManifest([x.manifestId]); setHanding(x.orders); }} notPacked={stillPacking(g)} />)}</div>)}
         {actor && loose.length > 0 && (
           <details className="dq-direct">

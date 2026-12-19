@@ -12,6 +12,7 @@ const setPath = (d, path, v) => { const ks = path.split('.'); let o = d; ks.slic
 const eq = (a, b) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : nil(a) && nil(b) ? true : a === b);
 function cond(v, c) {
   if (c instanceof RegExp) return typeof v === 'string' && c.test(v);
+  if (Array.isArray(v) && !isOps(c)) return v.some((x) => eq(x, c)); // a plain value matches an array field that contains it (MongoDB does the same)
   if (!isOps(c)) return eq(v, c);
   return Object.entries(c).every(([op, x]) => {
     if (op === '$in') return x.some((y) => eq(v, y));
@@ -58,6 +59,8 @@ class Coll {
     for (const [k, v] of Object.entries(u.$set || {})) setPath(d, k, v);
     for (const k of Object.keys(u.$unset || {})) delete d[k];
     for (const [k, v] of Object.entries(u.$inc || {})) d[k] = (d[k] || 0) + v;
+    for (const [k, v] of Object.entries(u.$addToSet || {})) { d[k] = d[k] || []; if (!d[k].includes(v)) d[k].push(v); }
+    for (const [k, v] of Object.entries(u.$pull || {})) if (v && v.$in) d[k] = (d[k] || []).filter((x) => !v.$in.includes(x));
     for (const [k, v] of Object.entries(u.$push || {})) { d[k] = d[k] || []; if (v && v.$each) d[k].push(...v.$each); else d[k].push(v); }
   }
   findOneAndUpdate(f, u, opts = {}) {
@@ -477,4 +480,67 @@ test('Cancel queue: a Pending order older than 48 h moves there by itself, a new
   assert.equal((await svc.callBoard('pending', {})).shown, 1);
   await rejects(svc.act(a, 1, 'to_cancelq', {}), 400);
   assert.equal((await svc.act(a, 1, 'confirm', {})).stage, 'dispatch');
+});
+
+
+// ---------------------------------------------------------------- Shopify team tags stay in step with the desk
+function shopifyStub() {
+  const SC = require('../src/services/shopifyClient'); const cfg = require('../src/config');
+  const saved = { isConfigured: SC.isConfigured, setTeamTag: SC.setTeamTag, scopes: cfg.shopify.scopes };
+  const calls = [];
+  SC.isConfigured = () => true; cfg.shopify.scopes = 'read_orders,write_orders';
+  SC.setTeamTag = async (gid, tag, remove) => { calls.push({ gid, tag, remove }); };
+  return { calls, restore() { SC.isConfigured = saved.isConfigured; SC.setTeamTag = saved.setTeamTag; cfg.shopify.scopes = saved.scopes; } };
+}
+const shop = (orderId, tags) => models.ShopifyOrder.docs.push({ _id: newId(), orderId, shopifyId: `gid://shopify/Order/${orderId}`, tags });
+const held = { at: T0, byName: 'P', note: 'x', step: 'manifest', fu: 1 };
+
+test('Shopify tags: an order resumed after a hold gets team-confirmed and loses team_onhold, even when the first try was lost', async () => {
+  reset(); const st = shopifyStub();
+  try {
+    desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0 } });       // resumed, but Shopify still says on hold
+    desk(2, { stage: 'dispatched', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'done', stepAt: T0 } });          // handed over meanwhile, still tagged on hold
+    desk(3, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0, hold: held } }); // really on hold: tag must stay
+    desk(4, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'packed', stepAt: T0, hold: held } });  // on hold but Shopify has no tag yet
+    shop(1, ['team_onhold']); shop(2, ['team_onhold']); shop(3, ['team_onhold']); shop(4, ['team-confirmed']);
+    const r = await svc.healTeamTags();
+    assert.equal(r.resumed, 2); assert.equal(r.held, 1);
+    const by = (id) => st.calls.find((c) => c.gid.endsWith(`/${id}`));
+    assert.equal(by(1).tag, 'team-confirmed'); assert.ok(by(1).remove.includes('team_onhold'));
+    assert.equal(by(2).tag, 'team-confirmed');
+    assert.equal(by(3), undefined, 'an order that is still held keeps team_onhold');
+    assert.equal(by(4).tag, 'team_onhold'); assert.ok(by(4).remove.includes('team-confirmed'));
+    assert.deepEqual(models.ShopifyOrder.docs.find((o) => o.orderId === 1).tags.filter((t) => /^team/.test(t)), ['team-confirmed']);
+    const again = await svc.healTeamTags(); assert.equal(again.resumed + again.held, 0, 'an order just tried is not hammered again');
+  } finally { st.restore(); }
+});
+
+test('Shopify tags: Hold then Resume pressed quickly run in that order, so team-confirmed is always the last tag written', async () => {
+  reset(); const st = shopifyStub();
+  try {
+    const SC = require('../src/services/shopifyClient'); const order = [];
+    SC.setTeamTag = async (gid, tag) => { if (tag === 'team_onhold') await new Promise((r) => setTimeout(r, 40)); order.push(tag); }; // the hold call is the slow one
+    desk(1, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0 } }); shop(1, []);
+    svc.tagShopify(1, 'hold'); await svc.tagShopify(1, 'confirm');
+    assert.deepEqual(order, ['team_onhold', 'team-confirmed']);
+  } finally { st.restore(); }
+});
+
+// ---------------------------------------------------------------- Wholesale: rows the sheet already calls Dispatched leave Schedule pickup / Manifest
+test('Wholesale: a row the sheet calls Dispatched moves from Schedule pickup / Manifest to Order packed with its own manifest reference, and stays there', async () => {
+  reset();
+  const at = (id, dq) => desk(id, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'manifest', stepAt: T0, slip: { at: T0 }, provider: { name: 'shiprocket' }, ...dq } });
+  at(1, { awb: { awb: 'DLV111111', courier: 'Delhivery', source: 'manual' } }); // AWB typed on the card
+  at(2, {});                                                                  // AWB only in the sheet
+  at(3, {});                                                                  // no AWB anywhere
+  at(4, { awb: { awb: 'DLV444444', courier: 'Delhivery' }, hold: held });      // on hold: left alone
+  desk(5, { stage: 'dispatch', fuNo: 0, dueAt: null, confirmedAt: T0, dq: { step: 'slip', stepAt: T0 } }); // not at the manifest step: left alone
+  const r = await svc.advanceFromSheet([{ orderId: 1, awb: '' }, { orderId: 2, awb: 'bluedart 22222' }, { orderId: 3, awb: '' }, { orderId: 4, awb: 'X4444' }, { orderId: 5, awb: 'X5555' }]);
+  assert.deepEqual(r.moved.sort(), [1, 2]);
+  assert.equal(get1(1).dq.step, 'packed'); assert.match(get1(1).dq.manifest.id, /^WH-\d{6}-DELHIVERY$/);
+  assert.equal(get1(2).dq.step, 'packed'); assert.equal(get1(2).dq.awb.awb, 'BLUEDART22222'); assert.match(get1(2).dq.manifest.id, /^WH-\d{6}-WHOLESALE$/);
+  assert.equal(get1(3).dq.step, 'manifest'); assert.equal(get1(4).dq.step, 'manifest'); assert.equal(get1(5).dq.step, 'slip');
+  assert.ok(r.skipped.some((x) => x.orderId === 3 && /no AWB/.test(x.why)));
+  await svc.dispatchBoard({}).catch(() => {}); // the "unmanifested at Order packed goes back" sweep must leave them alone: they have a manifest reference
+  assert.equal(get1(1).dq.step, 'packed');
 });
