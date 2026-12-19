@@ -271,16 +271,17 @@ router.get('/payments', auth, h(async (req, res) => {
   const list = await Payment.find(q)
     .sort({ payment_date: -1, createdAt: -1 })
     .limit(limit)
-    .populate({ path: 'enrollment', select: 'student', populate: { path: 'student', select: 'full_name phone' } })
+    .populate({ path: 'enrollment', select: 'student', populate: { path: 'student', select: 'full_name phone email' } })
     .populate('batch', 'batch_name code')
-    .populate('allocations.instalment', 'type emi_number')
+    .populate('allocations.instalment', 'type emi_number due_date')
     .lean();
   const reversed = new Set((await Payment.find({ reversal_of: { $in: list.map((p) => p._id) } }, 'reversal_of').lean()).map((p) => String(p.reversal_of)));
   res.json(list.map((p) => ({
-    id: p._id, student: p.enrollment && p.enrollment.student ? p.enrollment.student.full_name : '', phone: p.enrollment && p.enrollment.student ? p.enrollment.student.phone : '',
+    id: p._id, student: p.enrollment && p.enrollment.student ? p.enrollment.student.full_name : '', phone: p.enrollment && p.enrollment.student ? p.enrollment.student.phone : '', email: p.enrollment && p.enrollment.student ? p.enrollment.student.email : '',
     enrollment_id: p.enrollment && p.enrollment._id, batch: p.batch && p.batch.batch_name, amount: p.amount, payment_date: p.payment_date, mode: p.mode, transaction_ref: p.transaction_ref,
     screenshot: p.screenshot, recorded_by: p.recorded_by_name, verified: p.verified, verified_by: p.verified_by, reversal_of: p.reversal_of, reversed: reversed.has(String(p._id)),
     applied_to: (p.allocations || []).map((a) => (a.instalment ? (a.instalment.type === 'EMI' ? `EMI ${a.instalment.emi_number}` : a.instalment.type) : '')).join(', '), note: p.note, imported: p.imported,
+    planned_dates: (p.allocations || []).map((a) => (a.instalment ? a.instalment.due_date : '')).filter(Boolean),
   })));
 }));
 
