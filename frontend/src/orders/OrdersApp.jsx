@@ -303,43 +303,55 @@ function Shell({ user }) {
       <div className={"shell" + (collapsed ? " collapsed" : "")} style={onCompare ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
         {onCompare ? null : collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
-            <WorkspaceMenu showCompare={isAdmin(user)} compact />
+            {/* Top: workspace + the open button. Always visible, so the menu can never get stuck closed. */}
+            <div className="rail-head">
+              <WorkspaceMenu showCompare={isAdmin(user)} compact />
+              <button type="button" className="rail-link rail-btn rail-toggle" onClick={() => setCollapsed(false)} aria-label="Open menu" aria-expanded="false" title="Open menu"><Chevron dir="right" /></button>
+            </div>
             <span className="rail-sep" />
-            <LabelsProvider>
-              {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (
-                <React.Fragment key={key}>
-                  <NavLink to={key === "customers" ? O + "/customers" : to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
-                    <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
-                  </NavLink>
-                  {BREAK_AFTER.has(key) && <span className="rail-sep" />}
-                </React.Fragment>
-              ))}
-            </LabelsProvider>
-            <div className="spacer" />
-            {switchApp && <button type="button" className="rail-link rail-btn" onClick={toApps} aria-label="All apps" title="All apps"><AppsIcon /></button>}
-            <button type="button" className="rail-link rail-btn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu"><Chevron dir="right" /></button>
+            {/* Middle: only this part scrolls (on short screens). */}
+            <div className="side-scroll">
+              <LabelsProvider>
+                {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (
+                  <React.Fragment key={key}>
+                    <NavLink to={key === "customers" ? O + "/customers" : to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
+                      <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
+                    </NavLink>
+                    {BREAK_AFTER.has(key) && <span className="rail-sep" />}
+                  </React.Fragment>
+                ))}
+              </LabelsProvider>
+            </div>
+            {/* Bottom: always visible. */}
+            {switchApp && (
+              <div className="rail-foot">
+                <span className="rail-sep" />
+                <button type="button" className="rail-link rail-btn" onClick={toApps} aria-label="All apps" title="All apps"><AppsIcon /></button>
+              </div>
+            )}
           </nav>
         ) : (
           <nav className="side" aria-label="Order Analytics">
             <div className="oa-sidehead">
               <WorkspaceMenu showCompare={isAdmin(user)} />
-              <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Collapse menu" title="Collapse menu"><Chevron dir="left" /></button>
+              <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Collapse menu" aria-expanded="true" title="Collapse menu"><Chevron dir="left" /></button>
             </div>
-            <LabelsProvider>
-              {nav.map(([to, label, key, kind]) => (kind === "head" ? (
-                <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
-              ) : (
-                key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <React.Fragment key={key}><NavLink
-                  to={to}
-                  end={key === "overview"}
-                  className={({ isActive }) => `${kind === "sub" ? "sub " : ""}${isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : ""}`}
-                  onClick={narrow ? undefined : undefined}
-                >
-                  <NavIcon k={key} /><span className="nl"><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
-                </NavLink>{BREAK_AFTER.has(key) && <span className="side-sep" />}</React.Fragment>
-              )))}
-            </LabelsProvider>
-            <div className="spacer" />
+            {/* Only the links scroll; the header above and the sign-out footer below stay in view. */}
+            <div className="side-scroll">
+              <LabelsProvider>
+                {nav.map(([to, label, key, kind]) => (kind === "head" ? (
+                  <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
+                ) : (
+                  key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <React.Fragment key={key}><NavLink
+                    to={to}
+                    end={key === "overview"}
+                    className={({ isActive }) => `${kind === "sub" ? "sub " : ""}${isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : ""}`}
+                  >
+                    <NavIcon k={key} /><span className="nl"><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
+                  </NavLink>{BREAK_AFTER.has(key) && <span className="side-sep" />}</React.Fragment>
+                )))}
+              </LabelsProvider>
+            </div>
             {wh ? <WholesaleSyncNote /> : isAdmin(user) && <SyncNote />}
             <div className="oa-foot">
               <div className="oa-me"><span className="oa-me-av" aria-hidden="true">{String(user.name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}</span><span className="oa-me-t"><b>{user.name}</b><small>{roleText}</small></span></div>
