@@ -397,3 +397,110 @@
   .oa-scope .side { overflow: visible; height: auto; }
   .oa-scope .side-scroll, .oa-scope .rail-head, .oa-scope .rail-foot { display: contents; }
 }
+
+/* =====================================================================================================================
+   Queue polish v3: Confirm / Pending boards (tabs, toolbar, columns, order cards)
+   Display only. Same data, same buttons, same endpoints.
+   ===================================================================================================================== */
+
+/* ---------- tabs: tighter, and a soft shadow shows when there is more to scroll to ---------- */
+.oa-scope .sd-tabs {
+  gap: 0; scroll-padding: 0 28px;
+  background:
+    linear-gradient(90deg, var(--paper) 30%, rgba(255, 255, 255, 0)) left center / 28px 100% no-repeat local,
+    linear-gradient(270deg, var(--paper) 30%, rgba(255, 255, 255, 0)) right center / 28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(20, 28, 40, .16), rgba(20, 28, 40, 0)) left center / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(20, 28, 40, .16), rgba(20, 28, 40, 0)) right center / 12px 100% no-repeat scroll;
+}
+.oa-scope .sd-tabs a { padding: 11px 11px 10px; border-bottom-width: 2px; border-radius: 8px 8px 0 0; transition: color .12s, background .12s; }
+.oa-scope .sd-tabs a.on { background: linear-gradient(180deg, rgba(31, 92, 74, 0), rgba(31, 92, 74, .06)); }
+.oa-scope .sd-tabs .sd-count { padding: 0 7px; min-width: 22px; height: 20px; line-height: 20px; font-size: 11.5px; border-radius: 99px; }
+.oa-scope .sd-tabs a.on .sd-count:not(.hot) { background: #dcebe5; color: var(--go); }
+
+/* ---------- toolbar: counts as small pills, inputs the same height ---------- */
+.oa-scope .qbar { gap: 8px; margin-bottom: 12px; }
+.oa-scope .qbar-stats { gap: 8px; }
+.oa-scope .qb-dot { display: none; }
+.oa-scope .qb-s { display: inline-flex; align-items: baseline; gap: 5px; padding: 5px 12px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-size: var(--t-small); }
+.oa-scope .qb-s b { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+.oa-scope .qb-s.warn { background: #fbf0d6; border-color: #efdca6; color: var(--warn-ink); }
+.oa-scope .qb-s.bad { background: #fbe9e7; border-color: #f2c4bf; color: var(--alert); }
+.oa-scope .sd .qbar .qb-filter, .oa-scope .sd-who-filter select { height: 34px; border-radius: 9px; padding-top: 0; padding-bottom: 0; }
+.oa-scope .qb-gear, .oa-scope .qbar .info-btn { transition: background .12s, border-color .12s; }
+.oa-scope .qb-gear { width: 34px; height: 34px; border-radius: 9px; }
+
+/* ---------- columns: each one scrolls on its own, header stays put ---------- */
+.oa-scope .dq-board { align-items: stretch; gap: 12px; }
+.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 8px; border-radius: 14px; background: #eef0eb;
+  min-height: 260px; max-height: calc(100vh - var(--dq-top, 262px)); max-height: calc(100dvh - var(--dq-top, 262px));
+}
+.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 8px; align-content: start;
+  padding: 2px 4px 8px 4px; margin: 0 -4px; scrollbar-width: thin; scrollbar-color: #c9d0c6 transparent;
+}
+.oa-scope .dq-col .dq-cards::-webkit-scrollbar { width: 6px; }
+.oa-scope .dq-col .dq-cards::-webkit-scrollbar-thumb { background: #c9d0c6; border-radius: 6px; }
+.oa-scope .dq-col.dq-strip { max-height: none; }
+
+/* column header: title + count on one line, the timing rule under it, people and info on the right */
+.oa-scope .dq-colhead.ch { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "h c . av i" "r r r r r"; align-items: center; column-gap: 8px; row-gap: 1px; padding: 2px 4px 0; min-height: 0; }
+.oa-scope .dq-colhead.ch h2 { grid-area: h; font-size: 15px; font-weight: 800; letter-spacing: -.005em; }
+.oa-scope .dq-colhead.ch .sd-count { grid-area: c; }
+.oa-scope .dq-colhead.ch .ch-rule { grid-area: r; font-size: 12px; color: var(--ink-3); }
+.oa-scope .dq-colhead.ch .avs { grid-area: av; margin-left: 0; }
+.oa-scope .dq-colhead.ch .info { grid-area: i; }
+
+/* ---------- order card ---------- */
+.oa-scope .sd-card.qc, .oa-scope .sd-card.qc.confirm, .oa-scope .sd-card.qc.pending, .oa-scope .sd-card.qc.late, .oa-scope .sd-card.qc.ready {
+  position: relative; padding: 11px 12px 12px 16px; gap: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  box-shadow: 0 1px 2px rgba(20, 28, 40, .05); transition: box-shadow .15s, border-color .15s, transform .15s;
+}
+.oa-scope .sd-card.qc:hover { box-shadow: 0 6px 16px rgba(20, 28, 40, .10); border-color: #cfd6cb; }
+.oa-scope .sd-card.qc.selected { border-color: var(--go); box-shadow: 0 0 0 2px rgba(31, 92, 74, .22); }
+/* the urgency bar on the left edge replaces the red outline: red = overdue, amber = due now, none = on time */
+.oa-scope .sd-card.qc::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: transparent; }
+.oa-scope .sd-card.qc.tone-due::before { background: #d9a13a; }
+.oa-scope .sd-card.qc.tone-late::before { background: var(--alert); }
+
+.oa-scope .qc-top { gap: 8px; row-gap: 4px; }
+.oa-scope .sd-card .qc-top .link, .oa-scope .qc-top .link { font-size: 15px; font-weight: 800; letter-spacing: -.01em; text-decoration: none; cursor: pointer; }
+.oa-scope .sd-card .qc-top .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.oa-scope .qc-amt { font-size: 15px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.oa-scope .qc-top .sd-pay { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; border: 0; }
+.oa-scope .qc-top .sd-pay.cod { background: var(--line-2); color: var(--ink-2); }
+.oa-scope .qc-top .sd-pay.paid { background: #e3f1ec; color: var(--go); }
+.oa-scope .qc-top .dq-pick { width: 16px; height: 16px; accent-color: var(--go); cursor: pointer; flex: none; }
+
+/* status chips: soft tints, not solid blocks */
+.oa-scope .qc-chips { gap: 6px; }
+.oa-scope .qc-chips .sd-pay, .oa-scope .qc-chips .sd-due { font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 99px; border: 0; }
+.oa-scope .qc-chips .sd-pay.rto-high { background: #fbe9e7; color: var(--alert); }
+.oa-scope .qc-chips .sd-due.late { background: #fbe9e7; color: var(--alert); }
+.oa-scope .qc-chips .sd-due.now { background: #fbf0d6; color: var(--warn-ink); }
+.oa-scope .qc-chips .sd-due.wait { background: var(--line-2); color: var(--ink-2); }
+
+/* who and what: name and city on the first line, the product on the second */
+.oa-scope .sd-card.qc .qc-who { margin-top: 2px; font-size: 14px; line-height: 1.35; }
+.oa-scope .sd-card.qc .qc-who b { font-weight: 700; }
+.oa-scope .qc-city { color: var(--ink-3); font-size: var(--t-small); }
+.oa-scope .qc-city::before { content: " · "; }
+.oa-scope .qc-item { color: var(--ink-2); font-size: var(--t-small); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oa-scope .qc-last { display: flex; align-items: center; gap: 6px; background: #f5f6f3; border-radius: 7px; padding: 4px 8px; font-size: 12px; color: var(--ink-2); }
+.oa-scope .qc-last::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+
+/* actions */
+.oa-scope .sd-card.qc .qc-actions { margin-top: 6px; gap: 8px; }
+.oa-scope .qc-actions .btn { min-height: 36px; border-radius: 9px; font-weight: 700; transition: background .12s, border-color .12s, box-shadow .12s; }
+.oa-scope .qc-actions .btn.sd-call { flex: 1.35 1 0; box-shadow: 0 1px 0 rgba(0, 0, 0, .12); }
+.oa-scope .qc-actions .btn.sd-update { flex: 1 1 0; border-color: #c4cbc0; }
+.oa-scope .qc-actions .btn.sd-update:hover { border-color: var(--ink-3); }
+.oa-scope .qc-num { font-size: 12.5px; font-weight: 600; opacity: .9; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.oa-scope .qc-actions .btn:focus-visible, .oa-scope .sd-card.qc .link:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+
+/* ---------- small screens: back to one long page, no inner scrolling ---------- */
+@media (max-width: 860px) {
+  .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) { max-height: none; }
+  .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards { overflow: visible; margin: 0; padding: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .oa-scope .sd-card.qc, .oa-scope .sd-tabs a { transition: none; } }
