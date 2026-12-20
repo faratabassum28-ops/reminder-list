@@ -612,3 +612,17 @@
 .oa-scope .sd-card.qc.selected { border-color: var(--go); box-shadow: 0 0 0 2px rgba(31, 92, 74, .22); }
 /* divider between the order details and the action buttons */
 .oa-scope .sd-card.qc .qc-actions { border-top: 1px solid #e3e8df; padding-top: 10px; margin-top: 8px; }
+
+/* ---------- Team assignment: quick setup ---------- */
+.oa-scope .asg-quick { background: #fff; border: 1.5px solid #c9d1c4; border-radius: 14px; padding: 14px 16px; margin: 0 0 14px; }
+.oa-scope .asg-quick h3 { margin: 0 0 2px; font-size: 16px; font-weight: 800; }
+.oa-scope .asg-quick .cap { margin: 0 0 10px; }
+.oa-scope .asg-qrow { display: grid; grid-template-columns: 150px 110px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid #e3e8df; }
+.oa-scope .asg-qrow .qn { font-size: 14px; }
+.oa-scope .asg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.oa-scope .asg-chip { padding: 4px 11px; border-radius: 999px; border: 1px solid var(--edge, #c3cdc5); background: #fff; color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.oa-scope .asg-chip:hover { border-color: var(--go); color: var(--go); }
+.oa-scope .asg-chip.on { background: var(--go); border-color: var(--go); color: #fff; }
+.oa-scope .asg-qact { display: flex; gap: 10px; }
+.oa-scope .asg-link { background: none; border: 0; padding: 0; color: var(--go); font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 760px) { .oa-scope .asg-qrow { grid-template-columns: 1fr; } }

@@ -44,6 +44,20 @@ export default function AssignSettings({ onDirty }) {
   // "Present" is one tick per person: it sets Present in every column the person is in (the same saved flag as before, with fewer clicks).
   const setPresent = (id, on) => setCfg((c) => ({ ...c, slots: Object.fromEntries(Object.entries(c.slots).map(([k, sl]) => [k, { ...sl, members: sl.members.map((m) => (m.id === id ? { ...m, on } : m)) }])) }));
   const copyTo = (group, from) => setCfg((c) => { const src = c.slots[from]; const slots = { ...c.slots }; group.slots.forEach(([k]) => { slots[k] = { mode: src.mode, members: src.members.map((m) => ({ ...m })) }; }); return { ...c, slots }; });
+  // Quick setup: one mode and one set of people for every column of a queue, in a click or two.
+  const groupMode = (g) => { const ms = new Set(g.slots.map(([k]) => cfg.slots[k].mode)); return ms.size === 1 ? [...ms][0] : ''; };
+  const setGroupMode = (g, mode) => setCfg((c) => { const slots = { ...c.slots }; g.slots.forEach(([k]) => { slots[k] = { ...slots[k], mode }; }); return { ...c, slots }; });
+  const inWholeGroup = (g, id) => g.slots.every(([k]) => memberOf(k, id));
+  const toggleGroup = (g, id) => setCfg((c) => {
+    const slots = { ...c.slots }; const has = g.slots.every(([k]) => c.slots[k].members.some((m) => m.id === id));
+    g.slots.forEach(([k]) => { const cur = c.slots[k].members; slots[k] = { ...c.slots[k], members: has ? cur.filter((m) => m.id !== id) : cur.some((m) => m.id === id) ? cur : [...cur, { id, weight: 1, on: true }] }; });
+    return { ...c, slots };
+  });
+  const setGroupPeople = (g, ids) => setCfg((c) => {
+    const slots = { ...c.slots };
+    g.slots.forEach(([k]) => { const cur = c.slots[k].members; slots[k] = { ...c.slots[k], members: ids.map((id) => cur.find((m) => m.id === id) || { id, weight: 1, on: true }) }; });
+    return { ...c, slots };
+  });
   const payload = () => ({ visibility: cfg.visibility, keepSamePerson: cfg.keepSamePerson, slots: Object.fromEntries(Object.entries(cfg.slots).map(([k, sl]) => [k, { mode: sl.mode, members: sl.members.map((m) => ({ id: m.id, weight: Number(m.weight), on: m.on })) }])) });
   const save = async () => {
     setBusy(true);
@@ -69,6 +83,28 @@ export default function AssignSettings({ onDirty }) {
         <label className="sd-set-row"><span><b>What team members see</b><small>Admins always see everything.</small></span>
           <select value={cfg.visibility} onChange={(e) => setCfg({ ...cfg, visibility: e.target.value })}><option value="all">All orders (their own are marked)</option><option value="own">Only their own orders and the unassigned ones</option></select></label>
         <label className="sd-check"><input type="checkbox" checked={cfg.keepSamePerson} onChange={(e) => setCfg({ ...cfg, keepSamePerson: e.target.checked })} /> When an order moves to the next column, keep it with the same person if they are on that column too</label>
+      </div>
+      <div className="asg-quick">
+        <h3>Quick setup</h3>
+        <p className="cap">Pick a mode and tap the people for a whole queue at once. Fine-tune single columns in the table below.</p>
+        {GROUPS.map((g) => {
+          const pool = team.filter((p) => eligible(p, g.kind)); const mode = groupMode(g);
+          return (
+            <div key={g.title} className="asg-qrow">
+              <b className="qn">{g.title}</b>
+              <select className={`mode m-${mode || 'manual'}`} value={mode} onChange={(e) => setGroupMode(g, e.target.value)} aria-label={`${g.title}: assignment mode`}>
+                {!mode && <option value="" disabled>Mixed</option>}{MODES.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
+              </select>
+              <div className="asg-chips">
+                {pool.map((p) => <button type="button" key={p.id} className={`asg-chip ${inWholeGroup(g, p.id) ? 'on' : ''}`} aria-pressed={inWholeGroup(g, p.id)} onClick={() => toggleGroup(g, p.id)}>{inWholeGroup(g, p.id) ? '✓ ' : ''}{personLabel(p, team)}</button>)}
+              </div>
+              <span className="asg-qact">
+                <button type="button" className="asg-link" onClick={() => setGroupPeople(g, pool.map((p) => p.id))}>Everyone</button>
+                <button type="button" className="asg-link" onClick={() => setGroupPeople(g, [])}>Clear</button>
+              </span>
+            </div>
+          );
+        })}
       </div>
       <p className="cap">Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</p>
       <div className="asg-grid-wrap">
