@@ -7,6 +7,7 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { duration, fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
+import { AssigneeChip, MoreMenu, itemsShort } from './deskKit.jsx';
 import { PROVIDERS, ProviderBadge, providerLabel, providerStyle, providerMeta } from '../../providers.jsx';
 
 // What the courier's refusal means and what to do about it. The courier decides, not this app: a manifest only works on an order
@@ -19,7 +20,7 @@ function manifestHint(prov, message) {
   if (/not serviceable/.test(m)) return 'The courier cannot pick up from or deliver to this pincode. Change the courier in the courier\'s dashboard.';
   return '';
 }
-import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useTeam, warnNotCancelled, useUrlSearch } from './shared.jsx';
+import { AssigneeRow, Empty, Info, MultiPhotoField, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useLabels, useRefund, useTeam, warnNotCancelled, useUrlSearch } from './shared.jsx';
 import { scoped } from '../../brand.js';
 
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
@@ -101,6 +102,33 @@ function PackedBar({ pl, items, filter, setFilter, onCheck, checking, canCheck }
   );
 }
 
+// One line per order for long steps (20 or more orders): same actions as the card, DONE on the right, the rest in the ⋯ menu.
+function ListRow({ o, col, now, offset, canAct, busy, noDone, sel, onDone, onHold, onCancel, onSwitch, onOpen, assign }) {
+  const { L } = useLabels();
+  const rf = useRefund(o, canAct);
+  const it = itemsShort(o.items);
+  const late = o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset;
+  const prov = col.key !== 'slip' ? o.dq.provider : null;
+  const other = otherService(prov || 'shipway');
+  const awb = awbOf(o);
+  return (
+    <div className={`dq-lrow ${late ? 'late' : ''}`} style={prov ? providerStyle(prov) : undefined}>
+      {sel && <input type="checkbox" className="dq-pick" checked={sel.checked} onChange={sel.onToggle} aria-label={`Select ${o.orderName}`} />}
+      <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
+      <PayTag o={o} />
+      <span className="lr-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</span>
+      <span className="lr-items muted" title={it.full}>{it.main}{it.extra ? ` +${it.extra}` : ''}</span>
+      {awb && <span className="lr-awb muted">AWB {awb}</span>}
+      <span className="lr-amt">{inr(o.total)}</span>
+      <Due dueAt={o.dq.dueAt} now={now} offset={offset} />
+      {assign && <AssigneeChip o={o} {...assign} />}
+      {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : L('btnDone')}</button>}
+      {canAct && <MoreMenu items={[{ key: 'hold', label: 'Hold', onClick: () => onHold(o) }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }, rf.item, col.key === 'manifest' && other && onSwitch && { key: 'sw', label: `Use ${providerLabel(other)}`, onClick: () => onSwitch(o) }]} />}
+      {rf.sheet}
+    </div>
+  );
+}
+
 function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel, onDone, onHold, onCancel, onSwitch, onFetch, onType, onOpen, assign }) {
   const { L } = useLabels();
   const late = o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset;
@@ -129,7 +157,8 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
         : <ShipLine o={o} prov={prov} canAct={canAct} busy={busy} fetching={fetching} onFetch={onFetch} onCancel={onCancel} onSwitch={onSwitch} onType={onType} />)}
       {packedCol && <div className="sd-foot"><span>AWB <b>{awb || '—'}</b>{courier ? ` · ${courier}` : ''}{mid ? <> · Manifest <b>{mid}</b></> : ''}</span></div>}
       {handoverCol && (awb ? <div className="sd-foot"><span>AWB <b>{awb}</b>{courier ? ` · ${courier}` : ''}</span></div> : <div className="sd-foot warn"><span>No AWB saved</span></div>)}
-      {manifestCol && prov === 'shiprocket' && awb && <div className="sd-foot"><span>⏳ Waiting for the manifest to be created in Shiprocket{o.dq.shipCheck && o.dq.shipCheck.status ? <> · Shiprocket shows <b>{o.dq.shipCheck.status}</b></> : ''}. It moves to {L('stepPacked')} by itself.</span></div>}
+      {manifestCol && prov === 'shiprocket' && awb && o.dq.shipCheck && /cancel/i.test(o.dq.shipCheck.status || '') && <div className="ship-line bad" role="alert"><span><b>Shiprocket shows {o.dq.shipCheck.status}.</b> This order may have been cancelled there. Check it before packing.</span></div>}
+      {manifestCol && prov === 'shiprocket' && awb && !(o.dq.shipCheck && /cancel/i.test(o.dq.shipCheck.status || '')) && <div className="sd-foot"><span>⏳ Waiting for the manifest to be created in Shiprocket{o.dq.shipCheck && o.dq.shipCheck.status ? <> · Shiprocket shows <b>{o.dq.shipCheck.status}</b></> : ''}. It moves to {L('stepPacked')} by itself.</span></div>}
       {manifestCol && prov !== 'shiprocket' && o.dq.manifestError && <div className="sd-foot warn" role="alert"><span>{pl} rejected it for the manifest: <b>{o.dq.manifestError.message}</b>{manifestHint(prov || 'shipway', o.dq.manifestError.message) && <span className="muted"> — {manifestHint(prov || 'shipway', o.dq.manifestError.message)}</span>}</span></div>}
       {o.collect > 0 && Math.round(o.collect) !== Math.round(o.total || 0) && <div className="sd-foot"><span className="sd-collect-tag">Collect {inr(o.collect)}</span></div>}
       {(assign || (canAct && !noDone)) && (
@@ -747,6 +776,7 @@ export default function DispatchBoard() {
   const [slipFrom, setSlipFrom] = useState(''); const [slipTo, setSlipTo] = useState('');
   const [manFrom, setManFrom] = useState(''); const [manTo, setManTo] = useState(''); // date filter of Schedule pickup / Manifest (same as Generate label)
   const [stage, setStage] = useState('slip'); // 'slip' | 'manifest' | 'packed' | 'handover'. Always opens on Step 1 (Generate label).
+  const [listPref, setListPref] = usePersisted('dq.list', '', ['', 'cards', 'list']); // '' = list view by itself once a step holds 20 or more orders
   const [view, setView] = usePersisted('dq.view', '', ['', ...PROVIDERS]); // '' = every service, or one
   const [slipping, setSlipping] = useState(null); const [typing, setTyping] = useState(null); const [packing, setPacking] = useState(null); const [handing, setHanding] = useState(null); const [handingManifest, setHandingManifest] = useState([]); const [making, setMaking] = useState(null); // making = a service key | null
   const [holding, setHolding] = useState(null); const [resuming, setResuming] = useState(null); const [cancelling, setCancelling] = useState(null);
@@ -880,7 +910,10 @@ export default function DispatchBoard() {
   useEffect(() => { setSelMan((v) => v.filter((id) => { const o = manifestAll.find((x) => x.orderId === id); return o && inRange(istDay(o.dq.stepAt), manFrom, manTo); })); }, [manFrom, manTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const lateN = (arr) => arr.filter((o) => o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset).length;
   const assignFor = (key) => (data.assign.modes[key] !== 'off' ? { mode: data.assign.modes[key], isAdmin, me: user.id, people, onAssign: assign } : null);
-  const cardFor = (o, col, extra) => <Card key={o.orderId} o={o} col={col} title={L(col.label)} assign={assignFor(col.key)} now={now} offset={offset} canAct={actor} busy={busyId === o.orderId} fetching={fetching.has(o.orderId)} onDone={done} onHold={setHolding} onCancel={setCancelling} onSwitch={switchService} onFetch={fetchAwb} onType={setTyping} onOpen={setOpen} {...extra} />;
+  const stageN = () => (stage === 'slip' ? slipAll.length : (stage === 'manifest' ? manifestAll : stage === 'packed' ? packedAll : handoverAll).length);
+  const asList = stageN() >= 20 ? listPref !== 'cards' : listPref === 'list';
+  const cardFor = (o, col, extra) => React.createElement(asList ? ListRow : Card, { key: o.orderId, o, col, title: L(col.label), assign: assignFor(col.key), now, offset, canAct: actor, busy: busyId === o.orderId, fetching: fetching.has(o.orderId), onDone: done, onHold: setHolding, onCancel: setCancelling, onSwitch: switchService, onFetch: fetchAwb, onType: setTyping, onOpen: setOpen, ...extra });
+  const cardForOld = (o, col, extra) => <Card key={o.orderId} o={o} col={col} title={L(col.label)} assign={assignFor(col.key)} now={now} offset={offset} canAct={actor} busy={busyId === o.orderId} fetching={fetching.has(o.orderId)} onDone={done} onHold={setHolding} onCancel={setCancelling} onSwitch={switchService} onFetch={fetchAwb} onType={setTyping} onOpen={setOpen} {...extra} />;
 
   // Title, count, and one little "i" holding what to do, the deadline rule and who gets the orders. (For admins: the workload of the open step.)
   const stageHead = (col, { count, overdue, hint, workItems }) => (
@@ -891,6 +924,7 @@ export default function DispatchBoard() {
           <span><b>Deadline:</b> {whenLabel(conf.stages[col.key])}</span>
           {data.assign.modes[col.key] !== 'off' && <span><b>Orders:</b> {data.assign.modes[col.key] === 'auto' ? 'shared out automatically' : 'assigned by an admin'}</span>}
         </Info>
+        {stageN() >= 20 && <span className="sd-seg dq-viewtoggle" role="group" aria-label="Layout"><button type="button" className={!asList ? 'on' : ''} onClick={() => setListPref('cards')}>Cards</button><button type="button" className={asList ? 'on' : ''} onClick={() => setListPref('list')}>List</button></span>}
         {isAdmin && <Link className="dq-gear" to="/orders/shopify-desk/settings#dispatch" title={`${L(col.label)} settings`} aria-label={`${L(col.label)} settings`}>⚙</Link>}</div>
       {data.assign.modes[col.key] !== 'off' && isAdmin && <Workload items={workItems} />}
     </div>
@@ -923,12 +957,11 @@ export default function DispatchBoard() {
           {!fromShiprocket && actor && <button className="btn good" disabled={!canMake} onClick={() => setMaking(pv)} title={canMake ? '' : 'An order needs an AWB and a courier name first'}>Create {pl} manifest{canMake ? ` (${couriers.reduce((n, x) => n + x.count, 0)})` : ''}</button>}
         </div>
         {all.length > 0 && <PackedBar pl={pl} items={all} filter={filt} setFilter={(v) => setShipFilters((f) => ({ ...f, [pv]: v }))} onCheck={() => runCheck(pv)} checking={checking === pv} canCheck={actor} />}
-        {all.length > 0 && <SlipDateFilter label="Came on" from={manFrom} to={manTo} setFrom={setManFrom} setTo={setManTo} shown={list.length} total={byAwb.length} today={istDay(new Date(now + offset))} />}
         {list.length === 0
           ? <Empty title={dated ? 'No orders came in this date range' : filt ? 'No orders in this filter' : `No ${pl} orders here`}>{dated ? 'Change the dates above, or press “Clear dates”.' : filt ? 'Pick another filter above, or press “All”.' : q ? 'No orders match this search.' : `Orders whose slip was marked ${pl} appear here.`}</Empty>
           : <>
             {actor && !fromShiprocket && <SelectBar total={eligible.length} count={mineSel.length} onAll={() => setSelMan((v) => [...new Set([...v, ...eligible.map((o) => o.orderId)])])} onClear={() => setSelMan((v) => v.filter((id) => !eligible.some((o) => o.orderId === id)))} actionLabel={`Create ${pl} manifest`} onAction={() => setMaking(pv)} hint="Tick the orders for one manifest. Orders still without an AWB cannot be ticked." />}
-            <div className="dq-grid">{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && !fromShiprocket && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
+            <div className={`dq-grid ${asList ? 'as-list' : ''}`}>{list.map((o) => cardFor(o, COLS[1], { noDone: true, ...(actor && !fromShiprocket && awbOf(o) && awbCourierOf(o) ? { sel: { checked: selMan.includes(o.orderId), onToggle: () => toggleIn(setSelMan)(o.orderId) } } : {}) }))}</div>
           </>}
       </section>
     );
@@ -965,7 +998,7 @@ export default function DispatchBoard() {
           : <>
             {(groups.length > 0 || loose.length > 0) && shownGroups.length === 0 && shownLoose.length === 0 && <Empty title="Nothing in this filter">Change the dates or the delivery partner above, or press “Clear filters”.</Empty>}
             {shownGroups.length > 0 && <div className="dq-grid">{shownGroups.map(({ g, orders }) => <PackGroup key={g.manifestId} g={g} orders={orders} canAct={actor} busy={busyGroup === g.manifestId || packingMany} onDone={packGroup} onOpen={setOpen} forceOpen={!!q} sel={actor ? { checked: selPack.includes(g.manifestId), onToggle: () => toggleSel(g.manifestId) } : null} />)}</div>}
-            {shownLoose.length > 0 && <div className="dq-grid">{shownLoose.map((o) => cardFor(o, COLS[2]))}</div>}
+            {shownLoose.length > 0 && <div className={`dq-grid ${asList ? 'as-list' : ''}`}>{shownLoose.map((o) => cardFor(o, COLS[2]))}</div>}
           </>}
       </section>
     );
@@ -1039,7 +1072,7 @@ export default function DispatchBoard() {
               ? <Empty title={slipFrom || slipTo ? 'No orders came in this date range' : 'Nothing here'}>{slipFrom || slipTo ? 'Change the dates above, or press “Clear dates”.' : q ? 'No orders match this search.' : 'Confirmed orders appear here the moment someone taps Confirmed.'}</Empty>
               : <>
                 {actor && <SelectBar total={slipList.length} count={selSlip.length} onAll={() => setSelSlip(slipList.map((o) => o.orderId))} onClear={() => setSelSlip([])} actionLabel="Mark slip done" onAction={() => setBulkSlip(true)} hint="Tick several orders to choose the service once for all of them." />}
-                <div className="dq-grid">{slipList.map((o) => cardFor(o, COLS[0], actor ? { sel: { checked: selSlip.includes(o.orderId), onToggle: () => toggleIn(setSelSlip)(o.orderId) } } : {}))}</div>
+                <div className={`dq-grid ${asList ? 'as-list' : ''}`}>{slipList.map((o) => cardFor(o, COLS[0], actor ? { sel: { checked: selSlip.includes(o.orderId), onToggle: () => toggleIn(setSelSlip)(o.orderId) } } : {}))}</div>
               </>}
           </div>
         )}
@@ -1049,7 +1082,10 @@ export default function DispatchBoard() {
               const col = COLS.find((x) => x.key === stage); const items = stageList[stage];
               return stageHead(col, { count: items.length, overdue: lateN(items), hint: col.hint(L, view ? providerLabel(view) : ''), workItems: items });
             })()}
-            <ProviderTabs view={view} setView={setView} counts={countsOf(stageList[stage])} />
+            <div className="dq-filterbar">
+              <ProviderTabs view={view} setView={setView} counts={countsOf(stageList[stage])} />
+              {stage === 'manifest' && manifestAll.length > 0 && (() => { const base = manifestAll.filter((o) => !view || provOf(o) === view); return <SlipDateFilter label="Came on" from={manFrom} to={manTo} setFrom={setManFrom} setTo={setManTo} shown={base.filter((o) => inRange(istDay(o.dq.stepAt), manFrom, manTo)).length} total={base.length} today={istDay(new Date(now + offset))} />; })()}
+            </div>
             <div className="dq-boards">{shownProviders.map(stage === 'manifest' ? renderManifest : stage === 'packed' ? renderPacked : renderHandover)}</div>
           </div>
         )}

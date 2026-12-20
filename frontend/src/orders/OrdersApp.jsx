@@ -14,6 +14,7 @@ import { BRANDS, getBrand, getBrandId, isWholesale, setBrandId } from "./brand.j
 import { deskHome } from "./pages/desk/deskHome.js";
 import { LabelsProvider, useLabels } from "./pages/desk/shared.jsx";
 import "./orders.css";
+import "./desk-redesign.css";
 
 const Overview = lazyRetry(() => import("./pages/Overview.jsx"));
 const ShopifyDesk = lazyRetry(() => import("./pages/desk/ShopifyDesk.jsx"));
@@ -107,8 +108,12 @@ function useBadges() {
 }
 
 // Live counts next to the desks (red = calls due now, grey = how many are open).
-function Badge({ keyName, badges }) {
+function Badge({ keyName, badges, dot = false }) {
   if (!badges) return null;
+  if (dot) { const el = BadgeInner({ keyName, badges }); return el && el.props.className.includes("bad") ? <i className="rail-dot" title={el.props.title} /> : null; }
+  return BadgeInner({ keyName, badges });
+}
+function BadgeInner({ keyName, badges }) {
   const sh = badges.shop;
   if (sh) {
     if (keyName === "desk") {
@@ -207,21 +212,57 @@ function WholesaleSyncNote() {
 // The desk pages in the sidebar use the names the admin chose in Settings (Names & labels).
 function NavLabel({ text }) { const { L } = useLabels(); return <>{/^tab[A-Z]/.test(text) ? L(text) : text}</>; }
 
-// The two workspaces of Order Analytics, as tabs across the top. Switching reloads every screen against the other workspace.
+// Small line icons for the collapsed (icon) sidebar.
+const ICONS = {
+  overview: 'M3 3h5v5H3zM10 3h5v5h-5zM3 10h5v5H3zM10 10h5v5h-5z',
+  desk: 'M2 10l2-6h10l2 6v4H2zM2 10h4l1 2h4l1-2h4',
+  deskOverview: 'M3 15V8M8 15V3M13 15V10',
+  deskFunnel: 'M2 3h14l-5 6v5l-4 1V9z',
+  deskOrders: 'M5 4h10M5 9h10M5 14h10M2 4h.5M2 9h.5M2 14h.5',
+  deskAnalysis: 'M3 14l4-5 3 3 5-7',
+  ndr: 'M9 2l7 13H2zM9 7v4M9 13h.01',
+  rto: 'M7 4L3 8l4 4M3 8h8a4 4 0 010 8h-2',
+  weight: 'M3 6h12l-1 9H4zM7 6a2 2 0 014 0',
+  inventory: 'M2 5l7-3 7 3v8l-7 3-7-3zM2 5l7 3 7-3M9 8v8',
+  team: 'M6 8a3 3 0 100-6 3 3 0 000 6zM1 16a5 5 0 0110 0M13 7a2.5 2.5 0 100-5M13 11a4 4 0 014 5',
+  customers: 'M6 8a3 3 0 100-6 3 3 0 000 6zM1 16a5 5 0 0110 0M13 7a2.5 2.5 0 100-5M13 11a4 4 0 014 5',
+  trends: 'M2 13l4-4 3 3 6-7M11 5h4v4',
+  payment: 'M2 5h14v9H2zM2 8h14',
+  campaigns: 'M3 3v13M3 4h10l-2 3 2 3H3',
+  reasons: 'M3 4h12v8H8l-3 3v-3H3z',
+  issues: 'M9 2a7 7 0 100 14A7 7 0 009 2zM9 6v4M9 12.5h.01',
+  settings: 'M9 6.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M14.3 3.7l-1.4 1.4M5.1 12.9l-1.4 1.4',
+};
+const NavIcon = ({ k }) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[k] || 'M9 4a5 5 0 100 10A5 5 0 009 4z'} /></svg>;
+
+function useNarrow() {
+  const q = "(max-width: 860px)";
+  const [n, setN] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q); const on = () => setN(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
+  return n;
+}
+
+// The workspaces of Order Analytics (MySoulOrders / Atwaa / Wholesale / Compare) as one dropdown at the top of the sidebar.
+// Switching reloads every screen against the other workspace, exactly as the old tabs did.
 const BrandCtx = React.createContext({ brand: "mysoul", pick: () => {} });
-// A third tab, "Compare", puts both workspaces side by side (Daily / Weekly / Monthly / Yearly). Admins only.
-function BrandTabs({ showCompare }) {
+function WorkspaceMenu({ showCompare, compact = false }) {
   const { brand, pick } = React.useContext(BrandCtx);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const onCompare = pathname === O + "/compare";
+  const value = onCompare ? "compare" : brand;
+  const change = (v) => { if (v === "compare") navigate(O + "/compare"); else pick(v); };
+  const current = onCompare ? "Compare" : getBrand().label;
   return (
-    <div className="oa-brandbar" role="tablist" aria-label="Order Analytics workspace">
-      {BRANDS.map((b) => (
-        <button key={b.id} type="button" role="tab" aria-selected={!onCompare && brand === b.id} className={"oa-brandtab" + (!onCompare && brand === b.id ? " on" : "")} onClick={() => pick(b.id)}>{b.label}</button>
-      ))}
-      {showCompare && <button type="button" role="tab" aria-selected={onCompare} className={"oa-brandtab cmp" + (onCompare ? " on" : "")} onClick={() => navigate(O + "/compare")}>Compare</button>}
-    </div>
+    <label className={"oa-ws" + (compact ? " compact" : "")} title={"Workspace: " + current}>
+      <span className="oa-ws-badge" aria-hidden="true">{current[0]}</span>
+      {!compact && <span className="oa-ws-name">{current}</span>}
+      {!compact && <span className="oa-ws-caret" aria-hidden="true">▾</span>}
+      <select value={value} onChange={(e) => change(e.target.value)} aria-label="Workspace">
+        {BRANDS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+        {showCompare && <option value="compare">Compare</option>}
+      </select>
+    </label>
   );
 }
 
@@ -229,12 +270,19 @@ function Shell({ user }) {
   const { logout, hasReminder, hasWorkshop, hasTickets, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  // The menu folds away as soon as you pick something, to give the page the whole screen; the ☰ button brings it back.
-  const [collapsed, setCollapsed] = useState(false);
+  // Sidebar: full list or a 60px icon rail. On the desk pages it starts as the rail (more room for the queues); elsewhere it starts full.
+  // Once someone picks one, that choice is kept on every page. (It no longer folds by itself when a link is clicked.)
+  const [pref, setPref] = useState(() => { try { return localStorage.getItem("oa-side"); } catch (e) { return null; } });
+  const setSide = (v) => { setPref(v); try { localStorage.setItem("oa-side", v); } catch (e) { /* not remembered */ } };
+  const narrow = useNarrow();
+  useEffect(() => { const prev = document.title; document.title = "MySoul Orders"; return () => { document.title = prev; }; }, []);
   // Order Analytics is LIGHT only (no dark theme). The hub's theme does not change it.
   const badges = useBadges();
   useEffect(() => { const t = setTimeout(warmPages, 1500); return () => clearTimeout(t); }, []);
   const onCompare = pathname === O + "/compare"; // the Compare tab is a full-width page: no side menu
+  const onDesk = pathname.startsWith(O + "/shopify-desk");
+  const collapsed = !narrow && (pref ? pref === "rail" : onDesk);
+  const setCollapsed = (c) => setSide(c ? "rail" : "full");
 
   const allowed = pagesFor(user); // null = admin: everything
   const ok = (key) => !allowed || allowed.includes(key);
@@ -247,30 +295,40 @@ function Shell({ user }) {
 
   return (
     <div className="oa-scope" data-oa-theme="light">
-      <BrandTabs showCompare={isAdmin(user)} />
+      {onCompare && <div className="oa-topstrip"><WorkspaceMenu showCompare={isAdmin(user)} /></div>}
       <div className={"shell" + (collapsed ? " collapsed" : "")} style={onCompare ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
         {onCompare ? null : collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
-            <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu">☰</button>
+            <WorkspaceMenu showCompare={isAdmin(user)} compact />
+            <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu">»</button>
+            <LabelsProvider>
+              {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (key === "customers" ? (
+                <NavLink key={key} to={O + "/customers"} className={({ isActive }) => "rail-link " + (isActive ? "active" : "")} title={label} aria-label={label}><NavIcon k={key} /></NavLink>
+              ) : (
+                <NavLink key={key} to={to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
+                  <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
+                </NavLink>
+              )))}
+            </LabelsProvider>
             <div className="spacer" />
             {switchApp && <button type="button" className="oa-iconbtn" onClick={toApps} aria-label="All apps" title="All apps">▦</button>}
           </nav>
         ) : (
           <nav className="side" aria-label="Order Analytics">
             <div className="oa-sidehead">
-              <div className="brand">{pathname === O + "/compare" ? "Compare" : getBrand().label}<small>{pathname === O + "/compare" ? "MySoul vs Atwaa" : getBrand().sub}</small></div>
+              <WorkspaceMenu showCompare={isAdmin(user)} />
               <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Hide menu" title="Hide menu">«</button>
             </div>
             <LabelsProvider>
               {nav.map(([to, label, key, kind]) => (kind === "head" ? (
                 <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
               ) : (
-                key === "customers" ? <CustomerNames key={key} onPick={() => setCollapsed(true)} /> : <NavLink
+                key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <NavLink
                   key={key}
                   to={to}
                   end={key === "overview"}
                   className={({ isActive }) => `${kind === "sub" ? "sub " : ""}${isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : ""}`}
-                  onClick={() => setCollapsed(true)}
+                  onClick={narrow ? undefined : undefined}
                 >
                   <span><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
                 </NavLink>

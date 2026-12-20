@@ -7,7 +7,9 @@ import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { isAdmin as isAdminUser } from '../../flowUi.js';
 import { PROVIDERS, ProviderBadge, providerLabel, providerStyle } from '../../providers.jsx';
-import { AssigneeRow, Empty, OrderDrawer, PayTag, RefundButton, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useLabels, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, Info, OrderDrawer, PayTag, WhoFilter, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useLabels, useRefund, useTeam, useUrlSearch } from './shared.jsx';
+import { AssigneeChip, Avatars, MoreMenu, itemsShort } from './deskKit.jsx';
+import { QueueBar } from './deskBars.jsx';
 import { CancelSheet, ResumeSheet, STEP_KEYS } from './DispatchBoard.jsx';
 
 // Orders the packing team put on hold, chased in two follow-up calls: FU1, then FU2.
@@ -36,25 +38,32 @@ function HoldCard({ o, now, offset, canAct, onCall, onResume, onCancel, onOpen, 
   const h = o.dq.hold;
   const ms = now + offset - new Date(h.at).getTime();
   const phone = o.phone || o.mobile || '';
+  const rf = useRefund(o, canAct);
+  const it = itemsShort(o.items);
+  const days = ms / 86400000;
+  const age = days >= 7 ? 'red' : days >= 3 ? 'amber' : ''; // old holds turn into lost revenue unnoticed: amber after 3 days, red after 7
   return (
-    <article className="sd-card dispatch dq-card held" aria-label={`${o.orderName}, on hold`}>
-      <header>
-        <div className="sd-id">{onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}<button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}<ProviderBadge provider={o.dq.provider} /></div>
-        <span className="sd-due wait" title={`On hold since ${fmtWhen(h.at)}`}>{duration(Math.max(0, ms))}</span>
+    <article className="sd-card qc held" aria-label={`${o.orderName}, on hold`}>
+      <header className="qc-top">
+        {onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}
+        <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
+        <span className="qc-amt">{inr(o.total)}</span>
+        <PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}<ProviderBadge provider={o.dq.provider} />
+        <span className="grow" />
+        <span className={`sd-due wait age ${age}`} title={`On hold since ${fmtWhen(h.at)}`}>{duration(Math.max(0, ms))}</span>
+        {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
-      <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
+      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
       <div className="dq-note"><b>Note</b> “{h.note}”<span className="muted"> · {h.byName}, {fmtWhen(h.at)} · was at {L(STEP_KEYS[h.step] || 'stepSlip')}</span></div>
       {h.fuAt && <div className="dq-note"><b>Last call</b>{h.fuNote ? <> “{h.fuNote}”</> : ' done'}<span className="muted"> · {h.fuByName}, {fmtWhen(h.fuAt)}{h.calls > 1 ? ` · ${h.calls} calls` : ''}</span></div>}
-      {assign && <AssigneeRow o={o} {...assign} />}
       {canAct && (
-        <div className="dq-row dq-actions">
-          <button className="btn good dq-resume" onClick={() => onCall(o)}>{phone ? '☎ ' : ''}{h.fu === 2 ? 'Log call' : 'Call done'}</button>
-          <button className="btn ghost" onClick={() => onResume(o)}>▶ Resume</button>
-          <button className="btn ghost dq-cancel" onClick={() => onCancel(o)}>Cancel</button>
-          <RefundButton o={o} canAct={canAct} />
+        <div className="qc-actions">
+          <button className="btn sd-call" onClick={() => onCall(o)}>{h.fu === 2 ? 'Log call' : 'Call done'}</button>
+          <button className="btn ghost sd-update" onClick={() => onResume(o)}>▶ Resume</button>
+          <MoreMenu items={[phone && { key: 'call', label: 'Call', href: `tel:${phone}` }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }, rf.item]} />
         </div>
       )}
+      {rf.sheet}
     </article>
   );
 }
@@ -90,19 +99,23 @@ export default function HoldOrders() {
 
   return (
     <section>
-      <p className="sd-hint">Held orders have no packing deadline. Call the customer, then press Call done: the order moves from {fu('FU1')} to {fu('FU2')}. Resume sends it back to its dispatch step.</p>
+      <QueueBar
+        stats={data ? [[heldAll.length, 'on hold'], [cols[0][1].length, `in ${fu('FU1')}`], [cols[1][1].length, `in ${fu('FU2')}`], ...(view ? [[held.length, 'shown']] : [])] : []}
+        q={q} setQ={setQ}
+        who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />}
+        info={<span>Held orders have no packing deadline. Call the customer, then press Call done: the order moves from {fu('FU1')} to {fu('FU2')}. Resume sends it back to its dispatch step.</span>}
+      />
       {data && <div className="prov-filter" role="group" aria-label="Show which service">
         {tabs.map(([key, label, n]) => <button key={key || 'all'} className={view === key ? 'on' : ''} style={key && key !== 'none' ? providerStyle(key) : undefined} aria-pressed={view === key} onClick={() => setView(key)}>{label}<b>{n}</b></button>)}
       </div>}
-      <div className="filters"><input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" /><WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} /><span className="grow" />{data && <span className="muted">{held.length} on hold{view ? ` · ${heldAll.length} in all` : ''}</span>}</div>
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
           <div className="dq-board two">
             {cols.map(([canon, items], i) => (
               <div key={canon} className={`dq-col fu${i + 1}`}>
-                <div className="dq-colhead"><div className="dq-title"><h2>{fu(canon)}</h2><span className="sd-count">{items.length}</span></div>
-                  <small>{i === 0 ? 'Newly held. Call the customer first.' : 'Already called once. Follow up again.'}</small>{assignProp && isAdmin && <Workload items={items} />}</div>
+                <div className="dq-colhead ch"><h2>{fu(canon)}</h2><span className="sd-count">{items.length}</span>
+                  <Info label={`About ${fu(canon)}`}>{i === 0 ? 'Newly held. Call the customer first.' : 'Already called once. Follow up again.'}</Info>{assignProp && <Avatars items={items} />}</div>
                 <div className="dq-cards">
                   {items.length === 0 ? <Empty title="Nothing here">{q || who ? 'No orders match this.' : i === 0 ? 'Orders put on hold from Dispatch appear here.' : 'Orders arrive here after the first call.'}</Empty>
                     : items.map((o) => <HoldCard key={o.orderId} o={o} now={now} offset={offset} canAct={actor} onCall={setCalling} onResume={setResuming} onCancel={setCancelling} onOpen={setOpen} assign={assignProp} picked={isAdmin && assignProp ? bulk.picked.includes(o.orderId) : null} onPick={isAdmin && assignProp ? bulk.pick : null} />)}

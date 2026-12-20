@@ -3,7 +3,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { useStaff } from '../../staff.jsx';
-import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
+import { hasRole, isAdmin, rolesOf, useNow } from '../../flowUi.js';
 import { isWholesale } from '../../brand.js';
 import { deskHome } from './deskHome.js';
 import { Info, LabelsProvider, notifyDesk, useDeskCounts, useLabels } from './shared.jsx';
@@ -31,7 +31,7 @@ function tabsFor(user, c, L, heldSeen) {
     ['refundq', L('tabRefundq'), c && n(c.refundq), ['admin', 'confirmation']],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
     ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
-    ['more', 'More …', null, ALL],
+    ['more', 'Closed & shipped', null, ALL],
     ['settings', L('tabSettings'), null, ['admin']],
   ];
   const mine = rolesOf(user);
@@ -79,10 +79,11 @@ function More({ user, counts, L }) {
   );
 }
 
-function Refresh() {
+function Refresh({ stamp }) {
   const [busy, setBusy] = useState(false);
   const [toast, show] = useToast();
   const wholesale = isWholesale();
+  const now = useNow(30000);
   const go = async () => {
     setBusy(true);
     try {
@@ -94,7 +95,18 @@ function Refresh() {
       const r = await api.post('/desk/refresh'); notifyDesk(); window.dispatchEvent(new Event('desk-refresh')); show(r.added ? `${r.added} new order${r.added === 1 ? '' : 's'} added.` : 'Shopify checked. No new orders.'); }
     catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
   };
-  return <><button className="btn ghost" onClick={go} disabled={busy}>{wholesale ? (busy ? 'Reading the sheet…' : 'Refresh from sheet') : (busy ? 'Checking Shopify…' : 'Refresh from Shopify')}</button>{toast}</>;
+  const mins = Math.max(0, Math.floor((now - stamp) / 60000));
+  const ago = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
+  const what = wholesale ? 'Refresh from sheet' : 'Refresh from Shopify';
+  return (
+    <>
+      <span className="sd-fresh" aria-live="polite">{busy ? (wholesale ? 'Reading the sheet…' : 'Checking Shopify…') : `Updated ${ago}`}</span>
+      <button type="button" className={`oa-iconbtn sd-refresh ${busy ? 'spin' : ''}`} onClick={go} disabled={busy} title={what} aria-label={what}>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {toast}
+    </>
+  );
 }
 
 export default function ShopifyDesk() { return <LabelsProvider><DeskInner /></LabelsProvider>; }
@@ -109,22 +121,27 @@ function DeskInner() {
   const allowed = new Set(tabs.map((t) => t[0]));
   if (isWholesale() && allowed.has('dispatch')) allowed.add('hold'); // held orders are reached from the Dispatch queue ("N on hold"), not from a tab
   const guard = (key, el) => (allowed.has(key) ? el : <Navigate to={deskHome(user)} replace />);
+  const [stamp, setStamp] = useState(() => Date.now());
+  useEffect(() => { if (counts) setStamp(Date.now()); }, [counts]);
   return (
     <div className="sd">
-      <div className="sd-top">
-        <div className="sd-titleline">
-          <h1>{L('deskTitle')}</h1>
-          <Info>{isWholesale() ? 'Wholesale orders from the sheet join the Dispatch queue at the first step. The packing team works them through the same four steps as a Shopify order: Generate label, Create manifest, Pack Orders, Handover Orders.' : L('deskSubtitle')}</Info>
-          {!isWholesale() && <DeskSearch />}
-        </div>
-        <Refresh />
+      <h1 className="sr-only">{L('deskTitle')}</h1>
+      <div className="sd-top slim">
+        {!isWholesale() && <DeskSearch />}
+        <span className="grow" />
+        <Refresh stamp={stamp} />
+        <Info label="About the desk" align="right">{isWholesale() ? 'Wholesale orders from the sheet join the Dispatch queue at the first step. The packing team works them through the same four steps as a Shopify order: Generate label, Create manifest, Pack Orders, Handover Orders.' : L('deskSubtitle')}</Info>
       </div>
       <nav className="sd-tabs" aria-label="Shopify desk pages">
-        {tabs.map(([key, label, count, , hot]) => (
-          <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => (isActive ? 'on' : '')}>
-            {label}{count ? <span className={`sd-count ${hot ? 'hot' : ''}`} title={hot ? `${hot} due now` : `${count} open`}>{hot || count}</span> : null}
+        {tabs.map(([key, label, count, , hot]) => (key === 'settings' ? (
+          <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => `sd-tab-gear ${isActive ? 'on' : ''}`} title={label} aria-label={label}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
           </NavLink>
-        ))}
+        ) : (
+          <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => (isActive ? 'on' : '')}>
+            {label}{count ? <span className="sd-count" title={`${count} open`}>{count}</span> : null}{hot ? <i className="tab-dot" title={`${hot} ${key === 'dispatch' ? 'overdue' : key === 'cancelq' ? 'waiting for a decision' : 'due now'}`} aria-label={`${hot} need attention`} /> : null}
+          </NavLink>
+        )))}
       </nav>
       <Routes>
         {/* old bookmarks to the four pages that moved to the sidebar */}

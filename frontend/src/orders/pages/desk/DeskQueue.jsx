@@ -6,7 +6,9 @@ import { int } from '../../format.js';
 import { useToast } from '../../deskUi.jsx';
 import { useAutoRefresh } from '../../flowUi.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, Info, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
+import { Avatars } from './deskKit.jsx';
+import { BulkBar, QueueBar } from './deskBars.jsx';
 
 // Confirm queue (FU1 | FU2 | FU3) and Pending orders (Day 1 | Day 2 | Day 3) as boards, laid out like the Dispatch queue:
 // one column per follow-up with its own timing, count and (when switched on) its own team.
@@ -31,14 +33,19 @@ function CallBoard({ kind }) {
   const counts = data && data.counts[kind];
   const names = kind === 'confirm' ? ['FU1', 'FU2', 'FU3'] : ['Day 1', 'Day 2', 'Day 3'];
   const hours = conf ? (kind === 'confirm' ? conf.confirmHours : conf.pendingHours) : null;
-  const when = (i) => {
+  const whenFull = (i) => {
     if (!hours) return '';
     const h = hours[i]; const first = i === 0;
     if (kind === 'confirm' && first) return h === 0 ? 'Due when the order arrives' : `Due ${h} h after the order`;
     if (first) return h === 0 ? 'Due as soon as it moves here' : `Due ${h} h after it moved here`;
     return h === 0 ? 'Due right after a no-answer' : `Due ${h} h after a no-answer`;
   };
-  const share = (n, d) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '0%'); // share of everything waiting in this queue
+  const whenShort = (i) => {
+    if (!hours) return '';
+    const h = hours[i]; const first = i === 0;
+    if (first) return h === 0 ? (kind === 'confirm' ? 'due on arrival' : 'due straight away') : `due ${h} h after ${kind === 'confirm' ? 'order' : 'move'}`;
+    return h === 0 ? 'due after a no-answer' : `due ${h} h after no-answer`;
+  };
   const hint = (i) => (i < 2 ? `Call the customer, then press ${L('btnUpdate')}.` : kind === 'confirm' ? `A ${L('actDnp')} here moves the order to ${L('tabPending')}.` : `A ${L('actDnp')} here moves the order to ${L('tabCancelq')} for a final decision.`);
   const modeOf = (i) => (data && data.assign ? data.assign.modes[`${kind}${i + 1}`] : 'off');
   const anyAssign = data && Object.values(data.assign.modes).some((m) => m !== 'off');
@@ -46,58 +53,57 @@ function CallBoard({ kind }) {
   const dueNow = all.filter((o) => o.dueAt && new Date(o.dueAt).getTime() <= now + offset).length;
   const pick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   useEffect(() => { setPicked((p) => p.filter((id) => all.some((o) => o.orderId === id))); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const applyBulk = async () => {
+  const applyBulk = async (userId) => {
     setBusy(true);
     try {
-      const r = await api.post('/desk/assign/bulk', { orderIds: picked, userId: bulkTo || null });
+      const r = await api.post('/desk/assign/bulk', { orderIds: picked, userId: userId || null });
       notifyDesk(); show(r.failed.length ? `${r.done} updated, ${r.failed.length} could not be changed.` : `${r.done} order${r.done === 1 ? '' : 's'} updated.`, r.failed.length ? 'err' : 'ok');
       setPicked([]); reload();
     } catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
   };
+  const overdue = all.filter((o) => o.dueAt && new Date(o.dueAt).getTime() < now + offset - (o.stage === 'pending' ? 6 : 2) * 3600e3).length;
+  const [openEmpty, setOpenEmpty] = useState({}); // a thin empty column the person chose to open
+  const emptyCol = (i) => kind === 'pending' && !q && !who && (data.columns[i + 1] || []).length === 0 && !openEmpty[i];
+  const trackCols = data ? names.map((_, i) => (emptyCol(i) ? '44px' : 'minmax(0, 1fr)')).join(' ') : undefined;
 
   return (
     <section>
-      <div className="dq-head">
-        <p className="sd-hint">{kind === 'confirm' ? `New Shopify orders land in ${fu('FU1')}. ${L('actDnp')} moves an order to the next column; each column has its own timing.` : `Orders land here after three unanswered confirm calls. Each follow-up is counted in hours from the previous no-answer.`}</p>
-        {isAdmin && <Link className="btn ghost" to="/orders/shopify-desk/settings#followups">⚙ Follow-up settings</Link>}
-      </div>
-      {counts && (
-        <div className="sd-stats cq-stats" aria-label="Queue counts">
-          <div className="sd-stat"><span>{kind === 'confirm' ? 'In confirm queue' : 'In pending'}</span><b>{int(counts.total)}</b><small>100% of the queue</small></div>
-          <div className={`sd-stat ${counts.due ? 'warn' : ''}`}><span>Due now</span><b>{int(counts.due)}<em className="pc"> {share(counts.due, counts.total)}</em></b><small>{share(counts.due, counts.total)} of the queue is waiting for a call</small></div>
-          {names.map((canon, i) => <div key={canon} className="sd-stat"><span>{fu(canon)}</span><b>{int(counts.fu[i])}<em className="pc"> {share(counts.fu[i], counts.total)}</em></b><small>{share(counts.fu[i], counts.total)} of the queue{counts.dueFu[i] ? ` · ${counts.dueFu[i]} due now` : ''}</small></div>)}
-        </div>
-      )}
-      <div className="filters">
-        <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-        <WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={!!anyAssign || !!who} />
-        <span className="grow" />
-        {data && <span className="muted">{data.shown} {data.shown === 1 ? 'order' : 'orders'}{dueNow ? ` · ${dueNow} due now` : ''}</span>}
-      </div>
-      {isAdmin && picked.length > 0 && (
-        <div className="bulk-bar" role="region" aria-label="Assign selected orders">
-          <b>{picked.length} selected</b>
-          <select value={bulkTo} onChange={(e) => setBulkTo(e.target.value)} aria-label="Give to"><option value="">Take off their person</option>{people.map((p) => <option key={p.id} value={p.id}>Give to {p.name}</option>)}</select>
-          <button className="btn good" disabled={busy} onClick={applyBulk}>{busy ? 'Saving…' : 'Apply'}</button>
-          <button className="btn ghost" onClick={() => setPicked([])}>Clear</button>
-        </div>
-      )}
+      <QueueBar
+        stats={counts ? [[int(counts.total), kind === 'confirm' ? 'in queue' : 'in pending'], [int(counts.due), 'due now', counts.due ? 'warn' : ''], [int(overdue), 'overdue', overdue ? 'bad' : '']] : []}
+        q={q} setQ={setQ}
+        who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={!!anyAssign || !!who} />}
+        info={<span>{kind === 'confirm' ? `New Shopify orders land in ${fu('FU1')}. ${L('actDnp')} moves an order to the next column; each column has its own timing.` : 'Orders land here after three unanswered confirm calls. Each follow-up is counted in hours from the previous no-answer.'}</span>}
+      >
+        {isAdmin && <Link className="qb-gear" to="/orders/shopify-desk/settings#followups" title="Follow-up settings" aria-label="Follow-up settings"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg></Link>}
+      </QueueBar>
+      {isAdmin && picked.length > 0 && <BulkBar count={picked.length} people={people} busy={busy} onAssign={applyBulk} onUnassign={() => applyBulk('')} onClear={() => setPicked([])} />}
       <Loading error={error} loading={loading && !data}>
         {data && (
-          <div className="dq-board">
+          <div className="dq-board" style={{ gridTemplateColumns: trackCols }}>
             {names.map((canon, i) => {
               const items = data.columns[i + 1] || [];
               const mode = modeOf(i);
               const due = counts ? counts.dueFu[i] : 0;
+              const total = counts ? counts.fu[i] : items.length;
+              if (emptyCol(i)) {
+                return (
+                  <button key={canon} type="button" className="dq-col dq-strip" onClick={() => setOpenEmpty((m) => ({ ...m, [i]: true }))} title={`${fu(canon)} is empty. Open it.`} aria-label={`${fu(canon)}, empty. Open it.`}>
+                    <span>{fu(canon)} · 0</span>
+                  </button>
+                );
+              }
               return (
                 <div key={canon} className={`dq-col ${kind === 'confirm' ? `fu${i + 1}` : 'pend'}`}>
-                  <div className="dq-colhead">
-                    <div className="dq-title"><h2>{fu(canon)}</h2><span className={`sd-count ${due ? 'hot' : ''}`} title={due ? `${due} due now` : ''}>{counts ? counts.fu[i] : items.length}</span>{counts && <span className="pc-chip" title="Share of the whole queue">{share(counts.fu[i], counts.total)}</span>}
-                      {isAdmin && <Link className="dq-gear" to="/orders/shopify-desk/settings#followups" title={`${fu(canon)} settings`} aria-label={`${fu(canon)} settings`}>⚙</Link>}</div>
-                    <span className="dq-when">{when(i)}</span>
-                    <small>{hint(i)}</small>
-                    {mode !== 'off' && <span className="dq-when asg">{mode === 'auto' ? 'Shared out automatically' : 'Assigned by an admin'}</span>}
-                    {mode !== 'off' && isAdmin && <Workload items={items} />}
+                  <div className="dq-colhead ch">
+                    <h2>{fu(canon)}</h2>
+                    <span className={`sd-count ${due ? 'hot' : ''}`} title={due ? `${due} due now` : ''}>{total}</span>
+                    <span className="ch-rule">{whenShort(i)}</span>
+                    <Info label={`About ${fu(canon)}`}>
+                      <span><b>When:</b> {whenFull(i)}</span>
+                      <span><b>What to do:</b> {hint(i)}</span>
+                      {mode !== 'off' && <span><b>Orders:</b> {mode === 'auto' ? 'Shared out automatically' : 'Assigned by an admin'}</span>}
+                    </Info>
+                    {mode !== 'off' && <Avatars items={items} />}
                   </div>
                   <div className="dq-cards">
                     {items.length === 0

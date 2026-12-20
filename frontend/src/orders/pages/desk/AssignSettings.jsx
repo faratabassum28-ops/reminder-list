@@ -3,6 +3,7 @@ import { api, useApi } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
 import { notifyDesk, useLabels } from './shared.jsx';
+import { MoreMenu, personLabel } from './deskKit.jsx';
 
 // Settings, Team assignment: for every column of the queues choose Off / Manual / Auto, who is on it and each person's share.
 const GROUPS = [
@@ -21,19 +22,29 @@ const ratioText = (members, name) => {
   return on.map((m) => `${name(m.id)} ${Math.round((m.weight / total) * 100)}%`).join(' · ');
 };
 
-export default function AssignSettings() {
+export default function AssignSettings({ onDirty }) {
   const { L } = useLabels();
   const { data, reload } = useApi('/desk/assign/config');
   const [cfg, setCfg] = useState(null); const [busy, setBusy] = useState(false); const [toast, show] = useToast();
+  const [everyone, setEveryone] = useState(false);
   useEffect(() => { if (data) setCfg(JSON.parse(JSON.stringify(data.config))); }, [data]);
-  if (!cfg) return <div className="sd-set-card" id="assign"><h2>Team assignment</h2><p className="cap">Loading…</p></div>;
+  const dirty = !!(cfg && data) && JSON.stringify(cfg) !== JSON.stringify(data.config);
+  useEffect(() => { if (onDirty) onDirty(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!cfg) return <div className="sd-set-card"><h2>Team assignment</h2><p className="cap">Loading…</p></div>;
   const team = data.team; const nameOf = (id) => (team.find((p) => p.id === id) || {}).name || 'Removed person';
   const setSlot = (k, patch) => setCfg((c) => ({ ...c, slots: { ...c.slots, [k]: { ...c.slots[k], ...patch } } }));
-  const eligible = (kind) => team.filter((p) => isAdmin(p) || hasRole(p, kind));
+  const eligible = (p, kind) => isAdmin(p) || hasRole(p, kind);
+  const memberOf = (k, id) => cfg.slots[k].members.find((m) => m.id === id);
   const toggle = (k, id) => { const cur = cfg.slots[k].members; setSlot(k, { members: cur.some((m) => m.id === id) ? cur.filter((m) => m.id !== id) : [...cur, { id, weight: 1, on: true }] }); };
-  const patchMember = (k, id, patch) => setSlot(k, { members: cfg.slots[k].members.map((m) => (m.id === id ? { ...m, ...patch } : m)) });
+  const setShare = (k, id, v) => {
+    const cur = cfg.slots[k].members;
+    if (v === '') { setSlot(k, { members: cur.filter((m) => m.id !== id) }); return; } // blank = not in this column
+    setSlot(k, { members: cur.some((m) => m.id === id) ? cur.map((m) => (m.id === id ? { ...m, weight: v } : m)) : [...cur, { id, weight: v, on: true }] });
+  };
+  // "Present" is one tick per person: it sets Present in every column the person is in (the same saved flag as before, with fewer clicks).
+  const setPresent = (id, on) => setCfg((c) => ({ ...c, slots: Object.fromEntries(Object.entries(c.slots).map(([k, sl]) => [k, { ...sl, members: sl.members.map((m) => (m.id === id ? { ...m, on } : m)) }])) }));
   const copyTo = (group, from) => setCfg((c) => { const src = c.slots[from]; const slots = { ...c.slots }; group.slots.forEach(([k]) => { slots[k] = { mode: src.mode, members: src.members.map((m) => ({ ...m })) }; }); return { ...c, slots }; });
-  const payload = () => ({ visibility: cfg.visibility, keepSamePerson: cfg.keepSamePerson, slots: Object.fromEntries(Object.entries(cfg.slots).map(([k, s]) => [k, { mode: s.mode, members: s.members.map((m) => ({ id: m.id, weight: Number(m.weight), on: m.on })) }])) });
+  const payload = () => ({ visibility: cfg.visibility, keepSamePerson: cfg.keepSamePerson, slots: Object.fromEntries(Object.entries(cfg.slots).map(([k, sl]) => [k, { mode: sl.mode, members: sl.members.map((m) => ({ id: m.id, weight: Number(m.weight), on: m.on })) }])) });
   const save = async () => {
     setBusy(true);
     try { await api.put('/desk/assign/config', payload()); notifyDesk(); reload(); show('Team assignment saved. Open orders were shared out following the new rules.'); }
@@ -44,61 +55,75 @@ export default function AssignSettings() {
     try { await api.put('/desk/assign/config', payload()); const r = await api.post('/desk/assign/rebalance', { slot }); notifyDesk(); reload(); show(r.moved ? `${r.moved} order${r.moved === 1 ? '' : 's'} moved to even out the work.` : 'Already even. Nothing moved.'); }
     catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
   };
+  const cols = GROUPS.flatMap((g) => g.slots.map(([k, labelKey, plain], i) => ({ k, g, title: labelKey ? L(labelKey) : plain, first: i === 0 })));
+  const inAny = (id) => cols.some((c) => memberOf(c.k, id));
+  const anyone = team.filter((p) => GROUPS.some((g) => eligible(p, g.kind)));
+  const working = anyone.filter((p) => inAny(p.id));
+  const rows = everyone ? anyone : working;
+  const hidden = anyone.length - working.length;
+  const openOf = (k) => { const l = data.load[k] || {}; return (l.none || 0) + Object.entries(l).filter(([x]) => x !== 'none').reduce((n, [, v]) => n + v, 0); };
+  const splitOf = (k) => { const sl = cfg.slots[k]; if (sl.mode !== 'auto') return ''; const on = sl.members.filter((m) => m.on); const t = on.reduce((n, m) => n + Number(m.weight || 0), 0); return t ? on.map((m) => Math.round((m.weight / t) * 100)).join('/') : ''; };
   return (
-    <div className="sd-set-card" id="assign">
-      <h2>Team assignment</h2>
-      <p className="cap">Decide who works which orders. Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (orders are shared out by themselves). In Auto, give each person a <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. When you add a person, they receive the next orders until they catch up; press “Share out again” to even out the orders already given. Switch a person off for the day (“Present”) and their open orders move to the others.</p>
-      <label className="sd-set-row"><span><b>What team members see</b><small>Admins always see everything.</small></span>
-        <select value={cfg.visibility} onChange={(e) => setCfg({ ...cfg, visibility: e.target.value })}><option value="all">All orders (their own are marked)</option><option value="own">Only their own orders and the unassigned ones</option></select></label>
-      <label className="sd-check"><input type="checkbox" checked={cfg.keepSamePerson} onChange={(e) => setCfg({ ...cfg, keepSamePerson: e.target.checked })} /> When an order moves to the next column, keep it with the same person if they are on that column too</label>
-      {GROUPS.map((g) => (
-        <div key={g.title} className="asg-group">
-          <h3>{g.title}</h3>
-          {g.slots.map(([k, labelKey, plain]) => {
-            const title = labelKey ? L(labelKey) : plain;
-            const s = cfg.slots[k]; const people = eligible(g.kind); const load = (data.load[k]) || {};
-            return (
-              <div className="asg-slot" key={k}>
-                <div className="asg-head">
-                  <b>{title}</b>
-                  <span className="muted">{(load.none || 0) + Object.entries(load).filter(([x]) => x !== 'none').reduce((n, [, v]) => n + v, 0)} open{load.none ? ` · ${load.none} unassigned` : ''}</span>
-                  <div className="sd-seg asg-modes" role="radiogroup" aria-label={`${title} assignment`}>
-                    {MODES.map(([m, label, tip]) => <button key={m} type="button" role="radio" aria-checked={s.mode === m} title={tip} className={s.mode === m ? 'on' : ''} onClick={() => setSlot(k, { mode: m })}>{label}</button>)}
-                  </div>
-                </div>
-                {s.mode !== 'off' && (
-                  <>
-                    <div className="asg-people">
-                      {people.length === 0 && <span className="muted">No team members yet. Add people in Settings, Team logins.</span>}
-                      {people.map((p) => {
-                        const m = s.members.find((x) => x.id === p.id);
-                        return (
-                          <div key={p.id} className={`asg-person ${m ? 'in' : ''} ${m && !m.on ? 'away' : ''}`}>
-                            <label className="asg-pick"><input type="checkbox" checked={!!m} onChange={() => toggle(k, p.id)} /> <span>{p.name}{isAdmin(p) ? <em> · admin</em> : rolesOf(p).length > 1 ? <em> · both teams</em> : null}</span></label>
-                            {m && (
-                              <>
-                                {s.mode === 'auto' && <label className="asg-share">Share <input type="number" min="1" max="100" step="1" value={m.weight} onChange={(e) => patchMember(k, p.id, { weight: e.target.value })} /></label>}
-                                <label className="asg-present"><input type="checkbox" checked={m.on} onChange={(e) => patchMember(k, p.id, { on: e.target.checked })} /> Present</label>
-                                <span className="asg-n" title="Orders this person holds now">{load[p.id] || 0}</span>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {s.mode === 'auto' && ratioText(s.members, nameOf) && <p className="sd-sum">Ratio: {ratioText(s.members, nameOf)}</p>}
-                    <div className="asg-tools">
-                      {s.mode === 'auto' && <button type="button" className="btn ghost" disabled={busy} onClick={() => reshare(k)}>Share out again</button>}
-                      {g.slots.length > 1 && <button type="button" className="btn ghost" onClick={() => copyTo(g, k)}>Copy this to the other {g.title} columns</button>}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
+    <div className="asg-wrap">
+      <div className="asg-opts">
+        <label className="sd-set-row"><span><b>What team members see</b><small>Admins always see everything.</small></span>
+          <select value={cfg.visibility} onChange={(e) => setCfg({ ...cfg, visibility: e.target.value })}><option value="all">All orders (their own are marked)</option><option value="own">Only their own orders and the unassigned ones</option></select></label>
+        <label className="sd-check"><input type="checkbox" checked={cfg.keepSamePerson} onChange={(e) => setCfg({ ...cfg, keepSamePerson: e.target.checked })} /> When an order moves to the next column, keep it with the same person if they are on that column too</label>
+      </div>
+      <p className="cap">Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</p>
+      <div className="asg-grid-wrap">
+        <table className="asg-grid">
+          <thead>
+            <tr className="grp"><th rowSpan={2} className="who">Person</th><th rowSpan={2} className="pres">Present</th>{GROUPS.map((g) => <th key={g.title} colSpan={g.slots.length} className="g">{g.title}</th>)}</tr>
+            <tr>{cols.map((c) => {
+              const sl = cfg.slots[c.k];
+              return (
+                <th key={c.k} className={`slot ${c.first ? 'first' : ''}`}>
+                  <span className="st">{c.title}</span>
+                  <select className="mode" value={sl.mode} onChange={(e) => setSlot(c.k, { mode: e.target.value })} aria-label={`${c.g.title} ${c.title}: assignment mode`}>{MODES.map(([m, label, tip]) => <option key={m} value={m} title={tip}>{label}</option>)}</select>
+                  <MoreMenu label={`${c.title} actions`} items={[sl.mode === 'auto' && { key: 'again', label: 'Share out again', disabled: busy, onClick: () => reshare(c.k) }, c.g.slots.length > 1 && { key: 'copy', label: `Copy to other ${c.g.title} columns`, onClick: () => copyTo(c.g, c.k) }]} />
+                </th>
+              );
+            })}</tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => {
+              const mine = cols.filter((c) => memberOf(c.k, p.id));
+              const allOn = mine.length > 0 && mine.every((c) => memberOf(c.k, p.id).on);
+              return (
+                <tr key={p.id} className={mine.length && !allOn ? 'away' : ''}>
+                  <th className="who" scope="row">{personLabel(p, team)}{isAdmin(p) ? <em> · admin</em> : rolesOf(p).length > 1 ? <em> · both teams</em> : null}</th>
+                  <td className="pres"><input type="checkbox" checked={allOn} disabled={!mine.length} onChange={(e) => setPresent(p.id, e.target.checked)} aria-label={`${p.name} is present`} /></td>
+                  {cols.map((c) => {
+                    const sl = cfg.slots[c.k]; const m = memberOf(c.k, p.id); const ok = eligible(p, c.g.kind);
+                    const held = (data.load[c.k] || {})[p.id] || 0;
+                    return (
+                      <td key={c.k} className={`cell ${c.first ? 'first' : ''} ${!ok || sl.mode === 'off' ? 'off' : ''} ${m ? 'in' : ''}`}>
+                        {!ok || sl.mode === 'off' ? <span aria-hidden="true">·</span>
+                          : sl.mode === 'auto' ? <input type="number" min="1" max="100" step="1" value={m ? m.weight : ''} placeholder="" onChange={(e) => setShare(c.k, p.id, e.target.value)} title={m ? `Share ${m.weight}. Holds ${held} now.` : 'Not in this column. Type a share to add.'} aria-label={`${p.name}, ${c.title}: share`} />
+                          : <input type="checkbox" checked={!!m} onChange={() => toggle(c.k, p.id)} title={m ? `Holds ${held} now.` : 'Not in this column'} aria-label={`${p.name} works ${c.title}`} />}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+            {rows.length === 0 && <tr><td colSpan={cols.length + 2} className="muted" style={{ padding: 14 }}>Nobody is in a column yet. Show everyone and add people.</td></tr>}
+          </tbody>
+          <tfoot>
+            <tr><th className="who" scope="row">Open orders</th><td />{cols.map((c) => <td key={c.k} className={`cell ${c.first ? 'first' : ''}`}><b>{openOf(c.k)}</b></td>)}</tr>
+            <tr className="split"><th className="who" scope="row">Split</th><td />{cols.map((c) => <td key={c.k} className={`cell ${c.first ? 'first' : ''}`}><small>{splitOf(c.k)}</small></td>)}</tr>
+          </tfoot>
+        </table>
+      </div>
+      {(hidden > 0 || everyone) && <button type="button" className="asg-showall" onClick={() => setEveryone((v) => !v)}>{everyone ? 'Show only people in a column' : `Show everyone (${anyone.length})`}</button>}
+      {dirty && (
+        <div className="sd-savebar2" role="region" aria-label="Unsaved team assignment changes">
+          <span>You have unsaved changes to team assignment.</span><span className="grow" />
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => setCfg(JSON.parse(JSON.stringify(data.config)))}>Discard</button>
+          <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save team assignment'}</button>
         </div>
-      ))}
-      <div className="sd-savebar inline"><button className="btn big" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save team assignment'}</button></div>
+      )}
       {toast}
     </div>
   );

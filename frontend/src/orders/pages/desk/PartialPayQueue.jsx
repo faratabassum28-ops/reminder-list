@@ -6,7 +6,9 @@ import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { isAdmin as isAdminUser } from '../../flowUi.js';
-import { AssigneeRow, Empty, OrderDrawer, PayTag, RefundButton, UpdateStatusSheet, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, Info, OrderDrawer, PayTag, PhoneIcon, UpdateStatusSheet, WhoFilter, fmtPhone, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useDeskConfig, useLabels, useRefund, useTeam, useUrlSearch } from './shared.jsx';
+import { AssigneeChip, Avatars, MoreMenu, itemsShort } from './deskKit.jsx';
+import { QueueBar } from './deskBars.jsx';
 
 // Partial-Pay queue: worked like the On hold queue. Three follow-up columns (FU1, FU2, FU3). "Follow-up done" logs a call and moves the order to the
 // next column; logging the third one confirms the order automatically and sends it to the Dispatch queue. A person can still confirm, take a
@@ -39,31 +41,30 @@ function FollowUpSheet({ order: o, show, onClose, onDone }) {
 
 function PpCard({ o, canAct, onFollow, onChoose, onOpen, assign, picked, onPick }) {
   const pq = o.partialQueue || {};
+  const rf = useRefund(o, canAct);
+  const it = itemsShort(o.items);
   return (
-    <article className="sd-card dispatch dq-card held" aria-label={`${o.orderName}, partial-pay queue`}>
-      <header>
-        <div className="sd-id">{onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}<button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+    <article className="sd-card qc held" aria-label={`${o.orderName}, partial-pay queue`}>
+      <header className="qc-top">
+        {onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}
+        <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
+        <span className="qc-amt">{inr(o.total)}</span>
+        <PayTag o={o} />
+        <span className="grow" />
         <span className="sd-due wait" title={pq.at ? `In this queue since ${fmtWhen(pq.at)}` : ''}>FU{o.fuNo}/3</span>
+        {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
-      <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
+      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
       {pq.at && <div className="dq-note"><b>Sent here</b>{pq.note ? <> “{pq.note}”</> : ''}<span className="muted"> · {pq.byName}, {fmtWhen(pq.at)}{pq.fromFu ? ` · from ${pq.fromFu}` : ''}</span></div>}
       {pq.fuAt && <div className="dq-note"><b>Last follow-up</b>{pq.fuNote ? <> “{pq.fuNote}”</> : ' done'}<span className="muted"> · {pq.fuByName}, {fmtWhen(pq.fuAt)}{pq.calls > 1 ? ` · ${pq.calls} calls` : ''}</span></div>}
-      {assign && <AssigneeRow o={o} {...assign} />}
       {canAct && (
-        <>
-          <div className="dq-row dq-actions">
-            <button className="btn good dq-resume" onClick={() => onFollow(o)}>{o.phone ? '☎ ' : ''}Follow-up done</button>
-            {o.wa && <a className="btn ghost" href={o.wa} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
-          </div>
-          <div className="dq-row dq-actions">
-            <button className="btn ghost" onClick={() => onChoose(o, 'confirm')}>Confirmed</button>
-            <button className="btn ghost" onClick={() => onChoose(o, 'partial_paid')}>Partial paid</button>
-            <button className="btn ghost dq-cancel" onClick={() => onChoose(o, 'cancel')}>Cancel</button>
-            <RefundButton o={o} canAct={canAct} />
-          </div>
-        </>
+        <div className="qc-actions">
+          {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`Call ${fmtPhone(o.phone)}`}><PhoneIcon /> Call<span className="qc-num">{fmtPhone(o.phone).replace(/^\+91\s/, '')}</span></a> : null}
+          <button className="btn ghost sd-update" onClick={() => onFollow(o)}>Follow-up done</button>
+          <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, { key: 'confirm', label: 'Confirmed', onClick: () => onChoose(o, 'confirm') }, { key: 'partial', label: 'Partial paid', onClick: () => onChoose(o, 'partial_paid') }, { key: 'cancel', label: 'Cancel', danger: true, onClick: () => onChoose(o, 'cancel') }, rf.item]} />
+        </div>
       )}
+      {rf.sheet}
     </article>
   );
 }
@@ -91,22 +92,12 @@ export default function PartialPayQueue() {
   const done = (setter) => () => { setter(null); reload(); };
   return (
     <section>
-      <div className="dq-head">
-        <p className="sd-hint">Orders sent here from the Confirm queue or Pending orders are followed up 3 times. After the 3rd follow-up the order is confirmed automatically and moves to the Dispatch queue.</p>
-      </div>
-      {counts && (
-        <div className="sd-stats cq-stats" aria-label="Queue counts">
-          <div className="sd-stat"><span>In Partial-pay queue</span><b>{int(counts.total)}</b></div>
-          {COLS.map((n) => <div key={n} className="sd-stat"><span>Follow-up {n}</span><b>{int(counts.fu[n - 1])}</b></div>)}
-        </div>
-      )}
-      <div className="filters">
-        <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-        <WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />
-        <span className="grow" />
-        {data && <span className="muted">{data.shown} {data.shown === 1 ? 'order' : 'orders'}</span>}
-      </div>
-      {mode !== 'off' && isAdmin && <Workload items={all} />}
+      <QueueBar
+        stats={counts ? [[int(counts.total), 'in partial-pay queue'], ...COLS.map((n) => [int(counts.fu[n - 1]), `in follow-up ${n}`])] : []}
+        q={q} setQ={setQ}
+        who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />}
+        info={<span>Orders sent here from the Confirm queue or Pending orders are followed up 3 times. After the 3rd follow-up the order is confirmed automatically and moves to the Dispatch queue.</span>}
+      />
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
@@ -115,9 +106,10 @@ export default function PartialPayQueue() {
               const items = data.columns[n] || [];
               return (
                 <div key={n} className="dq-col pend">
-                  <div className="dq-colhead">
-                    <div className="dq-title"><h2>Follow-up {n}</h2><span className="sd-count">{items.length}</span></div>
-                    <small>{n < 3 ? 'Call the customer, then press Follow-up done.' : 'Follow-up done here confirms the order automatically.'}</small>
+                  <div className="dq-colhead ch">
+                    <h2>Follow-up {n}</h2><span className="sd-count">{items.length}</span>
+                    <Info label={`About follow-up ${n}`}>{n < 3 ? 'Call the customer, then press Follow-up done.' : 'Follow-up done here confirms the order automatically.'}</Info>
+                    {assignProp && <Avatars items={items} />}
                   </div>
                   <div className="dq-cards">
                     {items.length === 0

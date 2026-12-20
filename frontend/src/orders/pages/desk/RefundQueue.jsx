@@ -6,7 +6,9 @@ import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { isAdmin as isAdminUser } from '../../flowUi.js';
-import { AssigneeRow, Empty, OrderDrawer, PayTag, WhoFilter, Workload, notifyDesk, peopleFor, useAssign, useBulkAssign, useDebounced, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, Info, OrderDrawer, PayTag, WhoFilter, notifyDesk, peopleFor, useAssign, useBulkAssign, useDebounced, useTeam, useUrlSearch } from './shared.jsx';
+import { AssigneeChip, Avatars, MoreMenu, itemsShort } from './deskKit.jsx';
+import { QueueBar } from './deskBars.jsx';
 
 // Refund queue: prepaid and partial-paid orders the team has to refund. Two steps, always in this order:
 //   1. Process refund: a person refunds the money (Shopify / Razorpay) and records it here. The website then cancels the order in Shiprocket,
@@ -88,23 +90,27 @@ function InformSheet({ o, show, onClose, onDone }) {
 function RfCard({ o, step, canAct, onAct, onOpen, assign, picked, onPick }) {
   const rf = o.refund || {};
   const res = rf.cancelResult; const bad = step === 2 ? problems(res) : [];
+  const it = itemsShort(o.items);
   return (
-    <article className="sd-card dispatch dq-card held" aria-label={`${o.orderName}, refund queue`}>
-      <header>
-        <div className="sd-id">{onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}<button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+    <article className="sd-card qc held rf-card" aria-label={`${o.orderName}, refund queue`}>
+      <header className="qc-top">
+        {onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}
+        <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
+        <span className="qc-amt">{inr(o.total)}</span>
+        <PayTag o={o} />
+        <span className="grow" />
         <span className="sd-due wait">{rf.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}</span>
+        {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
-      <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
-      <div className="dq-note"><b>{step === 1 ? 'To refund' : 'Refunded'}</b> {inr(rf.amount)}{step === 2 && rf.ref ? ` · ref ${rf.ref}` : ''}</div>
+      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+      <div className="rf-amount"><span>{step === 1 ? 'To refund' : 'Refunded'}</span><b>{inr(rf.amount)}</b>{step === 2 && rf.ref ? <small>ref {rf.ref}</small> : null}</div>
       <div className="dq-note"><b>Why</b> “{rf.note}”<span className="muted"> · {rf.byName}, {fmtWhen(rf.at)}{rf.fromStage ? ` · from ${rf.fromStage}` : ''}</span></div>
       {step === 2 && rf.processedAt && <div className="dq-note"><b>Refund done</b><span className="muted"> · {rf.processedBy}, {fmtWhen(rf.processedAt)} · order cancelled, tag team-refund</span></div>}
       {bad.length > 0 && <div className="banner warn"><b>Cancel by hand:</b> {bad.join(' · ')}</div>}
-      {assign && <AssigneeRow o={o} {...assign} />}
       {canAct && (
-        <div className="dq-row dq-actions">
-          <button className="btn good dq-resume" onClick={() => onAct(o, step)}>{step === 1 ? 'Process refund' : 'Inform the customer'}</button>
-          {o.wa && step === 2 ? null : o.wa && <a className="btn ghost" href={o.wa} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
+        <div className="qc-actions">
+          <button className="btn sd-call rf-go" onClick={() => onAct(o, step)}>{step === 1 ? 'Process refund' : 'Inform the customer'}</button>
+          <MoreMenu items={[o.wa && step === 1 && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, o.phone && { key: 'call', label: 'Call', href: `tel:${o.phone}` }]} />
         </div>
       )}
     </article>
@@ -133,19 +139,12 @@ export default function RefundQueue() {
   const done = () => { setSheet(null); reload(); };
   return (
     <section>
-      <div className="dq-head"><p className="sd-hint">Prepaid and partial-paid orders that have to be refunded. Use the Refund button on an order to send it here.</p></div>
-      {total != null && (
-        <div className="sd-stats cq-stats" aria-label="Queue counts">
-          <div className="sd-stat"><span>In Refund queue</span><b>{int(total)}</b></div>
-          {data && cols.map(([n, title]) => <div key={n} className="sd-stat"><span>{title}</span><b>{int((data.columns[n] || []).length)}</b></div>)}
-        </div>
-      )}
-      <div className="filters">
-        <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-        <WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={!!assignFor(1) || !!assignFor(2) || !!who} />
-        <span className="grow" />
-        {data && <span className="muted">{data.shown} {data.shown === 1 ? 'order' : 'orders'}</span>}
-      </div>
+      <QueueBar
+        stats={total != null ? [[int(total), 'in refund queue'], ...(data ? cols.map(([n, title]) => [int((data.columns[n] || []).length), title.replace(/^Step \d · /, '').toLowerCase()]) : [])] : []}
+        q={q} setQ={setQ}
+        who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={!!assignFor(1) || !!assignFor(2) || !!who} />}
+        info={<span>Prepaid and partial-paid orders that have to be refunded. Use the Refund button on an order to send it here.</span>}
+      />
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
@@ -154,7 +153,7 @@ export default function RefundQueue() {
               const items = data.columns[n] || [];
               return (
                 <div key={n} className="dq-col pend">
-                  <div className="dq-colhead"><div className="dq-title"><h2>{title}</h2><span className="sd-count">{items.length}</span></div><small>{hint}</small>{assignFor(n) && isAdmin && <Workload items={items} />}</div>
+                  <div className="dq-colhead ch"><h2>{title}</h2><span className="sd-count">{items.length}</span><Info label={`About ${title}`}>{hint}</Info>{assignFor(n) && <Avatars items={items} />}</div>
                   <div className="dq-cards">
                     {items.length === 0 ? <Empty title="Nothing here">{q || who ? 'No orders match this.' : n === 1 ? 'Use the Refund button on a prepaid or partial-paid order.' : 'Orders arrive here once their refund is processed.'}</Empty>
                       : items.map((o) => <RfCard key={o.orderId} o={o} step={n} canAct={actor} onAct={(ord, st) => setSheet({ order: ord, step: st })} onOpen={setOpen} assign={assignFor(n)} picked={isAdmin && assignFor(n) ? bulk.picked.includes(o.orderId) : null} onPick={isAdmin && assignFor(n) ? bulk.pick : null} />)}

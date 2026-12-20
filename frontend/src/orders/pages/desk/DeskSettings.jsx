@@ -76,10 +76,15 @@ export default function DeskSettings() {
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, show] = useToast();
-  useEffect(() => { if (data) setF({ names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), cancelQueueHours: String(data.cancelQueueHours || 48), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, partialVia: data.partialVia || 'shopify', template: data.whatsappTemplate, startFrom: data.startFrom }); }, [data]);
+  const [base, setBase] = useState({ f: null, dq: null });
+  const [tab, setTab] = useState(() => ({ '#followups': 'followups', '#dispatch': 'dispatch', '#names': 'names', '#assign': 'assign' }[window.location.hash] || 'assign'));
+  const [assignDirty, setAssignDirty] = useState(false);
+  const pick = (t) => { setTab(t); try { window.history.replaceState(null, '', `#${t}`); } catch (e) { /* hash only */ } };
+  useEffect(() => { if (data) { const nf = { names: { ...(data.labels || {}) }, confirmHours: data.confirmHours.map(String), pendingHours: data.pendingHours.map(String), cancelQueueHours: String(data.cancelQueueHours || 48), reasons: data.cancelReasons.join('\n'), requireScreenshot: data.requireScreenshot, partialVia: data.partialVia || 'shopify', template: data.whatsappTemplate, startFrom: data.startFrom }; setF(nf); setBase((b) => ({ ...b, f: JSON.stringify(nf) })); } }, [data]);
   useEffect(() => {
     const d = dqData.data; if (!d) return;
-    setDq({ allowManualAwb: d.allowManualAwb !== false, workingDays: d.workingDays, holidays: d.holidays.join('\n'), stages: Object.fromEntries(Object.entries(d.stages).map(([k, v]) => [k, { ...v, dayOffset: String(v.dayOffset) }])) });
+    const nd = ({ allowManualAwb: d.allowManualAwb !== false, workingDays: d.workingDays, holidays: d.holidays.join('\n'), stages: Object.fromEntries(Object.entries(d.stages).map(([k, v]) => [k, { ...v, dayOffset: String(v.dayOffset) }])) });
+    setDq(nd); setBase((b) => ({ ...b, dq: JSON.stringify(nd) }));
   }, [dqData.data]);
   useEffect(() => { if (dq && window.location.hash === '#dispatch') document.getElementById('dispatch')?.scrollIntoView({ block: 'start' }); }, [!!dq]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!f || !dq) return <div className="empty">Loading…</div>;
@@ -106,11 +111,29 @@ export default function DeskSettings() {
   const def = data.labelDefaults;
   const rn = (k) => ({ k, def: def[k], names: f.names, setName });
   const webhook = shop && shop.redirectUri ? shop.redirectUri.replace('/shopify/callback', '/webhook/shopify') : 'https://YOUR-SERVER/api/webhook/shopify';
+  const bf = base.f ? JSON.parse(base.f) : f;
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const FU_KEYS = ['fu1', 'fu2', 'fu3', 'day1', 'day2', 'day3', 'tabConfirm', 'tabPending'];
+  const pickKeys = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+  const dirtyBy = {
+    followups: !same([f.confirmHours, f.pendingHours, f.cancelQueueHours, pickKeys(f.names, FU_KEYS)], [bf.confirmHours, bf.pendingHours, bf.cancelQueueHours, pickKeys(bf.names, FU_KEYS)]),
+    dispatch: base.dq != null && JSON.stringify(dq) !== base.dq,
+    messages: !same([f.reasons, f.template, f.requireScreenshot, f.partialVia, f.startFrom], [bf.reasons, bf.template, bf.requireScreenshot, bf.partialVia, bf.startFrom]),
+    names: !same(f.names, bf.names),
+    assign: assignDirty,
+  };
+  const settingsDirty = dirtyBy.followups || dirtyBy.dispatch || dirtyBy.messages || dirtyBy.names;
+  const TABS = [['assign', 'Team assignment'], ['followups', 'Follow-up timing'], ['dispatch', 'Dispatch timing'], ['messages', 'Messages & reasons'], ['names', 'Names & labels'], ['shopify', 'Shopify connection']];
+  const dirtyNames = TABS.filter(([k]) => k !== 'assign' && dirtyBy[k]).map(([, l]) => l);
+  const discard = () => { setF(JSON.parse(base.f)); setDq(JSON.parse(base.dq)); };
   return (
-    <div className="sd-body sd-settings">
-      <nav className="sd-jump" aria-label="Jump to">
-        <a href="#followups">Follow-ups</a><a href="#assign">Team assignment</a><a href="#names">Names and labels</a><a href="#dispatch">Dispatch</a>
+    <div className="sd-body st-layout">
+      <nav className="st-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings">
+        {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => pick(k)}>{label}{dirtyBy[k] ? <i className="tab-dot amber" title="Unsaved changes" aria-label="Unsaved changes" /> : null}</button>)}
       </nav>
+      <div className="st-panel sd-settings">
+        <div hidden={tab !== 'assign'}><h2 className="st-title">Team assignment</h2><AssignSettings onDirty={setAssignDirty} /></div>
+        {tab === 'followups' && (<>
       <div className="sd-set-card" id="followups">
         <h2 className="sd-rowname"><NameEdit {...rn('tabConfirm')} /> <i>follow-ups</i></h2>
         <p className="cap">Click a name (like FU1) to rename it, then press Save settings. Every new order starts at {L('fu1')}. Press {L('actDnp')} and it waits for the next follow-up. After {L('fu3')} it moves to {L('tabPending')}. All times are in hours.</p>
@@ -128,7 +151,32 @@ export default function DeskSettings() {
         <NumRow label={`Move to ${L('tabCancelq')} after`} hint={`Counted from the moment the order moved to ${L('tabPending')}. The team then has to confirm or cancel it: nothing is cancelled automatically.`} value={f.cancelQueueHours} onChange={(v) => set('cancelQueueHours', v)} unit="hours" />
         <p className="sd-sum">An order still in {L('tabPending')} {f.cancelQueueHours || 48} hours after it moved there goes to the {L('tabCancelq')}. A {L('actDnp')} on {L('day3')} sends it there too, if that comes first.</p>
       </div>
-      <AssignSettings />
+        </>)}
+        {tab === 'dispatch' && (<>
+      <div className="sd-set-card" id="dispatch">
+        <h2>Dispatch queue: working days</h2>
+        <p className="cap">Deadlines below are counted in working days. A step that starts on a day off is planned for the next working day.</p>
+        <div className="sd-chips" role="group" aria-label="Working days" style={{ margin: 0 }}>
+          {DAYS.map((d, i) => <button key={d} type="button" aria-pressed={dq.workingDays.includes(i)} className={dq.workingDays.includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>)}
+        </div>
+        <label className="sheet-label" htmlFor="dq-hol">Holidays (one date per line, like 2026-11-08)</label>
+        <textarea id="dq-hol" className="sd-text" rows={3} value={dq.holidays} onChange={(e) => setDq((x) => ({ ...x, holidays: e.target.value }))} placeholder="2026-11-08" />
+      </div>
+      {DQ_STAGES.map(([k, title, cap, photo]) => {
+        const st = dq.stages[k]; const n = Number(st.dayOffset);
+        return (
+          <div className="sd-set-card" key={k}>
+            <h2>{L('tabDispatch')}: {L(title)}</h2>
+            <p className="cap">{cap}</p>
+            <label className="sd-set-row"><span><b>Due by</b><small>Time of day (IST) on the due working day.</small></span><input type="time" value={st.dueTime} onChange={(e) => setStage(k, 'dueTime', e.target.value)} /></label>
+            <NumRow label="Working days allowed" hint="0 = the same working day (the next one if this time has already passed). 1 = the next working day." value={st.dayOffset} onChange={(v) => setStage(k, 'dayOffset', v)} unit="days" step="1" />
+            {photo && <label className="sd-check"><input type="checkbox" checked={!!st.requirePhoto} onChange={(e) => setStage(k, 'requirePhoto', e.target.checked)} /> Require at least one {k === 'packed' ? 'photo of the packed box' : 'photo of the manifest'} {k === 'packed' ? `when pressing ${L('btnDone')}` : `before ${L('btnDone')}`}</label>}
+            <p className="sd-sum">{n === 0 ? `Due by ${hm(st.dueTime)} on a working day: the same day if the step starts earlier than that, otherwise the next working day.` : `Due by ${hm(st.dueTime)}, ${n} working day${n === 1 ? '' : 's'} after the step starts.`}</p>
+          </div>
+        );
+      })}
+        </>)}
+        {tab === 'messages' && (<>
       <div className="sd-set-card">
         <h2>Cancellation reasons</h2>
         <p className="cap">One per line. These are the quick choices when someone cancels an order. “Other” always lets them type their own.</p>
@@ -153,36 +201,26 @@ export default function DeskSettings() {
         <label className="sd-set-row"><span><b>Queue starts from</b><small>Date in IST</small></span><input type="date" value={f.startFrom} onChange={(e) => set('startFrom', e.target.value)} /></label>
         <StaleQueue />
       </div>
-      <div className="sd-set-card" id="dispatch">
-        <h2>Dispatch queue: working days</h2>
-        <p className="cap">Deadlines below are counted in working days. A step that starts on a day off is planned for the next working day.</p>
-        <div className="sd-chips" role="group" aria-label="Working days" style={{ margin: 0 }}>
-          {DAYS.map((d, i) => <button key={d} type="button" aria-pressed={dq.workingDays.includes(i)} className={dq.workingDays.includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>)}
-        </div>
-        <label className="sheet-label" htmlFor="dq-hol">Holidays (one date per line, like 2026-11-08)</label>
-        <textarea id="dq-hol" className="sd-text" rows={3} value={dq.holidays} onChange={(e) => setDq((x) => ({ ...x, holidays: e.target.value }))} placeholder="2026-11-08" />
-      </div>
-      {DQ_STAGES.map(([k, title, cap, photo]) => {
-        const st = dq.stages[k]; const n = Number(st.dayOffset);
-        return (
-          <div className="sd-set-card" key={k}>
-            <h2>{L('tabDispatch')}: {L(title)}</h2>
-            <p className="cap">{cap}</p>
-            <label className="sd-set-row"><span><b>Due by</b><small>Time of day (IST) on the due working day.</small></span><input type="time" value={st.dueTime} onChange={(e) => setStage(k, 'dueTime', e.target.value)} /></label>
-            <NumRow label="Working days allowed" hint="0 = the same working day (the next one if this time has already passed). 1 = the next working day." value={st.dayOffset} onChange={(v) => setStage(k, 'dayOffset', v)} unit="days" step="1" />
-            {photo && <label className="sd-check"><input type="checkbox" checked={!!st.requirePhoto} onChange={(e) => setStage(k, 'requirePhoto', e.target.checked)} /> Require at least one {k === 'packed' ? 'photo of the packed box' : 'photo of the manifest'} {k === 'packed' ? `when pressing ${L('btnDone')}` : `before ${L('btnDone')}`}</label>}
-            <p className="sd-sum">{n === 0 ? `Due by ${hm(st.dueTime)} on a working day: the same day if the step starts earlier than that, otherwise the next working day.` : `Due by ${hm(st.dueTime)}, ${n} working day${n === 1 ? '' : 's'} after the step starts.`}</p>
-          </div>
-        );
-      })}
+        </>)}
+        {tab === 'names' && (<>
       <NamesCard groups={data.labelGroups} defaults={data.labelDefaults} names={f.names} setName={setName} resetAll={() => setF((x) => ({ ...x, names: {} }))} />
+        </>)}
+        {tab === 'shopify' && (<>
       <div className="sd-set-card">
         <h2>Live from Shopify</h2>
         <p className="cap">The server pulls new and changed orders every {shop && shop.intervalMin ? shop.intervalMin : 2} minutes. For instant arrival, add webhooks in Shopify (Dev Dashboard, your app, Webhooks) for <b>orders/create</b> and <b>orders/updated</b> pointing to:</p>
         <code className="sd-code">{webhook}</code>
         <p className="cap">{shop ? (shop.configured ? `Connected to ${shop.shop}. ${shop.orders} orders stored.` : 'Shopify is not connected yet. Connect it in the main Settings page.') : ''}</p>
       </div>
-      <div className="sd-savebar"><button className="btn big" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div>
+        </>)}
+        {tab !== 'assign' && settingsDirty && (
+          <div className="sd-savebar2" role="region" aria-label="Unsaved changes">
+            <span>Unsaved changes in {dirtyNames.join(', ')}.</span><span className="grow" />
+            <button type="button" className="btn ghost" disabled={busy} onClick={discard}>Discard</button>
+            <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        )}
+      </div>
       {toast}
     </div>
   );

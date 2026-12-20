@@ -5,7 +5,8 @@ import { Sheet, useToast } from '../../deskUi.jsx';
 import { useAutoRefresh, fmtWhen } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
-import { fmtPhone, Empty, OrderDrawer, RefundButton, StageTag, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
+import { fmtPhone, Empty, Info, OrderDrawer, RefundButton, StageTag, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
+import { MoreMenu } from './deskKit.jsx';
 
 const useRefreshEvent = (reload) => useEffect(() => { const on = () => reload(); window.addEventListener('desk-refresh', on); return () => window.removeEventListener('desk-refresh', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 const Search = ({ q, setQ }) => <input type="search" placeholder="Search order number, name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />;
@@ -73,14 +74,14 @@ export function CancelledOrders() {
   };
   return (
     <section>
-      <p className="sd-hint">Every cancelled order with its full amount and reason. Orders that got no answer after six follow-ups are cancelled automatically.</p>
       <div className="sd-stats">
         <Stat label="Cancelled orders" value={s ? s.orders : '–'} tone="bad" />
         <Stat label="Order value lost" value={s ? inr(s.value) : '–'} tone="bad" />
-        <Stat label="Auto-cancelled (no answer)" value={s ? s.auto : '–'} tone="warn" sub={s && s.orders ? `${Math.round((s.auto / s.orders) * 100)}% of cancellations` : ''} />
+        <Stat label="Cancelled by the system" value={s ? s.auto : '–'} tone="warn" sub={s && s.orders ? `${Math.round((s.auto / s.orders) * 100)}% of cancellations` : ''} />
         <Stat label="Refunds due" value={s ? inr(s.refundDue) : '–'} tone={s && s.refundDue ? 'bad' : ''} sub="Partial payments on cancelled orders" />
       </div>
       <div className="filters"><Search q={q} setQ={setQ} />
+        <Info label="About cancelled orders">Every cancelled order with its full amount and reason. Nothing is cancelled automatically: a person decides on each order, the same as in Settings.</Info>
         <select value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason"><option value="">All reasons</option>{reasons.map(([r, n]) => <option key={r} value={r}>{r} ({n})</option>)}</select></div>
       <Loading error={error} loading={loading && !data}>
         {data && (shown.length === 0 ? <Empty title="No cancelled orders">{q || reason ? 'Nothing matches these filters.' : 'Cancelled orders and their reasons will be listed here.'}</Empty> : (
@@ -90,9 +91,9 @@ export function CancelledOrders() {
               <tbody>{page.map((o) => (
                 <tr key={o.orderId} className="click" onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                   <td><b>{o.orderName}</b></td><td>{o.name}<div className="muted">{fmtPhone(o.phone)}</div></td><td className="clip" title={o.items}>{o.items}</td><td className="num">{inr(o.total)}{o.refundDue && <div className="bad-text">refund {inr(o.partial.amount)}</div>}</td>
-                  <td className="wrap">{o.cancel.reason}{o.cancel.note && <div className="muted">{o.cancel.note}</div>}</td>
+                  <td className="wrap">{o.cancel.note ? <><span className="cn-reason">{o.cancel.note}</span><div className="muted">{o.cancel.reason}</div></> : <span className="cn-reason">{o.cancel.reason}</span>}</td>
                   <td>{o.cancel.auto ? <span className="chip">{o.cancel.byName}</span> : o.cancel.byName}</td><td>{fmtWhen(o.cancel.at)}</td><td>{o.cancel.fromStage === 'pending' ? 'Pending' : o.cancel.fromStage === 'dispatch' ? 'Dispatch queue' : 'Confirm queue'}</td>
-                  {canRestore && <td><button className="btn ghost" onClick={(e) => { e.stopPropagation(); setAsk(o); }}>Restore entry in confirm queue</button></td>}
+                  {canRestore && <td className="cn-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><MoreMenu items={[{ key: 'restore', label: 'Restore entry in confirm queue', onClick: () => setAsk(o) }]} /></td>}
                 </tr>))}</tbody>
             </table></div>
             {pager.node}
