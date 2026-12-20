@@ -558,3 +558,42 @@
 }
 .oa-scope .sd-card .qc-top .link:hover, .oa-scope .qc-top .link:hover, .oa-scope .dq-lrow .link:hover { color: var(--go-hover); text-decoration: underline solid; text-decoration-color: currentColor; }
 @media (prefers-reduced-motion: reduce) { .oa-scope .side a:not(.rail-link) .nl { transition: none; } }
+
+/* =====================================================================================================================
+   Clickable = blue. Green stays for "you are here" and the main actions.
+   ===================================================================================================================== */
+.oa-scope { --click: #1c5fd4; --click-ink: #174ba3; --click-bg: #eef3fd; --click-bg-2: #dbe7fb; --click-line: #c9d9f5; }
+
+/* open sidebar: every item is a soft blue button; the page you are on stays green */
+.oa-scope .side a:not(.rail-link):not(.active) { background: var(--click-bg); border: 1px solid var(--click-line); color: #24406f; }
+.oa-scope .side a:not(.rail-link):not(.active) svg { color: var(--click); }
+.oa-scope .side a:not(.rail-link):not(.active):hover { background: var(--click-bg-2); border-color: #9db9ea; color: var(--click-ink); }
+.oa-scope .side a:not(.rail-link):not(.active):hover svg { color: var(--click-ink); }
+.oa-scope .side a:not(.rail-link):not(.active):active { background: #c8d9f7; }
+.oa-scope .side a.active:not(.rail-link) { border: 1px solid #b9dccf; }
+.oa-scope .oa-foot a, .oa-scope .oa-foot a:hover { border: 0; }
+.oa-scope .oa-foot a:not(.active) { background: none; color: var(--click); font-weight: 600; }
+.oa-scope .oa-foot a:not(.active):hover { background: var(--click-bg-2); color: var(--click-ink); }
+.oa-scope .side a.sub:not(.rail-link):not(.active) { background: transparent; border-color: transparent; }
+.oa-scope .side a.sub:not(.rail-link):not(.active):hover { background: var(--click-bg-2); border-color: #9db9ea; }
+
+/* icon strip */
+.oa-scope .rail-link:not(.active) { background: var(--click-bg); color: var(--click); border: 1px solid var(--click-line); }
+.oa-scope .rail-link:not(.active):hover { background: var(--click-bg-2); border-color: #9db9ea; color: var(--click-ink); }
+.oa-scope .rail-link:not(.active):active { background: #c8d9f7; }
+.oa-scope .rail-toggle:not(.active) { background: #fff; }
+
+/* sidebar open/close button */
+.oa-scope .oa-iconbtn { color: var(--click); border-color: var(--click-line); background: var(--click-bg); }
+.oa-scope .oa-iconbtn:hover { background: var(--click-bg-2); border-color: #9db9ea; color: var(--click-ink); }
+
+/* order numbers: blue, underlined, and a blue chip on hover */
+.oa-scope .sd-card .qc-top .link, .oa-scope .qc-top .link, .oa-scope .dq-lrow .link, .oa-scope .sd-card.dispatch .sd-id .link {
+  color: var(--click); text-decoration: underline solid; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-color: rgba(28, 95, 212, .45); border-radius: 5px; padding: 1px 4px; margin-left: -4px;
+}
+.oa-scope .sd-card .qc-top .link:hover, .oa-scope .qc-top .link:hover, .oa-scope .dq-lrow .link:hover, .oa-scope .sd-card.dispatch .sd-id .link:hover {
+  color: var(--click-ink); background: var(--click-bg-2); text-decoration-color: currentColor;
+}
+
+/* queue tabs: a blue tint on hover so they read as buttons */
+.oa-scope .sd-tabs a:not(.on):hover { background: var(--click-bg); color: var(--click-ink); }
