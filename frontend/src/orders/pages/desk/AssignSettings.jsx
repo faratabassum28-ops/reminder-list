@@ -15,7 +15,7 @@ const GROUPS = [
   { title: 'Partial-pay queue', kind: 'confirmation', slots: [['partialq', null, 'Follow-ups']] },
   { title: 'Refund queue', kind: 'confirmation', slots: [['refund1', null, 'Step 1 · Process refund'], ['refund2', null, 'Step 2 · Inform the customer']] },
 ];
-const MODES = [['off', 'Off', 'Everyone sees every order.'], ['manual', 'Manual', 'An admin gives each order to a person, or a person takes it.'], ['auto', 'Auto', 'Orders are shared out by themselves, in the ratio below.']];
+const MODES = [['off', 'No assigning', 'Everyone sees every order.'], ['manual', 'Admin assigns', 'An admin gives each order to a person, or a person takes it.'], ['auto', 'Auto-share', 'Orders are shared out equally by themselves. Use Advanced to change the shares.']];
 const ratioText = (members, name) => {
   const on = members.filter((m) => m.on); const total = on.reduce((n, m) => n + Number(m.weight || 0), 0);
   if (!on.length || !total) return '';
@@ -85,13 +85,21 @@ export default function AssignSettings({ onDirty }) {
         <label className="sd-check"><input type="checkbox" checked={cfg.keepSamePerson} onChange={(e) => setCfg({ ...cfg, keepSamePerson: e.target.checked })} /> When an order moves to the next column, keep it with the same person if they are on that column too</label>
       </div>
       <div className="asg-quick">
-        <h3>Quick setup</h3>
-        <p className="cap">Pick a mode and tap the people for a whole queue at once. Fine-tune single columns in the table below.</p>
+        <h3>1. Who is working today?</h3>
+        <p className="cap">Tap to mark someone away. Away people get no new orders (auto-share skips them).</p>
+        <div className="asg-chips">
+          {working.length === 0 && <span className="muted">Nobody is on a queue yet. Do step 2 first.</span>}
+          {working.map((p) => { const mine = cols.filter((c) => memberOf(c.k, p.id)); const here = mine.length > 0 && mine.every((c) => memberOf(c.k, p.id).on); return <button type="button" key={p.id} className={`asg-chip ${here ? 'on' : ''}`} aria-pressed={here} onClick={() => setPresent(p.id, !here)}>{here ? '✓ ' : ''}{personLabel(p, team)}{here ? '' : ' · away'}</button>; })}
+        </div>
+      </div>
+      <div className="asg-quick">
+        <h3>2. Who handles each queue?</h3>
+        <p className="cap">For each queue, choose how orders are given out and tap the people who work on it.</p>
         {GROUPS.map((g) => {
           const pool = team.filter((p) => eligible(p, g.kind)); const mode = groupMode(g);
           return (
             <div key={g.title} className="asg-qrow">
-              <b className="qn">{g.title}</b>
+              <span className="qn"><b>{g.title}</b><small>{(MODES.find((m) => m[0] === mode) || [])[2] || 'Columns use different modes. Pick one to make them the same.'}</small></span>
               <select className={`mode m-${mode || 'manual'}`} value={mode} onChange={(e) => setGroupMode(g, e.target.value)} aria-label={`${g.title}: assignment mode`}>
                 {!mode && <option value="" disabled>Mixed</option>}{MODES.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
               </select>
@@ -106,6 +114,8 @@ export default function AssignSettings({ onDirty }) {
           );
         })}
       </div>
+      <details className="asg-adv">
+        <summary>Advanced: set each column and each person's share separately</summary>
       <p className="cap">Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</p>
       <div className="asg-grid-wrap">
         <table className="asg-grid">
@@ -156,6 +166,7 @@ export default function AssignSettings({ onDirty }) {
         </table>
       </div>
       {(hidden > 0 || everyone) && <button type="button" className="asg-showall" onClick={() => setEveryone((v) => !v)}>{everyone ? 'Show only people in a column' : `Show everyone (${anyone.length})`}</button>}
+      </details>
       {dirty && (
         <div className="sd-savebar2" role="region" aria-label="Unsaved team assignment changes">
           <span>You have unsaved changes to team assignment.</span><span className="grow" />
