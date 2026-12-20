@@ -840,3 +840,63 @@
 /* a column that is empty folds to a strip on every board; the strip is a button, so it needs a visible keyboard ring */
 .oa-scope .dq-strip:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
 .oa-scope .dq-board.two { align-items: stretch; }
+
+/* =====================================================================
+   Sidebar v3 (display only): flat, consistent items in BOTH the open menu and the icon rail.
+   Before: every link was a bordered white card (heavy, uneven), the active icon had a different box, and a click folded the menu.
+   Now: no boxes. Grey icon + text; hover = light tint; active = soft green tile with a bar on the edge. Same icon size everywhere.
+   ===================================================================== */
+@media (min-width: 861px) {
+  .oa-scope .shell { grid-template-columns: 248px minmax(0, 1fr); }
+  .oa-scope .shell.collapsed { grid-template-columns: 68px minmax(0, 1fr); }
+  .oa-scope .shell .side { position: sticky; top: 0; align-self: start; background: var(--surface); border-right: 1px solid var(--line); }
+
+  /* ---- open menu ---- */
+  .oa-scope .shell .side a:not(.rail-link) { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--ink-2); font-size: 14px; font-weight: 600; transform: none; }
+  .oa-scope .shell .side a:not(.rail-link):not(.active) { background: transparent; border: 0; box-shadow: none; color: var(--ink-2); }
+  .oa-scope .shell .side a:not(.rail-link) svg { width: 20px; height: 20px; flex: none; }
+  .oa-scope .shell .side a:not(.rail-link):not(.active) svg { color: var(--ink-3); }
+  .oa-scope .shell .side a:not(.rail-link):not(.active):hover { background: #eef3f0; border: 0; color: var(--ink); box-shadow: none; }
+  .oa-scope .shell .side a:not(.rail-link):not(.active):hover svg { color: var(--go); }
+  .oa-scope .shell .side a:not(.rail-link):not(.active):hover .nl { transform: none; }
+  .oa-scope .shell .side a:not(.rail-link):not(.active):active { background: #e1ebe6; }
+  .oa-scope .shell .side a.active:not(.rail-link) { background: var(--accent-soft, #e3f0ea); border: 0; color: var(--go); font-weight: 700; }
+  .oa-scope .shell .side a.active:not(.rail-link) svg { color: var(--go); }
+  .oa-scope .shell .side a.active:not(.rail-link)::before { left: -10px; top: 9px; bottom: 9px; width: 3px; }
+  .oa-scope .shell .side a.sub:not(.rail-link) { margin-left: 18px; min-height: 34px; padding: 6px 12px; font-size: 13px; font-weight: 500; }
+  .oa-scope .shell .side a.sub:not(.rail-link) svg { width: 16px; height: 16px; }
+  .oa-scope .shell .side a.sub:not(.rail-link):not(.active) { background: transparent; }
+  .oa-scope .shell .side a.sub:not(.rail-link):not(.active):hover { background: #eef3f0; border: 0; color: var(--ink); }
+  .oa-scope .shell .side a.sub:not(.rail-link):not(.active):hover .nl { color: var(--ink); }
+  .oa-scope .shell .side a.sub:not(.rail-link):not(.active):hover svg { color: var(--go); }
+  .oa-scope .shell .side .nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 7px; border-radius: 999px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; line-height: 1; background: var(--line); color: var(--ink-2); }
+  .oa-scope .shell .side .nav-badge.bad { background: var(--alert); color: #fff; }
+  .oa-scope .shell .side .side-sep { margin: 8px 10px; }
+  .oa-scope .shell .side .oa-foot a:not(.rail-link):not(.active) { min-height: 34px; padding: 6px 12px; background: transparent; border: 0; box-shadow: none; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+  .oa-scope .shell .side .oa-foot a:not(.rail-link):not(.active):hover { background: #eef3f0; color: var(--go); }
+  .oa-scope .shell .side .oa-iconbtn { width: 32px; height: 32px; border-radius: 10px; flex: none; }
+
+  /* ---- icon rail ---- */
+  .oa-scope .shell .side.oa-rail { width: 68px; padding: 12px 0 10px; gap: 4px; align-items: center; }
+  .oa-scope .shell .oa-rail .rail-link { width: 44px; height: 44px; border-radius: 12px; border: 0; background: transparent; box-shadow: none; color: var(--ink-3); }
+  .oa-scope .shell .oa-rail .rail-link:not(.active) { background: transparent; border: 0; box-shadow: none; color: var(--ink-3); }
+  .oa-scope .shell .oa-rail .rail-link:not(.active):hover { background: #eef3f0; border: 0; color: var(--go); box-shadow: none; }
+  .oa-scope .shell .oa-rail .rail-link:not(.active):active { background: #e1ebe6; }
+  .oa-scope .shell .oa-rail .rail-link.active { background: var(--accent-soft, #e3f0ea); border: 0; color: var(--go); }
+  .oa-scope .shell .oa-rail .rail-link.active::before { display: block; content: ''; position: absolute; left: -12px; top: 11px; bottom: 11px; width: 3px; border-radius: 0 3px 3px 0; background: var(--go); }
+  .oa-scope .shell .oa-rail .rail-link svg { width: 22px; height: 22px; }
+  .oa-scope .shell .oa-rail .rail-dot { top: 9px; right: 9px; }
+  .oa-scope .shell .oa-rail .rail-sep { width: 28px; margin: 6px 0; background: var(--line); }
+  .oa-scope .shell .oa-rail .oa-ws-badge { width: 38px; height: 38px; border-radius: 12px; font-size: 16px; }
+  .oa-scope .shell .oa-rail .rail-link.rail-toggle { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink-2); }
+  .oa-scope .shell .oa-rail .rail-link.rail-toggle:not(.active):hover { background: var(--go); border-color: var(--go); color: #fff; }
+  .oa-scope .shell .oa-rail .rail-link.rail-toggle svg { width: 16px; height: 16px; }
+}
+/* short screens: slightly smaller tiles so the whole rail fits */
+@media (min-width: 861px) and (max-height: 820px) {
+  .oa-scope .shell .oa-rail .rail-link { width: 40px; height: 40px; }
+  .oa-scope .shell .oa-rail .rail-link svg { width: 20px; height: 20px; }
+  .oa-scope .shell .oa-rail .rail-link.rail-toggle { width: 32px; height: 32px; }
+  .oa-scope .shell .oa-rail .rail-dot { top: 7px; right: 7px; }
+  .oa-scope .shell .side a:not(.rail-link) { min-height: 36px; padding-top: 6px; padding-bottom: 6px; }
+}
