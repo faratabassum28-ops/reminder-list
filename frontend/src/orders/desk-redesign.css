@@ -900,3 +900,35 @@
   .oa-scope .shell .oa-rail .rail-dot { top: 7px; right: 7px; }
   .oa-scope .shell .side a:not(.rail-link) { min-height: 36px; padding-top: 6px; padding-bottom: 6px; }
 }
+
+/* =====================================================================
+   Shape scale v1 (display only): not everything is a capsule any more.
+   Round (circle): avatars, status dots, the small "i" help button only.
+   Soft rectangle: inputs, selects, stat tiles, buttons, menus (10px).
+   Small tag: chips, counts, badges (6px). Cards and columns keep their own 12-14px.
+   ===================================================================== */
+/* sidebar tooltip was hiding behind the page (the sticky sidebar is its own layer): lift the whole sidebar above the content */
+@media (min-width: 861px) { .oa-scope .shell .side { z-index: 60; } }
+.oa-scope .rail-tip { z-index: 200; }
+
+/* inputs and selects: soft rectangles */
+.oa-scope .sd-search input { height: 44px; border-radius: 10px; }
+.oa-scope .sd .qbar .qb-filter, .oa-scope .sd-who-filter select { border-radius: 10px; }
+.oa-scope .od-assign select { border-radius: 8px; }
+
+/* stat tiles (27 in queue / 3 due now / 0 overdue): tiles, not pills */
+.oa-scope .qb-s { border-radius: 10px; padding: 8px 14px; }
+.oa-scope .ndr-common { border-radius: 10px; }
+
+/* chips (COD / Prepaid / Due now / High RTO risk / warnings) and counts: small tags */
+.oa-scope .sd-pay, .oa-scope .sd-due, .oa-scope .qc-chips .sd-pay, .oa-scope .qc-chips .sd-due,
+.oa-scope .qc-top .sd-pay, .oa-scope .dq-lrow .sd-pay, .oa-scope .dq-lrow .lr-warn { border-radius: 6px; }
+.oa-scope .sd-count, .oa-scope .sd-tabs .sd-count, .oa-scope .dq-colhead.ch .sd-count { border-radius: 6px; }
+.oa-scope .shell .side .nav-badge { border-radius: 6px; }
+
+/* assignee dropdown and the other chips */
+.oa-scope .as-chip, .oa-scope .asg-chip, .oa-scope .rs-chip { border-radius: 8px; }
+
+/* round icon buttons become soft squares (the refresh button, the "i" help buttons, the sidebar open button) */
+.oa-scope .sd-refresh, .oa-scope .sd-top .info-btn, .oa-scope .qbar .info-btn, .oa-scope .info-btn { border-radius: 8px; }
+.oa-scope .shell .oa-rail .rail-link.rail-toggle { border-radius: 10px; }
