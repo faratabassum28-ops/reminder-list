@@ -433,10 +433,10 @@
 .oa-scope .dq-board { align-items: stretch; gap: 12px; }
 .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 8px; border-radius: 14px; background: #eef0eb;
-  min-height: 260px; max-height: calc(100vh - var(--dq-top, 262px)); max-height: calc(100dvh - var(--dq-top, 262px));
+  min-height: 260px; max-height: calc(100vh - var(--dq-top, 200px)); max-height: calc(100dvh - var(--dq-top, 200px));
 }
 .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 8px; align-content: start;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-auto-rows: max-content; gap: 8px; align-content: start;
   padding: 2px 4px 8px 4px; margin: 0 -4px; scrollbar-width: thin; scrollbar-color: #c9d0c6 transparent;
 }
 .oa-scope .dq-col .dq-cards::-webkit-scrollbar { width: 6px; }
@@ -444,7 +444,7 @@
 .oa-scope .dq-col.dq-strip { max-height: none; }
 
 /* column header: title + count on one line, the timing rule under it, people and info on the right */
-.oa-scope .dq-colhead.ch { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "h c . av i" "r r r r r"; align-items: center; column-gap: 8px; row-gap: 1px; padding: 2px 4px 0; min-height: 0; }
+.oa-scope .dq-colhead.ch { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "h c . av i" "r r r r r"; align-items: center; column-gap: 8px; row-gap: 1px; padding: 2px 4px 0; flex: none; }
 .oa-scope .dq-colhead.ch h2 { grid-area: h; font-size: 15px; font-weight: 800; letter-spacing: -.005em; }
 .oa-scope .dq-colhead.ch .sd-count { grid-area: c; }
 .oa-scope .dq-colhead.ch .ch-rule { grid-area: r; font-size: 12px; color: var(--ink-3); }
@@ -504,3 +504,5 @@
   .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards { overflow: visible; margin: 0; padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .oa-scope .sd-card.qc, .oa-scope .sd-tabs a { transition: none; } }
+
+.oa-scope .dq-col .dq-cards > .sd-card { flex: none; min-height: min-content; }
