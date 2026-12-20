@@ -113,6 +113,7 @@ export function itemsShort(text) {
 // A small round "i": the explanation sits behind it, so the page keeps its space for the work. Click (or tap) to open, click elsewhere or press Esc to close.
 export function Info({ children, label = 'More information', align }) {
   const [open, setOpen] = useState(false);
+  const [flip, setFlip] = useState(align === 'right'); // true = the popup opens toward the left
   const ref = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
@@ -121,10 +122,21 @@ export function Info({ children, label = 'More information', align }) {
     document.addEventListener('mousedown', off); document.addEventListener('touchstart', off); document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('touchstart', off); document.removeEventListener('keydown', esc); };
   }, [open]);
+  // Open on whichever side has room, so the popup can never run off the edge of the screen (the last column's "i" used to push it out).
+  const toggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      const w = Math.min(340, window.innerWidth * 0.78);
+      const rightFits = r.left - 6 + w <= window.innerWidth - 8;
+      const leftFits = r.right + 6 - w >= 8;
+      setFlip(align === 'right' ? (leftFits || !rightFits) : (!rightFits && leftFits));
+    }
+    setOpen((o) => !o);
+  };
   return (
     <span className="info" ref={ref}>
-      <button type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={() => setOpen((o) => !o)}>i</button>
-      {open && <span className={`info-pop ${align === 'right' ? 'right' : ''}`} role="note">{children}</span>}
+      <button type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={toggle}>i</button>
+      {open && <span className={`info-pop ${flip ? 'right' : ''}`} role="note">{children}</span>}
     </span>
   );
 }
