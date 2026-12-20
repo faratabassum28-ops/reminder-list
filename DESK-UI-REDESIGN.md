@@ -30,4 +30,16 @@ courier-cancelled warning back in Dispatch step 2 List view (red badge, counted 
 NDR in the compact card layout + desk tab (reads existing /desk/cases/counts); assignee pill; Update status 2-column tiles with phone + keys 1-6; order panel customer line, History filter/grouping/legend, live refresh, dispatch steps;
 Settings: dispatch timing table, cancel reasons as chips, WhatsApp template + preview side by side, "Partial payments" heading, names search + collapsible groups, Copy webhook;
 one chip style (no all-caps), "Due now" wording, grey totals, "Moved here", age chips, collapsed empty columns, On hold Call button, "—" for Unknown items, tidy names ending in ".", skeleton rows, Desk settings label.
-Not done (needs a look at real data / larger rework): courier status shortened to the fixed 8 names, the "Days = 0" check, narrowing the When column, sidebar hover counts, hover count on collapsed icons.
+### V2 finishing pass (20 Dec) - display only
+Backend untouched. No endpoint, payload, queue rule or saved setting changed.
+- Pay chips were still ALL-CAPS in List view (a more specific CSS rule beat the Cards fix): now "COD / Prepaid / Partial paid" everywhere; High RTO risk is red text on light red everywhere.
+- A card a teammate moves stays 3 seconds with "#4782 moved to FU2 by Ishika", then fades (Confirm and Pending). Silent for your own actions, for filter changes and for bulk changes (more than 5 cards).
+- Empty columns fold to a thin strip on On hold (FU2), Confirm (FU2/FU3) and NDR (FU2/FU3), as Pending, Partial-pay and Refund already did.
+- Sidebar: open by default on screens 1440px or wider (a saved choice still wins). Collapsed icons show an instant tooltip with the page name and count.
+- On hold count on the tab is always the server's whole-desk number (Dispatch filters used to overwrite it).
+- In-transit: courier status shortened to the 8 fixed names (Delivered, In transit, Undelivered / NDR, RTO, Cancelled, Lost, Reverse, Other); the courier's own words stay in the hover. Cancelled / Cancellation requested keep their words and stay red. "Days" counts calendar days in India time, so an order handed over yesterday evening is 1, not 0.
+- NDR: when every card carries the same courier line, it is said once in the bar, not on every card.
+- Order panel: refreshes every 10 s and shows "Updated just now: ..." when History gets a new line; customer name tidied; assignee is a named pill; courier status uses the short names.
+- Partial-pay card menu order is now WhatsApp · Confirmed · Partial paid · Refund · Cancel (red, last), the same order rule as every other queue.
+- ⓘ buttons have hover text.
+Still open: the "When" column width on Closed & shipped > Partial paid is fixed at 120px in CSS but should be checked against real rows in a browser.

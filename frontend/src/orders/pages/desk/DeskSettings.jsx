@@ -164,7 +164,7 @@ export default function DeskSettings() {
   const discard = () => { setF(JSON.parse(base.f)); setDq(JSON.parse(base.dq)); };
   return (
     <div className="sd-body st-layout">
-      <nav className="st-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings">
+      <nav className="st-tabs" role="tablist" aria-orientation="vertical" aria-label="Desk settings">
         {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => pick(k)}>{label}{dirtyBy[k] ? <i className="tab-dot amber" title="Unsaved changes" aria-label="Unsaved changes" /> : null}</button>)}
       </nav>
       <div className="st-panel sd-settings">
@@ -258,7 +258,7 @@ export default function DeskSettings() {
         <h2>Live from Shopify</h2>
         <p className="cap">The server pulls new and changed orders every {shop && shop.intervalMin ? shop.intervalMin : 2} minutes. For instant arrival, add webhooks in Shopify (Dev Dashboard, your app, Webhooks) for <b>orders/create</b> and <b>orders/updated</b> pointing to:</p>
         <div className="st-copyrow"><code className="sd-code">{webhook}</code><CopyButton text={webhook} /></div>
-        <p className="cap">{shop ? (shop.configured ? `Connected to ${shop.shop}. ${shop.orders} orders stored.` : 'Shopify is not connected yet. Connect it in the main Settings page.') : ''}</p>
+        <p className="cap">{shop ? (shop.configured ? `Connected to ${shop.shop}. ${shop.orders} orders stored.` : 'Shopify is not connected yet. Connect it in the main Settings page of the sidebar.') : ''}</p>
       </div>
         </>)}
         {tab !== 'assign' && settingsDirty && (

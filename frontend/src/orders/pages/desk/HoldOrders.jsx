@@ -94,6 +94,8 @@ export default function HoldOrders() {
   const cols = [['FU1', held.filter((o) => o.dq.hold.fu !== 2)], ['FU2', held.filter((o) => o.dq.hold.fu === 2)]];
   const tabs = [['', 'All', heldAll.length], ...PROVIDERS.map((p) => [p, providerLabel(p), byService[p]]), ...(byService.none ? [['none', 'No service yet', byService.none]] : [])];
   const done = (setter) => () => { setter(null); reload(); };
+  const [openEmpty, setOpenEmpty] = useState(false); // an empty FU2 the person chose to open
+  const emptyCol = (i) => i === 1 && !q && !who && !view && cols[1][1].length === 0 && !openEmpty;
   const mode = data && data.assign && data.assign.modes ? data.assign.modes.hold : 'off';
   const assign = useAssign({ reload, show });
   const bulk = useBulkAssign({ items: held, enabled: isAdmin && mode !== 'off', people, reload, show });
@@ -113,8 +115,10 @@ export default function HoldOrders() {
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
-          <div className="dq-board two">
-            {cols.map(([canon, items], i) => (
+          <div className="dq-board two" style={{ gridTemplateColumns: cols.map((_, i) => (emptyCol(i) ? '44px' : 'minmax(0, 1fr)')).join(' ') }}>
+            {cols.map(([canon, items], i) => (emptyCol(i) ? (
+              <button key={canon} type="button" className="dq-col dq-strip" onClick={() => setOpenEmpty(true)} title={`${fu(canon)} is empty. Open it.`} aria-label={`${fu(canon)}, empty. Open it.`}><span>{fu(canon)} · 0</span></button>
+            ) : (
               <div key={canon} className={`dq-col fu${i + 1}`}>
                 <div className="dq-colhead ch"><h2>{fu(canon)}</h2><span className="sd-count">{items.length}</span>
                   <Info label={`About ${fu(canon)}`}>{i === 0 ? 'Newly held. Call the customer first.' : 'Already called once. Follow up again.'}</Info>{assignProp && <Avatars items={items} />}</div>
@@ -123,7 +127,7 @@ export default function HoldOrders() {
                     : items.map((o) => <HoldCard key={o.orderId} o={o} now={now} offset={offset} canAct={actor} onCall={setCalling} onResume={setResuming} onCancel={setCancelling} onOpen={setOpen} assign={assignProp} picked={isAdmin && assignProp ? bulk.picked.includes(o.orderId) : null} onPick={isAdmin && assignProp ? bulk.pick : null} />)}
                 </div>
               </div>
-            ))}
+            )))}
           </div>
         )}
       </Loading>

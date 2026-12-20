@@ -20,6 +20,7 @@ import DeskSearch from './DeskSearch.jsx';
 import NdrPage from '../courier/NdrPage.jsx';
 
 // Every desk page (Confirm, Pending, Dispatch, More = In transit / Partial / Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
+// The On hold count is the server's whole-desk number on every page (a page that filters by service or person used to overwrite it).
 // This list says who may open which page; the sidebar and the routes below both follow it.
 function tabsFor(user, c, L, heldSeen, ndr) {
   const n = (v) => (v ? v : null);
@@ -32,7 +33,7 @@ function tabsFor(user, c, L, heldSeen, ndr) {
     ['partialq', L('tabPartialq'), c && n(c.partialq && c.partialq.total), ['admin', 'confirmation']],
     ['refundq', L('tabRefundq'), c && n(c.refundq), ['admin', 'confirmation']],
     ['dispatch', L('tabDispatch'), c && n(c.dispatch), ['admin', 'packing'], c && c.dispatchSteps && c.dispatchSteps.overdue],
-    ['hold', 'On hold', n(heldSeen != null ? heldSeen : c && (c.hold != null ? c.hold : c.dispatchSteps && c.dispatchSteps.hold)), ['admin', 'packing']],
+    ['hold', 'On hold', n(c && c.hold != null ? c.hold : c && c.dispatchSteps && c.dispatchSteps.hold != null ? c.dispatchSteps.hold : heldSeen), ['admin', 'packing']],
     ['more', 'Closed & shipped', null, ALL],
     ['settings', L('tabSettings'), null, ['admin']],
   ];

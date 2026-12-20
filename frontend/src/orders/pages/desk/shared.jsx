@@ -97,6 +97,13 @@ export function useClock(serverNow) { return { now: useNow(1000), offset: useSer
 
 // +919876543210 -> +91 98765 43210
 export const fmtPhone = (p) => (p && /^\+91\d{10}$/.test(p) ? `+91 ${p.slice(3, 8)} ${p.slice(8)}` : p || '');
+// The courier's own wording ("Rto In Intransit", "In Transit-enroute") shortened to the fixed set of 8 status names the app groups by.
+// A cancelled or cancellation-requested shipment keeps its own words: that is a problem the team has to read, and the full text stays in the hover.
+const COURIER_GROUP = { delivered: 'Delivered', transit: 'In transit', ndr: 'Undelivered / NDR', rto: 'RTO', cancelled: 'Cancelled', lost: 'Lost', reverse: 'Reverse', other: 'Other' };
+export const courierProblem = (sw) => !!sw && /cancel/i.test(sw.status || '');
+export const courierLabel = (sw) => { if (!sw) return ''; if (courierProblem(sw)) return sw.status; return COURIER_GROUP[sw.group] || 'Other'; };
+// Whole calendar days (India time) since a moment: an order handed over yesterday evening is 1 day, not 0.
+export const istDaysSince = (at, nowMs = Date.now()) => { if (!at) return null; const k = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); const a = Date.parse(k(at)); const b = Date.parse(k(nowMs)); return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.round((b - a) / 864e5)) : null; };
 export const nice = (t) => String(t || '').toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
 export function Money({ v }) { return v == null ? '—' : inr(v); }
@@ -425,6 +432,46 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
   );
 }
 
+// ---------------------------------------------------------------- a card that a teammate moved: stay for 3 seconds with a note, then fade
+// Compares each refresh of a board with the one before. Display only: it never changes the data, and stays quiet for the person's own actions
+// (every own action fires 'desk-changed') and when a filter changed what the board shows.
+export function useVanishNotes(columns, { scope = '', colLabel = (n) => `column ${n}` } = {}) {
+  const prev = useRef(null); const mute = useRef(0); const timers = useRef([]); const seq = useRef(0);
+  const [ghosts, setGhosts] = useState([]);
+  useEffect(() => {
+    const quiet = () => { mute.current = Date.now() + 5000; };
+    window.addEventListener('desk-changed', quiet);
+    return () => { window.removeEventListener('desk-changed', quiet); timers.current.forEach(clearTimeout); };
+  }, []);
+  useEffect(() => {
+    if (!columns) return;
+    const snap = new Map();
+    Object.entries(columns).forEach(([col, list]) => (list || []).forEach((o, i) => snap.set(o.orderId, { col: Number(col), i, o })));
+    const before = prev.current; prev.current = { scope, snap };
+    if (!before || before.scope !== scope || Date.now() < mute.current) return;
+    const add = [];
+    before.snap.forEach((was, id) => {
+      const now = snap.get(id);
+      if (now && now.col === was.col) return;
+      const by = now && now.o.lastAction && now.o.lastAction.by;
+      const note = now ? `${was.o.orderName} moved to ${colLabel(now.col)}${by ? ` by ${by}` : ''}` : `${was.o.orderName} was updated and left this queue`;
+      add.push({ id: `${id}-${seq.current++}`, col: was.col, i: was.i, o: was.o, note });
+    });
+    if (!add.length || add.length > 5) return; // a big change (a sync, a bulk move) is not worth five notes
+    setGhosts((g) => [...g, ...add]);
+    add.forEach((a) => timers.current.push(setTimeout(() => setGhosts((g) => g.filter((x) => x.id !== a.id)), 3000)));
+  }, [columns, scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ghosts };
+}
+export function GhostCard({ g, now, offset }) {
+  return (
+    <div className="ghost-wrap" role="status">
+      <div className="ghost-note">{g.note}</div>
+      <div className="ghost-card" aria-hidden="true"><QueueCard o={g.o} now={now} offset={offset} canAct={false} onUpdate={() => {}} onOpen={() => {}} /></div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- Refund queue: the button on prepaid and partial-paid orders
 // Shows only when the server says the order is refundable (o.refundable = { kind: 'prepaid' | 'partial', amount }). It owns its own sheet and
 // shows the answer inside it, so it still works when the card disappears from the list a moment later. The lists reload when the sheet is closed.
@@ -586,7 +633,16 @@ export function OrderDrawer({ orderId, onClose }) {
   const [shot, setShot] = useState(null);
   const [proof, setProof] = useState(null); // { src, title }
   const [sheet, setSheet] = useState(false);
-  useAutoRefresh(reload, 20); // keeps History and the status in step with what teammates do
+  useAutoRefresh(reload, 10); // keeps History and the status in step with what teammates do
+  // When a refresh brings a new line into History, say so for a few seconds instead of changing the panel silently.
+  const seenLen = useRef(null); const [fresh, setFresh] = useState(null);
+  useEffect(() => {
+    if (!data || !data.log) return undefined;
+    const n = data.log.length; const prev = seenLen.current; seenLen.current = n;
+    if (prev == null || n <= prev) return undefined;
+    setFresh(data.log[n - 1]); const t = setTimeout(() => setFresh(null), 6000);
+    return () => clearTimeout(t);
+  }, [data]);
   useEffect(() => { window.addEventListener('desk-changed', reload); return () => window.removeEventListener('desk-changed', reload); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const c = data && data.card; const s = data && data.shopify;
   const m = (s && s.marketing) || {};
@@ -618,7 +674,7 @@ export function OrderDrawer({ orderId, onClose }) {
           {loading && !data && <SkeletonRows n={3} />}
           {data && (
             <>
-              <div className="od-cust"><b>{c.name || 'No name'}</b>{c.city ? <span> · {c.city}</span> : null}{c.dueAt && CALL_STAGES.includes(c.stage) ? <DueChip o={c} now={now} offset={offset} /> : null}{data.shipway && data.shipway.status && (c.stage === 'dispatched' || c.dispatch) ? <span className="od-courier">{(data.shipway.provider === 'shiprocket') ? 'Shiprocket' : 'Shipway'}: <b>{data.shipway.status}</b></span> : null}</div>
+              <div className="od-cust"><b>{tidyName(c.name) || 'No name'}</b>{c.city ? <span> · {c.city}</span> : null}{c.dueAt && CALL_STAGES.includes(c.stage) ? <DueChip o={c} now={now} offset={offset} /> : null}{data.shipway && data.shipway.status && (c.stage === 'dispatched' || c.dispatch) ? <span className={`od-courier ${courierProblem(data.shipway) ? 'bad' : ''}`} title={data.shipway.status}>{(data.shipway.provider === 'shiprocket') ? 'Shiprocket' : 'Shipway'}: <b>{courierLabel(data.shipway)}</b></span> : null}</div>
               {(c.stage === 'dispatched' || c.dispatch) && c.dq && (
                 <ol className="od-prog" aria-label="Dispatch steps">
                   {SHIP_STEPS.map(([k, label]) => { const done = k === 'handover' ? !!(c.dq.handover || c.dispatch) : !!c.dq[k]; return <li key={k} className={done ? 'done' : ''}><i />{label}</li>; })}
@@ -640,6 +696,7 @@ export function OrderDrawer({ orderId, onClose }) {
                 )}
               </div>
               {!data.inQueue && <div className="banner" style={{ margin: '10px 0 0' }}>This order is older than the queue start date ({data.queueStart}), so it is not in the confirm queue. An admin can move the start date back in Settings.</div>}
+              {fresh && <div className="od-fresh" role="status">Updated just now: <b>{fresh.label}</b>{fresh.by ? ` · ${fresh.by}` : ''}</div>}
               <div className="od-tabs" role="tablist" aria-label="Order details">
                 {DRAWER_TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}{k === 'history' && data.log.length ? <span className="sd-count">{data.log.length}</span> : null}</button>)}
               </div>
@@ -660,7 +717,7 @@ export function OrderDrawer({ orderId, onClose }) {
                   <div>
                     <h3 className="sd-h">Customer</h3>
                     <dl className="kv">
-                      <dt>Name</dt><dd>{c.name || '—'}</dd>
+                      <dt>Name</dt><dd>{tidyName(c.name) || '—'}</dd>
                       <dt>Phone</dt><dd>{c.phone ? <a href={`tel:${c.phone}`}>{fmtPhone(c.phone)}</a> : '—'}</dd>
                       <dt>Email</dt><dd>{c.email || '—'}</dd>
                       <dt>Address</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{c.address || '—'}{s && s.address && s.address.country ? `, ${s.address.country}` : ''}</dd>

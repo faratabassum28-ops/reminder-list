@@ -137,6 +137,12 @@ function BadgeInner({ keyName, badges }) {
   return null;
 }
 
+// Text of the rail tooltip: "Shopify desk · 7 due now across all queues".
+function tipText(label, key, badges) {
+  const el = badges ? BadgeInner({ keyName: key, badges }) : null;
+  return el && el.props && el.props.title ? `${label} · ${el.props.title}` : label;
+}
+
 // "Sheet checked N min ago" for admins; turns red if the sync falls behind. Also tells every open screen when new data landed.
 function SyncNote() {
   const { data, reload } = useApi("/sync/status");
@@ -239,12 +245,13 @@ const BREAK_AFTER = new Set(["overview", "weight", "issues"]); // visual groups:
 const Chevron = ({ dir }) => <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={dir === "left" ? "M10 3L5 8l5 5" : "M6 3l5 5-5 5"} /></svg>;
 const AppsIcon = () => <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.2" /><rect x="9" y="2" width="5" height="5" rx="1.2" /><rect x="2" y="9" width="5" height="5" rx="1.2" /><rect x="9" y="9" width="5" height="5" rx="1.2" /></svg>;
 
-function useNarrow() {
-  const q = "(max-width: 860px)";
+function useMedia(q) {
   const [n, setN] = useState(() => window.matchMedia(q).matches);
-  useEffect(() => { const m = window.matchMedia(q); const on = () => setN(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
+  useEffect(() => { const m = window.matchMedia(q); const on = () => setN(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, [q]);
   return n;
 }
+const useNarrow = () => useMedia("(max-width: 860px)");
+const useWide = () => useMedia("(min-width: 1440px)"); // big screens have room for the open sidebar next to the queues
 
 // The workspaces of Order Analytics (MySoulOrders / Atwaa / Wholesale / Compare) as one dropdown at the top of the sidebar.
 // Switching reloads every screen against the other workspace, exactly as the old tabs did.
@@ -279,13 +286,18 @@ function Shell({ user }) {
   const [pref, setPref] = useState(() => { try { return localStorage.getItem("oa-side"); } catch (e) { return null; } });
   const setSide = (v) => { setPref(v); try { localStorage.setItem("oa-side", v); } catch (e) { /* not remembered */ } };
   const narrow = useNarrow();
+  const wide = useWide();
+  // Hover/focus tooltip for the icon-only rail: the page name and its count (the browser's own title tip is slow and shows no count).
+  const [tip, setTip] = useState(null);
+  const showTip = (e, text) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ text, top: r.top + r.height / 2, left: r.right + 10 }); };
+  const hideTip = () => setTip(null);
   useEffect(() => { const prev = document.title; document.title = "MySoul Orders"; return () => { document.title = prev; }; }, []);
   // Order Analytics is LIGHT only (no dark theme). The hub's theme does not change it.
   const badges = useBadges();
   useEffect(() => { const t = setTimeout(warmPages, 1500); return () => clearTimeout(t); }, []);
   const onCompare = pathname === O + "/compare"; // the Compare tab is a full-width page: no side menu
   const onDesk = pathname.startsWith(O + "/shopify-desk");
-  const collapsed = !narrow && (pref ? pref === "rail" : onDesk);
+  const collapsed = !narrow && (pref ? pref === "rail" : onDesk && !wide); // no saved choice: the desk starts as the rail, except on screens 1440px or wider
   const setCollapsed = (c) => setSide(c ? "rail" : "full");
   // Pressing any item in the open menu folds it to the icon rail, so the page gets the full width. The open button (top of the rail) brings it back.
   const closeMenu = () => { if (!narrow) setCollapsed(true); };
@@ -316,7 +328,8 @@ function Shell({ user }) {
               <LabelsProvider>
                 {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (
                   <React.Fragment key={key}>
-                    <NavLink to={key === "customers" ? O + "/customers" : to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
+                    <NavLink to={key === "customers" ? O + "/customers" : to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} aria-label={label}
+                      onMouseEnter={(e) => showTip(e, tipText(label, key, badges))} onMouseLeave={hideTip} onFocus={(e) => showTip(e, tipText(label, key, badges))} onBlur={hideTip} onClick={hideTip}>
                       <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
                     </NavLink>
                     {BREAK_AFTER.has(key) && <span className="rail-sep" />}
@@ -324,6 +337,7 @@ function Shell({ user }) {
                 ))}
               </LabelsProvider>
             </div>
+            {tip && <div className="rail-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}>{tip.text}</div>}
             {/* Bottom: always visible. */}
             {switchApp && (
               <div className="rail-foot">

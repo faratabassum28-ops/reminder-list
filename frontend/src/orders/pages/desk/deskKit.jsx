@@ -139,7 +139,7 @@ export function Info({ children, label = 'More information', align }) {
   };
   return (
     <span className="info" ref={ref}>
-      <button type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={toggle}>i</button>
+      <button type="button" className="info-btn" aria-label={label} title={label} aria-expanded={open} onClick={toggle}>i</button>
       {open && <span className={`info-pop ${flip ? 'right' : ''}`} role="note">{children}</span>}
     </span>
   );

@@ -8,7 +8,7 @@ import { inr } from '../../format.js';
 import { ProviderBadge } from '../../providers.jsx';
 import { SkeletonRows } from './deskKit.jsx';
 import { Info } from './deskKit.jsx';
-import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
+import { Empty, OrderDrawer, courierLabel, courierProblem, fmtPhone, istDaysSince, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
 
 // Shipway groups -> the tag colours the Orders screen already uses
 const TAG = { delivered: 'Delivered', transit: 'In', ndr: 'Pending', rto: 'RTO' };
@@ -68,15 +68,15 @@ export default function TransitOrders() {
               <div className="tablewrap"><table className="sd-table">
                 <thead><tr><th>Order</th><th>Customer</th><th>Service</th><th>AWB / courier</th><th>Handed over</th><th>Courier status</th><th>Status updated</th><th className="num">Days</th><th className="num">Collect</th></tr></thead>
                 <tbody>{items.map((o) => (
-                  <tr key={o.orderId} className={`click ${o.shipway && /cancel/i.test(o.shipway.status || '') ? 'tr-problem' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
+                  <tr key={o.orderId} className={`click ${courierProblem(o.shipway) ? 'tr-problem' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                     <td><b>{o.orderName}</b></td>
                     <td>{tidyName(o.name) || '—'}<div className="muted">{[fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
                     <td><ProviderBadge provider={o.provider} /></td>
                     <td>{o.awb || '—'}<div className="muted">{o.courier}</div></td>
                     <td>{fmtWhen(o.handedOverAt)}<div className="muted">{o.handedOverBy}</div></td>
-                    <td>{o.shipway ? <span className={`tag ${TAG[o.shipway.group] || ''} ${/cancel/i.test(o.shipway.status || '') ? 'tag-bad' : ''}`}>{o.shipway.status}</span> : <span className="muted">Not fetched yet</span>}</td>
+                    <td>{o.shipway ? <span className={`tag ${TAG[o.shipway.group] || ''} ${courierProblem(o.shipway) ? 'tag-bad' : ''}`} title={o.shipway.status}>{courierLabel(o.shipway)}</span> : <span className="muted">Not fetched yet</span>}</td>
                     <td>{o.shipway ? fmtWhen(o.shipway.statusAt || o.shipway.checkedAt) : '—'}{o.shipway && o.shipway.checkedAt && <div className="muted">checked {fmtWhen(o.shipway.checkedAt)}</div>}</td>
-                    <td className="num">{o.days == null ? '—' : o.days}</td>
+                    <td className="num" title={o.handedOverAt ? `Handed over ${fmtWhen(o.handedOverAt)}` : undefined}>{(() => { const d = istDaysSince(o.handedOverAt); const n = d != null ? d : o.days; return n == null ? '—' : n; })()}</td>
                     <td className="num">{o.collect > 0 ? inr(o.collect) : 'Paid'}</td>
                   </tr>))}</tbody>
               </table></div>

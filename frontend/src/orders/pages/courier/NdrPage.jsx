@@ -63,13 +63,15 @@ function NdrSheet({ o, now, offset, onClose, onDone, show }) {
   );
 }
 
-function NdrCard({ o, now, offset, canAct, onUpdate, onOpen }) {
+function NdrCard({ o, now, offset, canAct, onUpdate, onOpen, same = {} }) {
   const c = o.case;
   const lastNote = [...(c.log || [])].reverse().find((e) => e.note);
   const late = c.dueAt && new Date(c.dueAt).getTime() < now + offset - 2 * 3600e3;
   const ready = c.dueAt && new Date(c.dueAt).getTime() <= now + offset;
   const reason = (c.ndr && c.ndr.reason) || 'Undelivered';
-  const nowStatus = o.shipway && o.shipway.status && o.shipway.status !== reason ? o.shipway.status : null;
+  const nowAll = o.shipway && o.shipway.status && o.shipway.status !== reason ? o.shipway.status : null;
+  const showReason = !(same.reason && same.reason === reason); // said once in the bar when every card carries the same words
+  const nowStatus = nowAll && !(same.now && same.now === nowAll) ? nowAll : null;
   return (
     <article className={`sd-card qc ndr fu${c.step} ${late ? 'late' : ready ? 'ready' : ''} tone-${late ? 'late' : ready ? 'due' : 'ok'}`} aria-label={`${o.orderName}, NDR`}>
       <header className="qc-top">
@@ -81,7 +83,7 @@ function NdrCard({ o, now, offset, canAct, onUpdate, onOpen }) {
       </header>
       <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="qc-city">{o.city}</span> : null}</div>
       <div className="qc-item" title={o.items}>{o.items || 'Items not loaded'}</div>
-      <div className="ndr-courier" title={`Latest status from the courier${c.awb ? `. AWB ${c.awb}` : ''}`}><span className="ndr-reason">{reason}</span>{nowStatus ? <span className="ndr-now"> → now {nowStatus}</span> : null}<small>{c.courier || '—'}{c.awb ? ` · ${c.awb}` : ''}</small></div>
+      <div className="ndr-courier" title={`Latest status from the courier: ${reason}${nowAll ? ` → now ${nowAll}` : ''}${c.awb ? `. AWB ${c.awb}` : ''}`}>{showReason ? <span className="ndr-reason">{reason}</span> : null}{nowStatus ? <span className="ndr-now">{showReason ? ' → ' : ''}now {nowStatus}</span> : null}<small>{c.courier || '—'}{c.awb ? ` · ${c.awb}` : ''}</small></div>
       {c.wants && <div className="qc-last" title={`${c.wants.by}${c.wants.note ? `: ${c.wants.note}` : ''}`}>✓ Customer still wants it{c.wants.count > 1 ? ` (${c.wants.count}×)` : ''}</div>}
       {lastNote && <div className="qc-last" title={lastNote.note}>“{lastNote.note}” · {lastNote.by}</div>}
       <div className="qc-actions">
@@ -110,6 +112,13 @@ function NdrInner({ embedded }) {
   const hint = ['Ask the customer: do you still want this order?', 'Try again, same question.', 'Last try. A no-answer here sends the parcel back to origin.'];
   const names = useMemo(() => ['FU1', 'FU2', 'FU3'], []);
   const Wrap = embedded ? 'section' : 'div';
+  const [openEmpty, setOpenEmpty] = useState({}); // an empty column the person chose to open
+  const everyCard = data ? [1, 2, 3].flatMap((n) => data.columns[n] || []) : [];
+  // The courier line ("Undelivered-at Source Hub", "now: …") is said once in the bar when every card carries the same words.
+  const sameOf = (pick) => { const v = everyCard.map(pick); return v.length > 1 && v.every((x) => x && x === v[0]) ? v[0] : null; };
+  const reasonOf = (o) => (o.case.ndr && o.case.ndr.reason) || 'Undelivered';
+  const same = { reason: sameOf(reasonOf), now: sameOf((o) => (o.shipway && o.shipway.status && o.shipway.status !== reasonOf(o) ? o.shipway.status : null)) };
+  const emptyCol = (i) => i > 0 && !q && data && (data.columns[i + 1] || []).length === 0 && !openEmpty[i];
   const overdue = data ? (data.overdue != null ? data.overdue : Object.values(data.columns || {}).flat().filter((o) => o.case && o.case.dueAt && new Date(o.case.dueAt).getTime() < now + offset - 2 * 3600e3).length) : 0;
   return (
     <Wrap className={embedded ? undefined : 'sd'}>
@@ -118,14 +127,17 @@ function NdrInner({ embedded }) {
         stats={data ? [[int(data.counts.open), 'open NDRs'], [int(data.counts.due), 'due now', data.counts.due ? 'warn' : ''], [int(overdue), 'overdue', overdue ? 'bad' : ''], [int(data.counts.resolved), 'closed']] : []}
         q={q} setQ={setQ}
         info={<span>Parcels the courier could not deliver, taken from Shipway. Call the customer in three follow-ups. If they still want it, the order goes to {fu('FU2')} (next day when marked in {fu('FU1')}). If they do not pick up in {fu('FU1')}, a WhatsApp message is prepared. Follow-ups never fall due after 7 PM: they open at 9 AM the next day. A case closes only when Shipway shows Delivered or RTO.</span>}
-      />
+      >
+        {(same.reason || same.now) && <span className="ndr-common" title="The same on every card below">Courier: {same.reason ? <b>{same.reason}</b> : null}{same.now ? <>{same.reason ? ' → ' : ''}now <b>{same.now}</b></> : null}</span>}
+      </QueueBar>
       {loading && !data && !error && <SkeletonRows cards n={6} />}
       <Loading error={error} loading={false}>
         {data && (
           <>
-            <div className="dq-board">
+            <div className="dq-board" style={{ gridTemplateColumns: names.map((_, i) => (emptyCol(i) ? '44px' : 'minmax(0, 1fr)')).join(' ') }}>
               {names.map((canon, i) => {
                 const items = data.columns[i + 1] || [];
+                if (emptyCol(i)) return <button key={canon} type="button" className="dq-col dq-strip" onClick={() => setOpenEmpty((m) => ({ ...m, [i]: true }))} title={`${fu(canon)} is empty. Open it.`} aria-label={`${fu(canon)}, empty. Open it.`}><span>{fu(canon)} · 0</span></button>;
                 return (
                   <div key={canon} className={`dq-col fu${i + 1}`}>
                     <div className="dq-colhead ch">
@@ -134,7 +146,7 @@ function NdrInner({ embedded }) {
                     </div>
                     <div className="dq-cards">
                       {items.length === 0 ? <Empty title="Nothing here">{q ? 'No orders match this.' : i === 0 ? 'When Shipway reports a parcel as undelivered, it appears here by itself.' : 'Cards arrive here after a no-answer in the column before.'}</Empty>
-                        : items.map((o) => <NdrCard key={o.case.id} o={o} now={now} offset={offset} canAct={actor} onUpdate={setSheet} onOpen={setOpen} />)}
+                        : items.map((o) => <NdrCard key={o.case.id} o={o} now={now} offset={offset} canAct={actor} onUpdate={setSheet} onOpen={setOpen} same={same} />)}
                     </div>
                   </div>
                 );

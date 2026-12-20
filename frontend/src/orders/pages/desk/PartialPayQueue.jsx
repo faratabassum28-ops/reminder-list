@@ -62,7 +62,7 @@ function PpCard({ o, canAct, onFollow, onChoose, onOpen, assign, picked, onPick 
         <div className="qc-actions">
           {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`Call ${fmtPhone(o.phone)}`}><PhoneIcon /> Call<span className="qc-num">{fmtPhone(o.phone).replace(/^\+91\s/, '')}</span></a> : null}
           <button className="btn ghost sd-update" onClick={() => onFollow(o)}>Follow-up done</button>
-          <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, { key: 'confirm', label: 'Confirmed', onClick: () => onChoose(o, 'confirm') }, { key: 'partial', label: 'Partial paid', onClick: () => onChoose(o, 'partial_paid') }, { key: 'cancel', label: 'Cancel', danger: true, onClick: () => onChoose(o, 'cancel') }, rf.item]} />
+          <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, { key: 'confirm', label: 'Confirmed', onClick: () => onChoose(o, 'confirm') }, { key: 'partial', label: 'Partial paid', onClick: () => onChoose(o, 'partial_paid') }, rf.item, { key: 'cancel', label: 'Cancel', danger: true, onClick: () => onChoose(o, 'cancel') }]} />
         </div>
       )}
       {rf.sheet}

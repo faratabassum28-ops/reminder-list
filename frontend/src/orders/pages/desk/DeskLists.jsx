@@ -83,7 +83,7 @@ export function CancelledOrders() {
         <Stat label="Refunds due" value={s ? inr(s.refundDue) : '–'} tone={s && s.refundDue ? 'bad' : ''} sub="Partial payments on cancelled orders" />
       </div>
       <div className="filters"><Search q={q} setQ={setQ} />
-        <Info label="About cancelled orders">Every cancelled order with its full amount and reason. Nothing is cancelled automatically: a person decides on each order, the same as in Settings.</Info>
+        <Info label="About cancelled orders">Every cancelled order with its full amount and reason. Nothing is cancelled automatically: a person decides on each order.</Info>
         <select value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason"><option value="">All reasons</option>{reasons.map(([r, n]) => <option key={r} value={r}>{r} ({n})</option>)}</select></div>
       {loading && !data && !error && <SkeletonRows n={7} />}
       <Loading error={error} loading={false}>

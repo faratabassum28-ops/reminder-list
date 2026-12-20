@@ -5,7 +5,7 @@ import { int } from '../../format.js';
 import { useToast } from '../../deskUi.jsx';
 import { useAutoRefresh } from '../../flowUi.js';
 import { can, useStaff } from '../../staff.jsx';
-import { Empty, Info, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, GhostCard, Info, OrderDrawer, QueueCard, UpdateStatusSheet, WhoFilter, notifyDesk, peopleFor, useAssign, useClock, useDebounced, useDeskConfig, useLabels, useTeam, useUrlSearch, useVanishNotes } from './shared.jsx';
 import { Avatars } from './deskKit.jsx';
 import { BulkBar, QueueBar } from './deskBars.jsx';
 
@@ -62,7 +62,10 @@ function CallBoard({ kind }) {
   };
   const overdue = all.filter((o) => o.dueAt && new Date(o.dueAt).getTime() < now + offset - (o.stage === 'pending' ? 6 : 2) * 3600e3).length;
   const [openEmpty, setOpenEmpty] = useState({}); // a thin empty column the person chose to open
-  const emptyCol = (i) => kind === 'pending' && !q && !who && (data.columns[i + 1] || []).length === 0 && !openEmpty[i];
+  const vn = useVanishNotes(data && data.columns, { scope: `${qd}|${who}`, colLabel: (n) => fu(names[n - 1]) });
+  const ghostIn = (col) => vn.ghosts.some((g) => g.col === col);
+  // every empty column folds to a thin strip (Confirm keeps FU1 open: that is where new orders arrive)
+  const emptyCol = (i) => (kind === 'pending' || i > 0) && !q && !who && (data.columns[i + 1] || []).length === 0 && !ghostIn(i + 1) && !openEmpty[i];
   const trackCols = data ? names.map((_, i) => (emptyCol(i) ? '44px' : 'minmax(0, 1fr)')).join(' ') : undefined;
 
   return (
@@ -104,11 +107,15 @@ function CallBoard({ kind }) {
                     {mode !== 'off' && <Avatars items={items} />}
                   </div>
                   <div className="dq-cards">
-                    {items.length === 0
+                    {items.length === 0 && !ghostIn(i + 1)
                       ? <Empty title="Nothing here">{q || who ? 'No orders match this.' : i === 0 && kind === 'confirm' ? 'New Shopify orders appear here by themselves.' : 'Cards arrive here after a no-answer in the column before.'}</Empty>
-                      : items.map((o) => <QueueCard key={o.orderId} o={o} now={now} offset={offset} canAct={actor} onUpdate={setSheet} onOpen={setOpen}
+                      : (() => {
+                        const nodes = items.map((o) => <QueueCard key={o.orderId} o={o} now={now} offset={offset} canAct={actor} onUpdate={setSheet} onOpen={setOpen}
                           assign={mode !== 'off' ? { mode, isAdmin, me: user.id, people, onAssign: assign } : null}
-                          picked={isAdmin && mode !== 'off' ? picked.includes(o.orderId) : null} onPick={isAdmin && mode !== 'off' ? pick : null} />)}
+                          picked={isAdmin && mode !== 'off' ? picked.includes(o.orderId) : null} onPick={isAdmin && mode !== 'off' ? pick : null} />);
+                        vn.ghosts.filter((g) => g.col === i + 1).forEach((g) => nodes.splice(Math.min(g.i, nodes.length), 0, <GhostCard key={`ghost-${g.id}`} g={g} now={now} offset={offset} />));
+                        return nodes;
+                      })()}
                   </div>
                 </div>
               );
