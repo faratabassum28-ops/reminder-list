@@ -52,14 +52,14 @@ export const peopleFor = (team, kind) => team.filter((p) => isAdmin(p) || hasRol
 export const STAGE_NAME = { confirm: 'Confirm queue', pending: 'Pending', dispatch: 'To dispatch', dispatched: 'Dispatched', cancelled: 'Cancelled', none: 'Not in queue' };
 const STAGE_KEY = { confirm: 'stageConfirm', pending: 'stagePending', partialq: 'stagePartialq', refundq: 'stageRefundq', dispatch: 'stageDispatch', dispatched: 'stageDispatched', cancelled: 'stageCancelled', none: 'stageNone' };
 export function StageTag({ stage, children }) { const { L } = useLabels(); return <span className={`sd-tag ${stage}`}>{children || (STAGE_KEY[stage] ? L(STAGE_KEY[stage]) : stage)}</span>; }
-export const PayTag = ({ o }) => {
+export const PayTag = ({ o, pay = true, risk = true }) => {
   const { L } = useLabels();
   const paid = /^paid$/i.test(o.financialStatus || '');
   const high = o.rtoRisk && o.rtoRisk.level === 'high'; // Shiprocket's RTO risk. Low is the normal case and medium is not shown, so only High gets a tag.
   return (
     <>
-      <span className={`sd-pay ${paid ? 'paid' : 'cod'}`}>{paid ? L('payPrepaid') : L('payCod')}</span>
-      {high && <span className="sd-pay rto-high" title="RTO risk from Shiprocket">High RTO risk</span>}
+      {pay && <span className={`sd-pay ${paid ? 'paid' : 'cod'}`}>{paid ? L('payPrepaid') : L('payCod')}</span>}
+      {risk && high && <span className="sd-pay rto-high" title="RTO risk from Shiprocket">High RTO risk</span>}
     </>
   );
 };
@@ -378,23 +378,24 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
   const ready = o.dueAt && new Date(o.dueAt).getTime() <= now + offset;
   const rf = useRefund(o, canAct);
   const it = itemsShort(o.items);
+  const urgent = (o.rtoRisk && o.rtoRisk.level === 'high') || (o.dueAt && new Date(o.dueAt).getTime() - (now + offset) <= 2 * 3600e3);
   return (
     <article className={`sd-card qc ${o.stage} fu${o.fuNo} ${late ? 'late' : ready ? 'ready' : ''}`} aria-label={`${o.orderName}, ${o.status}`}>
       <header className="qc-top">
         {onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}
         <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
         <span className="qc-amt">{inr(o.total)}</span>
-        <PayTag o={o} />
+        <PayTag o={o} risk={false} />
         <span className="grow" />
-        <DueChip o={o} now={now} offset={offset} urgentOnly />
         {assign && <AssigneeChip o={o} {...assign} />}
+        <MoreMenu className="sm" items={[rf.item]} />
       </header>
+      {urgent && <div className="qc-chips"><PayTag o={o} pay={false} /><DueChip o={o} now={now} offset={offset} urgentOnly /></div>}
       <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
       {o.lastAction && <div className="qc-last" title={fmtWhen(o.lastAction.at)}>Last: {o.lastAction.label}</div>}
       <div className="qc-actions">
         {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`${L('btnCall')} ${fmtPhone(o.phone)}`}><PhoneIcon /> {L('btnCall') || 'Call'}<span className="qc-num">{fmtPhone(o.phone).replace(/^\+91\s/, '')}</span></a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
         {canAct && <button className="btn ghost sd-update" onClick={() => onUpdate(o)}>{L('btnUpdate')}</button>}
-        <MoreMenu items={[rf.item]} />
       </div>
       {rf.sheet}
     </article>

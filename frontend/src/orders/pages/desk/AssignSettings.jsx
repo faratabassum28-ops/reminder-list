@@ -3,7 +3,7 @@ import { api, useApi } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
 import { notifyDesk, useLabels } from './shared.jsx';
-import { MoreMenu, personLabel } from './deskKit.jsx';
+import { Avatar, MoreMenu, personLabel } from './deskKit.jsx';
 
 // Settings, Team assignment: for every column of the queues choose Off / Manual / Auto, who is on it and each person's share.
 const GROUPS = [
@@ -73,6 +73,7 @@ export default function AssignSettings({ onDirty }) {
       <p className="cap">Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</p>
       <div className="asg-grid-wrap">
         <table className="asg-grid">
+          <colgroup><col className="c-who" /><col className="c-pres" />{cols.map((c) => <col key={c.k} className="c-slot" />)}</colgroup>
           <thead>
             <tr className="grp"><th rowSpan={2} className="who">Person</th><th rowSpan={2} className="pres">Present</th>{GROUPS.map((g) => <th key={g.title} colSpan={g.slots.length} className="g">{g.title}</th>)}</tr>
             <tr>{cols.map((c) => {
@@ -80,8 +81,10 @@ export default function AssignSettings({ onDirty }) {
               return (
                 <th key={c.k} className={`slot ${c.first ? 'first' : ''}`}>
                   <span className="st">{c.title}</span>
-                  <select className="mode" value={sl.mode} onChange={(e) => setSlot(c.k, { mode: e.target.value })} aria-label={`${c.g.title} ${c.title}: assignment mode`}>{MODES.map(([m, label, tip]) => <option key={m} value={m} title={tip}>{label}</option>)}</select>
+                  <div className="asg-slotctl">
+                  <select className={`mode m-${sl.mode}`} value={sl.mode} onChange={(e) => setSlot(c.k, { mode: e.target.value })} aria-label={`${c.g.title} ${c.title}: assignment mode`}>{MODES.map(([m, label, tip]) => <option key={m} value={m} title={tip}>{label}</option>)}</select>
                   <MoreMenu label={`${c.title} actions`} items={[sl.mode === 'auto' && { key: 'again', label: 'Share out again', disabled: busy, onClick: () => reshare(c.k) }, c.g.slots.length > 1 && { key: 'copy', label: `Copy to other ${c.g.title} columns`, onClick: () => copyTo(c.g, c.k) }]} />
+                  </div>
                 </th>
               );
             })}</tr>
@@ -92,7 +95,7 @@ export default function AssignSettings({ onDirty }) {
               const allOn = mine.length > 0 && mine.every((c) => memberOf(c.k, p.id).on);
               return (
                 <tr key={p.id} className={mine.length && !allOn ? 'away' : ''}>
-                  <th className="who" scope="row">{personLabel(p, team)}{isAdmin(p) ? <em> · admin</em> : rolesOf(p).length > 1 ? <em> · both teams</em> : null}</th>
+                  <th className="who" scope="row"><div className="pn"><Avatar name={p.name} size={28} /><span>{personLabel(p, team)}{isAdmin(p) ? <em> · admin</em> : rolesOf(p).length > 1 ? <em> · both teams</em> : null}</span></div></th>
                   <td className="pres"><input type="checkbox" checked={allOn} disabled={!mine.length} onChange={(e) => setPresent(p.id, e.target.checked)} aria-label={`${p.name} is present`} /></td>
                   {cols.map((c) => {
                     const sl = cfg.slots[c.k]; const m = memberOf(c.k, p.id); const ok = eligible(p, c.g.kind);

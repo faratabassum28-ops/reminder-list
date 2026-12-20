@@ -121,6 +121,8 @@ function DeskInner() {
   const allowed = new Set(tabs.map((t) => t[0]));
   if (isWholesale() && allowed.has('dispatch')) allowed.add('hold'); // held orders are reached from the Dispatch queue ("N on hold"), not from a tab
   const guard = (key, el) => (allowed.has(key) ? el : <Navigate to={deskHome(user)} replace />);
+  const tabsRef = React.useRef(null);
+  useEffect(() => { const el = tabsRef.current && tabsRef.current.querySelector('a.on'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [window.location.pathname]);
   const [stamp, setStamp] = useState(() => Date.now());
   useEffect(() => { if (counts) setStamp(Date.now()); }, [counts]);
   return (
@@ -132,7 +134,7 @@ function DeskInner() {
         <Refresh stamp={stamp} />
         <Info label="About the desk" align="right">{isWholesale() ? 'Wholesale orders from the sheet join the Dispatch queue at the first step. The packing team works them through the same four steps as a Shopify order: Generate label, Create manifest, Pack Orders, Handover Orders.' : L('deskSubtitle')}</Info>
       </div>
-      <nav className="sd-tabs" aria-label="Shopify desk pages">
+      <nav className="sd-tabs" aria-label="Shopify desk pages" ref={tabsRef}>
         {tabs.map(([key, label, count, , hot]) => (key === 'settings' ? (
           <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => `sd-tab-gear ${isActive ? 'on' : ''}`} title={label} aria-label={label}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>

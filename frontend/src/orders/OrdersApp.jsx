@@ -235,6 +235,10 @@ const ICONS = {
 };
 const NavIcon = ({ k }) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[k] || 'M9 4a5 5 0 100 10A5 5 0 009 4z'} /></svg>;
 
+const BREAK_AFTER = new Set(["overview", "weight", "issues"]); // visual groups: Overview | Shopify desk + its reports | other reports | Settings
+const Chevron = ({ dir }) => <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={dir === "left" ? "M10 3L5 8l5 5" : "M6 3l5 5-5 5"} /></svg>;
+const AppsIcon = () => <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.2" /><rect x="9" y="2" width="5" height="5" rx="1.2" /><rect x="2" y="9" width="5" height="5" rx="1.2" /><rect x="9" y="9" width="5" height="5" rx="1.2" /></svg>;
+
 function useNarrow() {
   const q = "(max-width: 860px)";
   const [n, setN] = useState(() => window.matchMedia(q).matches);
@@ -300,44 +304,45 @@ function Shell({ user }) {
         {onCompare ? null : collapsed ? (
           <nav className="side oa-rail" aria-label="Order Analytics">
             <WorkspaceMenu showCompare={isAdmin(user)} compact />
-            <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu">»</button>
+            <span className="rail-sep" />
             <LabelsProvider>
-              {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (key === "customers" ? (
-                <NavLink key={key} to={O + "/customers"} className={({ isActive }) => "rail-link " + (isActive ? "active" : "")} title={label} aria-label={label}><NavIcon k={key} /></NavLink>
-              ) : (
-                <NavLink key={key} to={to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
-                  <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
-                </NavLink>
-              )))}
+              {nav.filter(([, , , kind]) => kind !== "head").map(([to, label, key]) => (
+                <React.Fragment key={key}>
+                  <NavLink to={key === "customers" ? O + "/customers" : to} end={key === "overview"} className={({ isActive }) => "rail-link " + (isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : "")} title={label} aria-label={label}>
+                    <NavIcon k={key} /><Badge keyName={key} badges={badges} dot />
+                  </NavLink>
+                  {BREAK_AFTER.has(key) && <span className="rail-sep" />}
+                </React.Fragment>
+              ))}
             </LabelsProvider>
             <div className="spacer" />
-            {switchApp && <button type="button" className="oa-iconbtn" onClick={toApps} aria-label="All apps" title="All apps">▦</button>}
+            {switchApp && <button type="button" className="rail-link rail-btn" onClick={toApps} aria-label="All apps" title="All apps"><AppsIcon /></button>}
+            <button type="button" className="rail-link rail-btn" onClick={() => setCollapsed(false)} aria-label="Open menu" title="Open menu"><Chevron dir="right" /></button>
           </nav>
         ) : (
           <nav className="side" aria-label="Order Analytics">
             <div className="oa-sidehead">
               <WorkspaceMenu showCompare={isAdmin(user)} />
-              <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Hide menu" title="Hide menu">«</button>
+              <button type="button" className="oa-iconbtn" onClick={() => setCollapsed(true)} aria-label="Collapse menu" title="Collapse menu"><Chevron dir="left" /></button>
             </div>
             <LabelsProvider>
               {nav.map(([to, label, key, kind]) => (kind === "head" ? (
                 <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
               ) : (
-                key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <NavLink
-                  key={key}
+                key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <React.Fragment key={key}><NavLink
                   to={to}
                   end={key === "overview"}
                   className={({ isActive }) => `${kind === "sub" ? "sub " : ""}${isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : ""}`}
                   onClick={narrow ? undefined : undefined}
                 >
-                  <span><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
-                </NavLink>
+                  <NavIcon k={key} /><span className="nl"><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
+                </NavLink>{BREAK_AFTER.has(key) && <span className="side-sep" />}</React.Fragment>
               )))}
             </LabelsProvider>
             <div className="spacer" />
             {wh ? <WholesaleSyncNote /> : isAdmin(user) && <SyncNote />}
             <div className="oa-foot">
-              <div className="sync-note">Signed in as <b>{user.name}</b> · {roleText}</div>
+              <div className="oa-me"><span className="oa-me-av" aria-hidden="true">{String(user.name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}</span><span className="oa-me-t"><b>{user.name}</b><small>{roleText}</small></span></div>
               {switchApp && <a href="#apps" onClick={toApps}>← All apps</a>}
               <a href="#out" onClick={(e) => { e.preventDefault(); logout(); }}>Sign out</a>
             </div>
