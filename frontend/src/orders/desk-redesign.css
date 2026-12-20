@@ -637,3 +637,4 @@
 .oa-scope .asg-gt small { font-weight: 500; color: var(--ink-3); font-size: 12px; }
 .oa-scope .asg-group:first-of-type .asg-gt { border-top: 0; margin-top: 4px; }
 .oa-scope .asg-qact { flex-wrap: wrap; justify-content: flex-end; max-width: 150px; }
+.oa-scope .asg-qrow { grid-template-columns: 210px 140px 1fr; }

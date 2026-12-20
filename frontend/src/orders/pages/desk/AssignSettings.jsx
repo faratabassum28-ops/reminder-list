@@ -109,11 +109,6 @@ export default function AssignSettings({ onDirty }) {
                     <div className="asg-chips">
                       {sl.mode === 'off' ? <span className="muted">Everyone sees these orders.</span> : pool.map((p) => { const on = !!memberOf(k, p.id); return <button type="button" key={p.id} className={`asg-chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => toggle(k, p.id)}>{on ? '✓ ' : ''}{personLabel(p, team)}</button>; })}
                     </div>
-                    <span className="asg-qact">
-                      <button type="button" className="asg-link" onClick={() => setSlot(k, { members: pool.map((p) => ({ id: p.id, weight: 1, on: true })) })}>Everyone</button>
-                      <button type="button" className="asg-link" onClick={() => setSlot(k, { members: [] })}>Clear</button>
-                      {multi && <button type="button" className="asg-link" onClick={() => copyTo(g, k)}>Copy to all steps</button>}
-                    </span>
                   </div>
                 );
               })}
