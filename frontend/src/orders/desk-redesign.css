@@ -429,19 +429,10 @@
 .oa-scope .qb-gear, .oa-scope .qbar .info-btn { transition: background .12s, border-color .12s; }
 .oa-scope .qb-gear { width: 34px; height: 34px; border-radius: 9px; }
 
-/* ---------- columns: each one scrolls on its own, header stays put ---------- */
+/* ---------- columns: natural height, the whole page scrolls (no inner scrolling) ---------- */
 .oa-scope .dq-board { align-items: stretch; gap: 12px; }
-.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) {
-  display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 8px; border-radius: 14px; background: #eef0eb;
-  min-height: 260px; max-height: calc(100vh - var(--dq-top, 200px)); max-height: calc(100dvh - var(--dq-top, 200px));
-}
-.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-auto-rows: max-content; gap: 8px; align-content: start;
-  padding: 2px 4px 8px 4px; margin: 0 -4px; scrollbar-width: thin; scrollbar-color: #c9d0c6 transparent;
-}
-.oa-scope .dq-col .dq-cards::-webkit-scrollbar { width: 6px; }
-.oa-scope .dq-col .dq-cards::-webkit-scrollbar-thumb { background: #c9d0c6; border-radius: 6px; }
-.oa-scope .dq-col.dq-strip { max-height: none; }
+.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) { display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 10px; border-radius: 14px; background: #eef0eb; }
+.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards { display: grid; grid-auto-rows: max-content; gap: 8px; align-content: start; overflow: visible; max-height: none; margin: 0; padding: 0; }
 
 /* column header: title + count on one line, the timing rule under it, people and info on the right */
 .oa-scope .dq-colhead.ch { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "h c . av i" "r r r r r"; align-items: center; column-gap: 8px; row-gap: 1px; padding: 2px 4px 0; flex: none; }
@@ -486,23 +477,60 @@
 .oa-scope .qc-city { color: var(--ink-3); font-size: var(--t-small); }
 .oa-scope .qc-city::before { content: " · "; }
 .oa-scope .qc-item { color: var(--ink-2); font-size: var(--t-small); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.oa-scope .qc-last { display: flex; align-items: center; gap: 6px; background: #f5f6f3; border-radius: 7px; padding: 4px 8px; font-size: 12px; color: var(--ink-2); }
-.oa-scope .qc-last::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.oa-scope .qc-last { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #f5f6f3; border-radius: 7px; padding: 4px 8px; font-size: 12px; color: var(--ink-2); }
+.oa-scope .qc-last::before { content: ""; display: inline-block; vertical-align: middle; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ink-3); }
 
 /* actions */
 .oa-scope .sd-card.qc .qc-actions { margin-top: 6px; gap: 8px; }
 .oa-scope .qc-actions .btn { min-height: 36px; border-radius: 9px; font-weight: 700; transition: background .12s, border-color .12s, box-shadow .12s; }
-.oa-scope .qc-actions .btn.sd-call { flex: 1.35 1 0; box-shadow: 0 1px 0 rgba(0, 0, 0, .12); }
-.oa-scope .qc-actions .btn.sd-update { flex: 1 1 0; border-color: #c4cbc0; }
+.oa-scope .qc-actions .btn { padding-left: 9px; padding-right: 9px; }
+.oa-scope .qc-actions .btn.sd-call { flex: 1 1 auto; min-width: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, .12); }
+.oa-scope .qc-actions .btn.sd-call .qc-num { white-space: nowrap; overflow: visible; }
+.oa-scope .qc-actions .btn.sd-update { flex: 0 0 auto; border-color: #c4cbc0; }
 .oa-scope .qc-actions .btn.sd-update:hover { border-color: var(--ink-3); }
 .oa-scope .qc-num { font-size: 12.5px; font-weight: 600; opacity: .9; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
 .oa-scope .qc-actions .btn:focus-visible, .oa-scope .sd-card.qc .link:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
 
 /* ---------- small screens: back to one long page, no inner scrolling ---------- */
-@media (max-width: 860px) {
-  .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) { max-height: none; }
-  .oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) .dq-cards { overflow: visible; margin: 0; padding: 0; }
-}
 @media (prefers-reduced-motion: reduce) { .oa-scope .sd-card.qc, .oa-scope .sd-tabs a { transition: none; } }
 
 .oa-scope .dq-col .dq-cards > .sd-card { flex: none; min-height: min-content; }
+
+
+/* =====================================================================================================================
+   Dispatch queue: the long-list view (20+ orders) is ONE clean column of aligned rows
+   (an older rule forced every grid to two columns, which made the rows overlap and cut off DONE)
+   ===================================================================================================================== */
+.oa-scope .dq-grid.as-list { grid-template-columns: minmax(0, 1fr) !important; gap: 0; max-width: none; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; box-shadow: 0 1px 2px rgba(20, 28, 40, .05); }
+.oa-scope .dq-lrow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; border-bottom: 1px solid var(--line-2); font-size: var(--t-small); position: relative; min-width: 0; }
+.oa-scope .dq-lrow:hover { background: #f7f9f6; }
+.oa-scope .dq-lrow.late { box-shadow: none; }
+.oa-scope .dq-lrow.late::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--alert); }
+.oa-scope .dq-lrow .dq-pick { width: 16px; height: 16px; accent-color: var(--go); flex: none; cursor: pointer; }
+.oa-scope .lr-id { display: flex; align-items: center; gap: 6px; flex: 0 0 236px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.oa-scope .dq-lrow .link { font-size: 14px; font-weight: 800; color: var(--ink); text-decoration: none; flex: none; cursor: pointer; }
+.oa-scope .dq-lrow .link:hover { text-decoration: underline; text-underline-offset: 3px; color: var(--go); }
+.oa-scope .dq-lrow .sd-pay { flex: none; white-space: nowrap; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; border: 0; line-height: 1.4; }
+.oa-scope .dq-lrow .sd-pay.cod { background: var(--line-2); color: var(--ink-2); }
+.oa-scope .dq-lrow .sd-pay.paid { background: #e3f1ec; color: var(--go); }
+.oa-scope .dq-lrow .sd-pay.rto-high { background: #fbe9e7; color: var(--alert); text-transform: none; letter-spacing: 0; font-size: 11px; }
+.oa-scope .lr-who { flex: 0 1 220px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.oa-scope .lr-who b { font-weight: 700; }
+.oa-scope .lr-items { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oa-scope .lr-awb { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.oa-scope .lr-amt { flex: 0 0 72px; text-align: right; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.oa-scope .lr-due { flex: 0 0 176px; min-width: 0; display: flex; }
+.oa-scope .lr-due .sd-due { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oa-scope .lr-due .sd-due.wait { background: var(--line-2); color: var(--ink-2); }
+.oa-scope .lr-due .sd-due.late { background: #fbe9e7; color: var(--alert); }
+.oa-scope .dq-lrow .as-chip { flex: none; }
+.oa-scope .dq-lrow .dq-done { flex: none; margin-left: 0; min-height: 34px; min-width: 76px; padding: 4px 16px; border-radius: 9px; font-weight: 800; letter-spacing: .02em; }
+.oa-scope .dq-lrow .mm-btn { flex: none; width: 32px; height: 32px; }
+@media (max-width: 1180px) { .oa-scope .lr-items { display: none; } .oa-scope .lr-who { flex: 1 1 0; } .oa-scope .lr-id { flex-basis: 210px; } }
+@media (max-width: 860px) {
+  .oa-scope .dq-lrow { flex-wrap: wrap; row-gap: 6px; padding: 10px 12px; }
+  .oa-scope .lr-id { flex: 1 1 100%; }
+  .oa-scope .lr-who { flex: 1 1 100%; }
+  .oa-scope .lr-due { flex: 1 1 auto; }
+  .oa-scope .lr-amt { flex: 0 0 auto; text-align: left; }
+}

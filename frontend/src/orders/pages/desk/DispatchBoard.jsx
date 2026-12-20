@@ -114,13 +114,12 @@ function ListRow({ o, col, now, offset, canAct, busy, noDone, sel, onDone, onHol
   return (
     <div className={`dq-lrow ${late ? 'late' : ''}`} style={prov ? providerStyle(prov) : undefined}>
       {sel && <input type="checkbox" className="dq-pick" checked={sel.checked} onChange={sel.onToggle} aria-label={`Select ${o.orderName}`} />}
-      <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
-      <PayTag o={o} />
+      <span className="lr-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></span>
       <span className="lr-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</span>
       <span className="lr-items muted" title={it.full}>{it.main}{it.extra ? ` +${it.extra}` : ''}</span>
       {awb && <span className="lr-awb muted">AWB {awb}</span>}
       <span className="lr-amt">{inr(o.total)}</span>
-      <Due dueAt={o.dq.dueAt} now={now} offset={offset} />
+      <span className="lr-due"><Due dueAt={o.dq.dueAt} now={now} offset={offset} /></span>
       {assign && <AssigneeChip o={o} {...assign} />}
       {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : L('btnDone')}</button>}
       {canAct && <MoreMenu items={[{ key: 'hold', label: 'Hold', onClick: () => onHold(o) }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }, rf.item, col.key === 'manifest' && other && onSwitch && { key: 'sw', label: `Use ${providerLabel(other)}`, onClick: () => onSwitch(o) }]} />}
