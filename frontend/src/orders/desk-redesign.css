@@ -534,3 +534,27 @@
   .oa-scope .lr-due { flex: 1 1 auto; }
   .oa-scope .lr-amt { flex: 0 0 auto; text-align: left; }
 }
+
+
+/* =====================================================================================================================
+   Make clickable things look clickable
+   ===================================================================================================================== */
+/* sidebar items: hand cursor, a clear hover, the icon turns green, the label nudges, a pressed state, a keyboard ring */
+.oa-scope .side a:not(.rail-link), .oa-scope .rail-link { cursor: pointer; }
+.oa-scope .side a:not(.rail-link) { transition: background .12s, color .12s; }
+.oa-scope .side a:not(.rail-link) .nl, .oa-scope .side a:not(.rail-link) > span:first-of-type { transition: transform .12s; }
+.oa-scope .side a:not(.rail-link):hover { background: #e6eee9; color: var(--ink); }
+.oa-scope .side a:not(.rail-link):hover svg { color: var(--go); }
+.oa-scope .side a:not(.rail-link):hover .nl { transform: translateX(2px); }
+.oa-scope .side a:not(.rail-link):active { background: #d9e6df; }
+.oa-scope .side a:focus-visible, .oa-scope .rail-link:focus-visible, .oa-scope .oa-iconbtn:focus-visible { outline: 2px solid var(--go); outline-offset: 1px; }
+.oa-scope .rail-link:hover { background: #e6eee9; color: var(--go); }
+.oa-scope .rail-link:active { background: #d9e6df; }
+.oa-scope .oa-iconbtn:hover, .oa-scope .rail-toggle:hover { background: #e6eee9; border-color: #b9dccf; color: var(--go); }
+
+/* order numbers open the order: green with a dotted underline, solid on hover */
+.oa-scope .sd-card .qc-top .link, .oa-scope .qc-top .link, .oa-scope .dq-lrow .link, .oa-scope .sd-card.dispatch .sd-id .link {
+  color: var(--go); text-decoration: underline dotted; text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-color: rgba(31, 92, 74, .55);
+}
+.oa-scope .sd-card .qc-top .link:hover, .oa-scope .qc-top .link:hover, .oa-scope .dq-lrow .link:hover { color: var(--go-hover); text-decoration: underline solid; text-decoration-color: currentColor; }
+@media (prefers-reduced-motion: reduce) { .oa-scope .side a:not(.rail-link) .nl { transition: none; } }

@@ -287,6 +287,8 @@ function Shell({ user }) {
   const onDesk = pathname.startsWith(O + "/shopify-desk");
   const collapsed = !narrow && (pref ? pref === "rail" : onDesk);
   const setCollapsed = (c) => setSide(c ? "rail" : "full");
+  // Pressing any item in the open menu folds it to the icon rail, so the page gets the full width. The open button (top of the rail) brings it back.
+  const closeMenu = () => { if (!narrow) setCollapsed(true); };
 
   const allowed = pagesFor(user); // null = admin: everything
   const ok = (key) => !allowed || allowed.includes(key);
@@ -342,10 +344,11 @@ function Shell({ user }) {
                 {nav.map(([to, label, key, kind]) => (kind === "head" ? (
                   <div key={key} className="side-head" style={{ padding: "10px 10px 4px", fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-3)" }}>{label}</div>
                 ) : (
-                  key === "customers" ? <CustomerNames key={key} onPick={() => {}} /> : <React.Fragment key={key}><NavLink
+                  key === "customers" ? <CustomerNames key={key} onPick={closeMenu} /> : <React.Fragment key={key}><NavLink
                     to={to}
                     end={key === "overview"}
                     className={({ isActive }) => `${kind === "sub" ? "sub " : ""}${isActive || (key === "desk" && pathname.startsWith(O + "/shopify-desk")) ? "active" : ""}`}
+                    onClick={closeMenu}
                   >
                     <NavIcon k={key} /><span className="nl"><NavLabel text={label} /></span><Badge keyName={key} badges={badges} />
                   </NavLink>{BREAK_AFTER.has(key) && <span className="side-sep" />}</React.Fragment>
