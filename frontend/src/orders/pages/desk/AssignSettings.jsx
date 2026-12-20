@@ -96,20 +96,27 @@ export default function AssignSettings({ onDirty }) {
         <h3>2. Who handles each queue?</h3>
         <p className="cap">For each queue, choose how orders are given out and tap the people who work on it.</p>
         {GROUPS.map((g) => {
-          const pool = team.filter((p) => eligible(p, g.kind)); const mode = groupMode(g);
+          const pool = team.filter((p) => eligible(p, g.kind)); const multi = g.slots.length > 1;
           return (
-            <div key={g.title} className="asg-qrow">
-              <span className="qn"><b>{g.title}</b><small>{(MODES.find((m) => m[0] === mode) || [])[2] || 'Columns use different modes. Pick one to make them the same.'}</small></span>
-              <select className={`mode m-${mode || 'manual'}`} value={mode} onChange={(e) => setGroupMode(g, e.target.value)} aria-label={`${g.title}: assignment mode`}>
-                {!mode && <option value="" disabled>Mixed</option>}{MODES.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
-              </select>
-              <div className="asg-chips">
-                {pool.map((p) => <button type="button" key={p.id} className={`asg-chip ${inWholeGroup(g, p.id) ? 'on' : ''}`} aria-pressed={inWholeGroup(g, p.id)} onClick={() => toggleGroup(g, p.id)}>{inWholeGroup(g, p.id) ? '✓ ' : ''}{personLabel(p, team)}</button>)}
-              </div>
-              <span className="asg-qact">
-                <button type="button" className="asg-link" onClick={() => setGroupPeople(g, pool.map((p) => p.id))}>Everyone</button>
-                <button type="button" className="asg-link" onClick={() => setGroupPeople(g, [])}>Clear</button>
-              </span>
+            <div key={g.title} className="asg-group">
+              {multi && <h4 className="asg-gt">{g.title} <small>· each step is set separately</small></h4>}
+              {g.slots.map(([k, labelKey, plain]) => {
+                const sl = cfg.slots[k]; const label = multi ? (labelKey ? L(labelKey) : plain) : g.title;
+                return (
+                  <div key={k} className="asg-qrow">
+                    <span className="qn"><b>{label}</b><small>{(MODES.find((m) => m[0] === sl.mode) || [])[2]}</small></span>
+                    <select className={`mode m-${sl.mode}`} value={sl.mode} onChange={(e) => setSlot(k, { mode: e.target.value })} aria-label={`${label}: assignment mode`}>{MODES.map(([m, lb]) => <option key={m} value={m}>{lb}</option>)}</select>
+                    <div className="asg-chips">
+                      {sl.mode === 'off' ? <span className="muted">Everyone sees these orders.</span> : pool.map((p) => { const on = !!memberOf(k, p.id); return <button type="button" key={p.id} className={`asg-chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => toggle(k, p.id)}>{on ? '✓ ' : ''}{personLabel(p, team)}</button>; })}
+                    </div>
+                    <span className="asg-qact">
+                      <button type="button" className="asg-link" onClick={() => setSlot(k, { members: pool.map((p) => ({ id: p.id, weight: 1, on: true })) })}>Everyone</button>
+                      <button type="button" className="asg-link" onClick={() => setSlot(k, { members: [] })}>Clear</button>
+                      {multi && <button type="button" className="asg-link" onClick={() => copyTo(g, k)}>Copy to all steps</button>}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           );
         })}
