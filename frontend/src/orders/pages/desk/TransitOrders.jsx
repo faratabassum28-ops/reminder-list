@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { useToast } from '../../deskUi.jsx';
 import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import { ProviderBadge } from '../../providers.jsx';
+import { SkeletonRows } from './deskKit.jsx';
+import { Info } from './deskKit.jsx';
 import { Empty, OrderDrawer, fmtPhone, notifyDesk, useDebounced, usePager, useUrlSearch } from './shared.jsx';
 
 // Shipway groups -> the tag colours the Orders screen already uses
@@ -42,7 +45,7 @@ export default function TransitOrders() {
 
   return (
     <section>
-      <p className="sd-hint">Orders handed over to the courier. Click an order to see its details and photos. Their status comes from the service you chose at the Generate label step (Shipway or Shiprocket) and refreshes by itself every few minutes; press the button to fetch it right now.</p>
+      <div className="qbar"><span className="grow" /><Info label="About this page">Orders handed over to the courier. Click an order to see its details and photos. Their status comes from the service you chose at the Generate label step (Shipway or Shiprocket) and refreshes by itself every few minutes; press the button to fetch it right now.</Info></div>
       <div className="prov-filter" role="tablist" aria-label="Shipping service">
         {SERVICES.map(([key, label, ck]) => <button key={key} role="tab" aria-selected={provider === key} className={provider === key ? 'on' : ''} onClick={() => setProvider(key)}>{label}<b>{bp ? bp[ck] : '–'}</b></button>)}
       </div>
@@ -56,7 +59,8 @@ export default function TransitOrders() {
       </div>
       {data && !data.shipwayConfigured && ((data.byProvider || {}).shipway > 0) && <div className="banner">Shipway is not connected yet, so Shipway orders have no status. Add SHIPWAY_USERNAME and SHIPWAY_LICENSE_KEY on the server (see the README).</div>}
       {data && !data.shiprocketConfigured && (data.byProvider || {}).shiprocket > 0 && <div className="banner">Shiprocket is not connected yet, so Shiprocket orders have no status. Add SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD on the server.</div>}
-      <Loading error={error} loading={loading && !data}>
+      {loading && !data && !error && <SkeletonRows n={7} />}
+      <Loading error={error} loading={false}>
         {data && (items.length === 0
           ? <Empty title={q || group ? 'No orders match this' : 'No in-transit orders yet'}>{q || group ? 'Try another filter or search.' : 'When an order is handed over in the Dispatch queue it shows up here.'}</Empty>
           : (
@@ -64,13 +68,13 @@ export default function TransitOrders() {
               <div className="tablewrap"><table className="sd-table">
                 <thead><tr><th>Order</th><th>Customer</th><th>Service</th><th>AWB / courier</th><th>Handed over</th><th>Courier status</th><th>Status updated</th><th className="num">Days</th><th className="num">Collect</th></tr></thead>
                 <tbody>{items.map((o) => (
-                  <tr key={o.orderId} className="click" onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
+                  <tr key={o.orderId} className={`click ${o.shipway && /cancel/i.test(o.shipway.status || '') ? 'tr-problem' : ''}`} onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                     <td><b>{o.orderName}</b></td>
-                    <td>{o.name || '—'}<div className="muted">{[fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
+                    <td>{tidyName(o.name) || '—'}<div className="muted">{[fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
                     <td><ProviderBadge provider={o.provider} /></td>
                     <td>{o.awb || '—'}<div className="muted">{o.courier}</div></td>
                     <td>{fmtWhen(o.handedOverAt)}<div className="muted">{o.handedOverBy}</div></td>
-                    <td>{o.shipway ? <span className={`tag ${TAG[o.shipway.group] || ''}`}>{o.shipway.status}</span> : <span className="muted">Not fetched yet</span>}</td>
+                    <td>{o.shipway ? <span className={`tag ${TAG[o.shipway.group] || ''} ${/cancel/i.test(o.shipway.status || '') ? 'tag-bad' : ''}`}>{o.shipway.status}</span> : <span className="muted">Not fetched yet</span>}</td>
                     <td>{o.shipway ? fmtWhen(o.shipway.statusAt || o.shipway.checkedAt) : '—'}{o.shipway && o.shipway.checkedAt && <div className="muted">checked {fmtWhen(o.shipway.checkedAt)}</div>}</td>
                     <td className="num">{o.days == null ? '—' : o.days}</td>
                     <td className="num">{o.collect > 0 ? inr(o.collect) : 'Paid'}</td>

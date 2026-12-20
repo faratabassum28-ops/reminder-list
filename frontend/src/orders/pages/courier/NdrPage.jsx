@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { tidyName } from '../desk/deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';
@@ -6,7 +7,10 @@ import { fmtWhen, useAutoRefresh } from '../../flowUi.js';
 import { inr, int } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { DueChip, Empty, LabelsProvider, OrderDrawer, PayTag, fmtPhone, notifyDesk, useClock, useDebounced, useLabels } from '../desk/shared.jsx';
-import { ClosedList, CourierPage, History, NoteField, Stat } from './courierUi.jsx';
+import { ClosedList, History, NoteField } from './courierUi.jsx';
+import { Info, SkeletonRows } from '../desk/deskKit.jsx';
+import { PhoneIcon } from '../desk/shared.jsx';
+import { QueueBar } from '../desk/deskBars.jsx';
 
 const CHOICES = [
   ['wants', 'Customer still wants it', 'Adds the order to FU2. From FU1 it is due the next day. It stays open until Shipway shows Delivered or RTO.', 'good'],
@@ -43,10 +47,10 @@ function NdrSheet({ o, now, offset, onClose, onDone, show }) {
   }
   return (
     <Sheet title={`${fu(`FU${c.step}`)} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)} · courier said: <b>{(c.ndr && c.ndr.reason) || 'Undelivered'}</b></p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)} · courier said: <b>{(c.ndr && c.ndr.reason) || 'Undelivered'}</b></p>
       {o.phone && <a className="btn sd-call" href={`tel:${o.phone}`}><span aria-hidden="true">☎</span> {fmtPhone(o.phone)}</a>}
       <p className="sd-q">What did the customer say?</p>
-      <div className="sd-choices">
+      <div className="sd-choices us-grid">
         {CHOICES.map(([k, label, hint, tone]) => {
           const off = k === 'dnp' && notDue;
           return <button key={k} className={`sd-choice ${tone} ${choice === k ? 'picked' : ''}`} disabled={off} aria-pressed={choice === k} onClick={() => setChoice(k)}><b>{label}</b><span>{off ? `Opens ${fmtWhen(c.dueAt)}` : k === 'dnp' && c.step === 3 ? 'This was the last follow-up: the parcel goes back to origin.' : hint}</span></button>;
@@ -62,30 +66,35 @@ function NdrSheet({ o, now, offset, onClose, onDone, show }) {
 function NdrCard({ o, now, offset, canAct, onUpdate, onOpen }) {
   const c = o.case;
   const lastNote = [...(c.log || [])].reverse().find((e) => e.note);
+  const late = c.dueAt && new Date(c.dueAt).getTime() < now + offset - 2 * 3600e3;
+  const ready = c.dueAt && new Date(c.dueAt).getTime() <= now + offset;
+  const reason = (c.ndr && c.ndr.reason) || 'Undelivered';
+  const nowStatus = o.shipway && o.shipway.status && o.shipway.status !== reason ? o.shipway.status : null;
   return (
-    <article className={`sd-card ndr fu${c.step}`} aria-label={`${o.orderName}, NDR`}>
-      <header>
-        <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></div>
+    <article className={`sd-card qc ndr fu${c.step} ${late ? 'late' : ready ? 'ready' : ''} tone-${late ? 'late' : ready ? 'due' : 'ok'}`} aria-label={`${o.orderName}, NDR`}>
+      <header className="qc-top">
+        <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
+        <span className="qc-amt">{inr(o.collect != null ? o.collect : o.total)}</span>
+        <PayTag o={o} risk={false} />
+        <span className="grow" />
         <DueChip o={{ dueAt: c.dueAt, stage: 'confirm' }} now={now} offset={offset} />
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
-      <div className="sd-line"><span className="sd-amt">{inr(o.collect != null ? o.collect : o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
-      <div className="cs-reason" title="Latest status from Shipway">{(c.ndr && c.ndr.reason) || 'Undelivered'}</div>
-      {o.shipway && o.shipway.status && o.shipway.status !== (c.ndr && c.ndr.reason) && <div className="cs-reason" title="Shipway status right now">Shipway now: <b>{o.shipway.status}</b></div>}
-      {c.wants && <div className="cs-reason" title={`${c.wants.by}${c.wants.note ? `: ${c.wants.note}` : ''}`}>✓ Customer still wants it{c.wants.count > 1 ? ` (${c.wants.count}×)` : ''}</div>}
-      <div className="sd-foot"><span>{c.courier || '—'}{c.awb ? ` · AWB ${c.awb}` : ''}</span></div>
-      {lastNote && <p className="sd-note">“{lastNote.note}” <small className="muted">· {lastNote.by}</small></p>}
-      <div className="sd-actions">
-        {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`Call ${fmtPhone(o.phone)}`}><span aria-hidden="true">☎</span> {fmtPhone(o.phone)}</a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
-        {canAct && <button className="btn sd-update" onClick={() => onUpdate(o)}>Update status</button>}
+      <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="qc-city">{o.city}</span> : null}</div>
+      <div className="qc-item" title={o.items}>{o.items || 'Items not loaded'}</div>
+      <div className="ndr-courier" title={`Latest status from the courier${c.awb ? `. AWB ${c.awb}` : ''}`}><span className="ndr-reason">{reason}</span>{nowStatus ? <span className="ndr-now"> → now {nowStatus}</span> : null}<small>{c.courier || '—'}{c.awb ? ` · ${c.awb}` : ''}</small></div>
+      {c.wants && <div className="qc-last" title={`${c.wants.by}${c.wants.note ? `: ${c.wants.note}` : ''}`}>✓ Customer still wants it{c.wants.count > 1 ? ` (${c.wants.count}×)` : ''}</div>}
+      {lastNote && <div className="qc-last" title={lastNote.note}>“{lastNote.note}” · {lastNote.by}</div>}
+      <div className="qc-actions">
+        {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`Call ${fmtPhone(o.phone)}`}><PhoneIcon /> Call<span className="qc-num">{fmtPhone(o.phone).replace(/^\+91\s/, '')}</span></a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
+        {canAct && <button className="btn ghost sd-update" onClick={() => onUpdate(o)}>Update status</button>}
       </div>
     </article>
   );
 }
 
-export default function NdrPage() { return <LabelsProvider><NdrInner /></LabelsProvider>; }
+export default function NdrPage({ embedded = false }) { return <LabelsProvider><NdrInner embedded={embedded} /></LabelsProvider>; }
 
-function NdrInner() {
+function NdrInner({ embedded }) {
   const { user } = useStaff();
   const { fu } = useLabels();
   const actor = can(user, 'confirmation') || can(user, 'packing'); // every team member works NDR
@@ -100,15 +109,18 @@ function NdrInner() {
   const when = (i) => (!hours ? '' : i === 0 ? (hours[0] === 0 ? 'Due as soon as the courier reports it' : `Due ${hours[0]} h after the courier reports it`) : `Due ${hours[i]} h after a no-answer`);
   const hint = ['Ask the customer: do you still want this order?', 'Try again, same question.', 'Last try. A no-answer here sends the parcel back to origin.'];
   const names = useMemo(() => ['FU1', 'FU2', 'FU3'], []);
+  const Wrap = embedded ? 'section' : 'div';
+  const overdue = data ? (data.overdue != null ? data.overdue : Object.values(data.columns || {}).flat().filter((o) => o.case && o.case.dueAt && new Date(o.case.dueAt).getTime() < now + offset - 2 * 3600e3).length) : 0;
   return (
-    <CourierPage title="Non-Delivery Report (NDR)" sub="Parcels the courier could not deliver, taken from Shipway. Call the customer in three follow-ups. If they still want it, the order goes to FU2 (next day when marked in FU1). If they do not pick up in FU1, a WhatsApp message is prepared. Follow-ups never fall due after 7 PM: they open at 9 AM the next day. A case closes only when Shipway shows Delivered or RTO.">
-      <div className="sd-stats">
-        <Stat label="Open NDRs" value={data ? int(data.counts.open) : '–'} tone="warn" />
-        <Stat label="Calls due now" value={data ? int(data.counts.due) : '–'} tone={data && data.counts.due ? 'bad' : ''} />
-        <Stat label="Closed" value={data ? int(data.counts.resolved) : '–'} tone="good" />
-      </div>
-      <div className="filters"><input type="search" placeholder="Search order number, name, phone or AWB" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" /><span className="grow" /><span className="muted">{data ? `${data.shown} open` : ''}</span></div>
-      <Loading error={error} loading={loading && !data}>
+    <Wrap className={embedded ? undefined : 'sd'}>
+      {!embedded && <h1 className="sr-only">Non-Delivery Report (NDR)</h1>}
+      <QueueBar
+        stats={data ? [[int(data.counts.open), 'open NDRs'], [int(data.counts.due), 'due now', data.counts.due ? 'warn' : ''], [int(overdue), 'overdue', overdue ? 'bad' : ''], [int(data.counts.resolved), 'closed']] : []}
+        q={q} setQ={setQ}
+        info={<span>Parcels the courier could not deliver, taken from Shipway. Call the customer in three follow-ups. If they still want it, the order goes to {fu('FU2')} (next day when marked in {fu('FU1')}). If they do not pick up in {fu('FU1')}, a WhatsApp message is prepared. Follow-ups never fall due after 7 PM: they open at 9 AM the next day. A case closes only when Shipway shows Delivered or RTO.</span>}
+      />
+      {loading && !data && !error && <SkeletonRows cards n={6} />}
+      <Loading error={error} loading={false}>
         {data && (
           <>
             <div className="dq-board">
@@ -116,9 +128,9 @@ function NdrInner() {
                 const items = data.columns[i + 1] || [];
                 return (
                   <div key={canon} className={`dq-col fu${i + 1}`}>
-                    <div className="dq-colhead">
-                      <div className="dq-title"><h2>{fu(canon)}</h2><span className="sd-count">{items.length}</span></div>
-                      <span className="dq-when">{when(i)}</span><small>{hint[i]}</small>
+                    <div className="dq-colhead ch">
+                      <h2>{fu(canon)}</h2><span className={`sd-count ${items.length ? 'hot' : ''}`}>{items.length}</span>
+                      <Info label={`About ${fu(canon)}`}><span><b>When:</b> {when(i)}</span><span><b>What to do:</b> {hint[i]}</span></Info>
                     </div>
                     <div className="dq-cards">
                       {items.length === 0 ? <Empty title="Nothing here">{q ? 'No orders match this.' : i === 0 ? 'When Shipway reports a parcel as undelivered, it appears here by itself.' : 'Cards arrive here after a no-answer in the column before.'}</Empty>
@@ -135,6 +147,6 @@ function NdrInner() {
       {sheet && <NdrSheet o={sheet} now={now} offset={offset} show={show} onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />}
       {open && <OrderDrawer orderId={open} onClose={() => setOpen(null)} />}
       {toast}
-    </CourierPage>
+    </Wrap>
   );
 }

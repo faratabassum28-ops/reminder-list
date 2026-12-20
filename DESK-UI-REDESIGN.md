@@ -22,3 +22,12 @@ DeskSettings.jsx, AssignSettings.jsx
 - Duplicate "Nitin Sachdeva": the team list has no email, so the end of the login id is shown. Real email needs `email` added in deskService.team().
 - Cancelled "Unknown" under Items: not fixed. Rows show Shopify itemsSummary; needs a look at real rows.
 - Dispatch steps 3 and 4 keep their date filter inside each service block; only step 2 was moved onto the service row.
+
+## V2 (brief "Shopify Desk UI brief V2 for Fara", 20 Dec) - display only
+Backend untouched. No endpoint, payload, queue rule or saved setting changed.
+Done: team grid Split row fixed (a global `.split` style was turning the table row into a stacked grid; Split is now a grey line under Open orders), narrower grid columns, sticky Person+Present, Show everyone beside the heading, explanation in ⓘ, key line, Saved bar;
+courier-cancelled warning back in Dispatch step 2 List view (red badge, counted in Problem); red rows in In-transit; List/Cards toggle readable; Cards view uses the ⋯ menu;
+NDR in the compact card layout + desk tab (reads existing /desk/cases/counts); assignee pill; Update status 2-column tiles with phone + keys 1-6; order panel customer line, History filter/grouping/legend, live refresh, dispatch steps;
+Settings: dispatch timing table, cancel reasons as chips, WhatsApp template + preview side by side, "Partial payments" heading, names search + collapsible groups, Copy webhook;
+one chip style (no all-caps), "Due now" wording, grey totals, "Moved here", age chips, collapsed empty columns, On hold Call button, "—" for Unknown items, tidy names ending in ".", skeleton rows, Desk settings label.
+Not done (needs a look at real data / larger rework): courier status shortened to the fixed 8 names, the "Days = 0" check, narrowing the When column, sidebar hover counts, hover count on collapsed icons.

@@ -119,7 +119,7 @@ function BadgeInner({ keyName, badges }) {
     if (keyName === "desk") {
       const open = (sh.confirm ? sh.confirm.total : 0) + (sh.pending ? sh.pending.total : 0) + (sh.dispatch || 0);
       const hot = (sh.confirm ? sh.confirm.due : 0) + (sh.pending ? sh.pending.due : 0) + (sh.dispatchSteps ? sh.dispatchSteps.overdue : 0);
-      return open > 0 ? <span className={`nav-badge ${hot > 0 ? "bad" : ""}`} title={hot > 0 ? `${hot} due now` : `${open} open`}>{hot > 0 ? hot : open}</span> : null;
+      return open > 0 ? <span className={`nav-badge ${hot > 0 ? "bad" : ""}`} title={hot > 0 ? `${hot} due now across all queues` : `${open} open across all queues`}>{hot > 0 ? hot : open}</span> : null;
     }
     const pill = (open, hot, hotTitle) => (open > 0 ? <span className={`nav-badge ${hot > 0 ? "bad" : ""}`} title={hot > 0 ? `${hot} ${hotTitle}` : `${open} open`}>{hot > 0 ? hot : open}</span> : null);
     if (keyName === "deskConfirm" && sh.confirm) return pill(sh.confirm.total, sh.confirm.due, "calls due now");

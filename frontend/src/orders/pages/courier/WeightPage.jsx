@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from '../desk/deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';

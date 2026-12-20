@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { stamp24 } from "../../../utils/time24.js";
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useApi } from '../../api.js';
@@ -26,9 +27,9 @@ import { scoped } from '../../brand.js';
 // The four steps of the Dispatch queue, in the order the team works an order. The page shows ONE step at a time.
 // `hint` is what to do on this step. It sits behind the little "i" next to the step title, so it takes no room on the page.
 const COLS = [
-  { key: 'slip', label: 'stepSlip', num: 1, sub: 'Print the slip, choose the service', hint: (L) => `Print the slip and stick it on the box. Then press ${L('btnDone')} and choose which service ships this order (${PROVIDERS.map(providerLabel).join(' or ')}). The AWB is fetched from that service. If it has none yet, you type the AWB and courier for this order.` },
+  { key: 'slip', label: 'stepSlip', num: 1, sub: 'Print the slip, choose the service', hint: (L) => `Print the slip and stick it on the box. Then press ${doneLabel('slip', L)} and choose which service ships this order (${PROVIDERS.map(providerLabel).join(' or ')}). The AWB is fetched from that service. If it has none yet, you type the AWB and courier for this order.` },
   { key: 'manifest', label: 'stepManifest', num: 2, sub: 'One manifest per courier', hint: (L, pl) => (pl === 'Shiprocket' ? `Shiprocket orders: create the manifest inside Shiprocket. This page reads it from Shiprocket by itself (or press Fetch from Shiprocket) and the order moves on to ${L('stepPacked')}. Nothing is created here.` : `Every order here needs an AWB and a courier name. Fetch the AWB from ${pl || 'the service'} or type it by hand. Then press Schedule pickup / Manifest, choose the courier and tick the orders. They move on to ${L('stepPacked')}.`) },
-  { key: 'packed', label: 'stepPacked', num: 3, sub: 'Pack the box, press DONE', hint: (L, pl) => `${pl === 'Shiprocket' ? 'Press Fetch manifest to read the manifests from Shiprocket. ' : ''}Orders are grouped by manifest. Pack every box of a manifest, then press ${L('btnDone')} once on that manifest, or tick several manifests (filter by date or delivery partner first) and pack them together. Any number of orders can be packed. No photo is needed.` },
+  { key: 'packed', label: 'stepPacked', num: 3, sub: 'Pack the box, then mark it packed', hint: (L, pl) => `${pl === 'Shiprocket' ? 'Press Fetch manifest to read the manifests from Shiprocket. ' : ''}Orders are grouped by manifest. Pack every box of a manifest, then press ${L('btnDone')} once on that manifest, or tick several manifests (filter by date or delivery partner first) and pack them together. Any number of orders can be packed. No photo is needed.` },
   { key: 'handover', label: 'stepHandover', num: 4, sub: 'Hand the manifest to the courier', hint: () => 'Each card is one manifest. Filter by date or delivery partner, tick the manifests the courier is taking, press Handover selected and upload one or more images of the manifest(s). Every order on them is handed over together.' },
 ];
 const hm = (t) => { const [h, m] = t.split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
@@ -50,12 +51,16 @@ const agoLabel = (at) => {
 };
 
 // The AWB of an order. Typed by the team, or fetched from the order's own service (saved on the order), else what the service last showed.
+// "DONE" in capitals says nothing about what is being done: name the action instead (a custom name set in Settings is kept).
+const doneLabel = (key, L) => { const v = String(L('btnDone') || '').trim(); if (v && v.toLowerCase() !== 'done') return v; return ({ slip: 'Label done', manifest: 'Manifest done', packed: 'Mark packed', handover: 'Mark handed over' })[key] || 'Done'; };
 const awbOf = (o) => (o.dq.awb && o.dq.awb.awb) || o.dq.suggestedAwb || (o.dq.shipCheck && o.dq.shipCheck.state === 'awb_ready' && o.dq.shipCheck.awb) || (o.dq.packed && o.dq.packed.awb) || '';
 const awbCourierOf = (o) => (o.dq.awb && o.dq.awb.awb ? o.dq.awb.courier : '') || o.dq.suggestedCourier || (o.dq.shipCheck && o.dq.shipCheck.state === 'awb_ready' && o.dq.shipCheck.courier) || (o.dq.packed && o.dq.packed.courier) || '';
 const otherService = (p) => (PROVIDERS.length === 2 ? PROVIDERS.find((x) => x !== p) : null); // "switch" only makes sense with exactly two services
 
 // Three plain groups, so nobody has to learn six statuses: AWB is here / AWB is not here yet / something is wrong.
+const courierCancelled = (o) => { const c = o.dq && o.dq.shipCheck; return !!c && (c.state === 'cancelled' || /cancel/i.test(c.status || '')); };
 const awbGroup = (o) => {
+  if (courierCancelled(o)) return 'problem'; // a cancelled shipment is a problem even when it already has an AWB
   if (awbOf(o)) return 'ready';
   const c = o.dq.shipCheck;
   return c && (c.state === 'cancelled' || c.state === 'not_found') ? 'problem' : 'noawb';
@@ -112,17 +117,18 @@ function ListRow({ o, col, now, offset, canAct, busy, noDone, sel, onDone, onHol
   const other = otherService(prov || 'shipway');
   const awb = awbOf(o);
   return (
-    <div className={`dq-lrow ${late ? 'late' : ''}`} style={prov ? providerStyle(prov) : undefined}>
+    <div className={`dq-lrow ${late ? 'late' : ''} ${courierCancelled(o) ? 'problem' : ''}`} style={prov ? providerStyle(prov) : undefined}>
       {sel && <input type="checkbox" className="dq-pick" checked={sel.checked} onChange={sel.onToggle} aria-label={`Select ${o.orderName}`} />}
       <span className="lr-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} /></span>
-      <span className="lr-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</span>
+      <span className="lr-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</span>
       <span className="lr-items muted" title={it.full}>{it.main}{it.extra ? ` +${it.extra}` : ''}</span>
       {awb && <span className="lr-awb muted">AWB {awb}</span>}
+      {courierCancelled(o) && <span className="lr-warn" role="alert" title={`${providerLabel(prov || 'shipway')} shows ${o.dq.shipCheck.status || 'Cancelled'}. This order may have been cancelled there. Check it before packing.`}>{providerLabel(prov || 'shipway')} shows {o.dq.shipCheck.status || 'Cancelled'}</span>}
       <span className="lr-amt">{inr(o.total)}</span>
       <span className="lr-due"><Due dueAt={o.dq.dueAt} now={now} offset={offset} /></span>
       {assign && <AssigneeChip o={o} {...assign} />}
-      {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : L('btnDone')}</button>}
-      {canAct && <MoreMenu items={[{ key: 'hold', label: 'Hold', onClick: () => onHold(o) }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }, rf.item, col.key === 'manifest' && other && onSwitch && { key: 'sw', label: `Use ${providerLabel(other)}`, onClick: () => onSwitch(o) }]} />}
+      {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : doneLabel(col.key, L)}</button>}
+      {canAct && <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, { key: 'hold', label: 'Hold', onClick: () => onHold(o) }, rf.item, col.key === 'manifest' && other && onSwitch && { key: 'sw', label: `Use ${providerLabel(other)}`, onClick: () => onSwitch(o) }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }]} />}
       {rf.sheet}
     </div>
   );
@@ -130,6 +136,7 @@ function ListRow({ o, col, now, offset, canAct, busy, noDone, sel, onDone, onHol
 
 function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel, onDone, onHold, onCancel, onSwitch, onFetch, onType, onOpen, assign }) {
   const { L } = useLabels();
+  const rf = useRefund(o, canAct);
   const late = o.dq.dueAt && new Date(o.dq.dueAt).getTime() < now + offset;
   const manifestCol = col.key === 'manifest'; const packedCol = col.key === 'packed'; const handoverCol = col.key === 'handover';
   const awb = awbOf(o); const courier = awbCourierOf(o);
@@ -147,7 +154,7 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
         </div>
         <Due dueAt={o.dq.dueAt} now={now} offset={offset} />
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
+      <div className="sd-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
       <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
       {col.key === 'slip' && o.dq.stepAt && <div className="sd-foot"><span title="When this order reached Generate label">🕒 Came <b>{fmtWhen(o.dq.stepAt)}</b></span></div>}
       {manifestCol && (awb
@@ -163,17 +170,16 @@ function Card({ o, col, title, now, offset, canAct, busy, fetching, noDone, sel,
       {(assign || (canAct && !noDone)) && (
         <div className="dq-row">
           {assign && <AssigneeRow o={o} {...assign} />}
-          {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : L('btnDone')}</button>}
+          {canAct && !noDone && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(o, col.key)}>{busy ? 'Saving…' : doneLabel(col.key, L)}</button>}
         </div>
       )}
       {canAct && (
-        <div className="dq-row dq-actions">
-          <button className="btn ghost dq-hold" disabled={busy} onClick={() => onHold(o)} title="Put this order on hold">⏸ Hold</button>
-          <button className="btn ghost dq-cancel" disabled={busy} onClick={() => onCancel(o)} title="Cancel this order">Cancel order</button>
-          <RefundButton o={o} canAct={canAct} />
-          {manifestCol && other && onSwitch && <button className="btn ghost dq-use" disabled={busy} onClick={() => onSwitch(o)} title="Booked with the other service? Move this order to it.">⇄ Use {providerLabel(other)}</button>}
+        <div className="dq-row dq-actions dq-actions-menu">
+          <span className="grow" />
+          <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, { key: 'hold', label: 'Hold', onClick: () => onHold(o) }, rf.item, manifestCol && other && onSwitch && { key: 'sw', label: `Use ${providerLabel(other)}`, onClick: () => onSwitch(o) }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }]} />
         </div>
       )}
+      {rf.sheet}
     </article>
   );
 }
@@ -189,7 +195,7 @@ function HeldCard({ o, now, offset, canAct, busy, onResume, onCancel, onOpen }) 
         <div className="sd-id"><button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button><PayTag o={o} />{o.partial && <span className="sd-pay part">{L('payPartial')}</span>}{o.replacementOf && <span className="sd-pay part" title={`Balance order of ${o.replacesName}`}>Partial -C</span>}<ProviderBadge provider={o.dq.provider} /></div>
         <span className="sd-due wait" title={`On hold since ${fmtWhen(h.at)}`}>On hold {duration(Math.max(0, ms))}</span>
       </header>
-      <div className="sd-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
+      <div className="sd-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}</div>
       <div className="sd-line"><span className="sd-amt">{inr(o.total)}</span><span className="sd-items" title={o.items}>{o.items || 'Items not loaded'}</span></div>
       <div className="dq-note"><b>Note</b> “{h.note}”<span className="muted"> · {h.byName}, {fmtWhen(h.at)} · was at {L(STEP_KEYS[h.step] || 'stepSlip')}</span></div>
       {canAct && (
@@ -213,7 +219,7 @@ function HoldSheet({ order: o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`Put on hold · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)}. The order stays at its step but moves to “On hold”, and its deadline stops until someone resumes it.</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)}. The order stays at its step but moves to “On hold”, and its deadline stops until someone resumes it.</p>
       <label className="sheet-label" htmlFor="hold-note">Why is it on hold? (required)</label>
       <textarea id="hold-note" className="sd-text" rows={3} maxLength={300} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: customer asked to change the address; item out of stock" />
       <button className="btn big good" disabled={busy || note.trim().length < 3} onClick={submit}>{busy ? 'Saving…' : note.trim().length < 3 ? 'Write a note to put on hold' : 'Put on hold'}</button>
@@ -250,7 +256,7 @@ export function CancelSheet({ order: o, reasons, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`Cancel order · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)}. The order leaves the dispatch queue and goes to Cancelled.{o.partial ? ` ${inr(o.partial.amount)} was already received: a refund will show as due.` : ''}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)}. The order leaves the dispatch queue and goes to Cancelled.{o.partial ? ` ${inr(o.partial.amount)} was already received: a refund will show as due.` : ''}</p>
       <p className="sd-q">Why is {o.orderName} being cancelled?</p>
       <div className="reasons" role="radiogroup" aria-label="Cancellation reason">
         {reasons.map((r) => <button key={r} role="radio" aria-checked={pick === r} className={`reason-opt ${pick === r ? 'on' : ''}`} onClick={() => setPick(r)}>{r}</button>)}
@@ -334,7 +340,7 @@ function ProviderSheet({ order: o, show, onClose, onDone, onGoNext }) {
   }
   return (
     <Sheet title={`${L('stepSlip')} done · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)}</p>
       <p className="sd-q">Which service is shipping this order? <Info>Press one. The AWB is fetched from that service straight away (Shiprocket assigns a courier if the order has none). If there is still none you will be asked to type it, and the order stays here until you do. Your choice shows on the card from here on and decides where the manifest is made.</Info></p>
       <div className="prov-pick" role="group" aria-label="Shipping service">
         {PROVIDERS.map((p) => (
@@ -394,7 +400,7 @@ function BulkSlipSheet({ orders, onClose, onDone, onGoNext }) {
   }
   return (
     <Sheet title={`${L('stepSlip')} done · ${orders.length} orders`} onClose={onClose}>
-      <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>{o.name || 'No name'} · {inr(o.total)}</span></li>)}</ul>
+      <ul className="dq-list">{orders.map((o) => <li key={o.orderId}><b>{o.orderName}</b><span>{tidyName(o.name) || 'No name'} · {inr(o.total)}</span></li>)}</ul>
       <p className="sd-q">Which service is shipping these {orders.length} orders? <Info>One choice for all of them. The AWB is fetched from that service for each order; for Shiprocket, an order with no AWB gets a courier assigned. An order that still has no AWB stays at the Generate label step with the reason shown.</Info></p>
       <div className="prov-pick" role="group" aria-label="Shipping service">
         {PROVIDERS.map((p) => (
@@ -418,7 +424,7 @@ function SelectBar({ total, count, onAll, onClear, actionLabel, onAction, hint }
       <span className="grow" style={{ flex: 1 }} />
       {hint && !count && <small className="muted">{hint}</small>}
       {count > 0 && <button className="btn ghost" onClick={onClear}>Clear</button>}
-      <button className="btn good" disabled={!count} onClick={onAction}>{count ? `${actionLabel} (${count})` : actionLabel}</button>
+      <button className="btn good" disabled={!count} title={count ? undefined : 'Tick orders first'} onClick={onAction}>{count ? `${actionLabel} (${count})` : actionLabel}</button>
     </div>
   );
 }
@@ -434,7 +440,7 @@ function AwbSheet({ order: o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`AWB · ${o.orderName} · ${pl}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)} <Info label="Why type it?">Use this when {pl} has no AWB for the order. The AWB and the courier name are needed to create the manifest.</Info></p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)} <Info label="Why type it?">Use this when {pl} has no AWB for the order. The AWB and the courier name are needed to create the manifest.</Info></p>
       <AwbForm order={o} pl={pl} initial={{ awb: awbOf(o), courier: awbCourierOf(o) }} busy={busy} onSave={save} />
     </Sheet>
   );
@@ -455,7 +461,7 @@ function PackedSheet({ order: o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`${L('stepPacked')} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)} · <ProviderBadge provider={o.dq.provider || 'shipway'} /></p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)} · <ProviderBadge provider={o.dq.provider || 'shipway'} /></p>
       <div className="awb-box">
         <div><span>AWB number</span><b>{awbOf(o) || '—'}</b></div>
         <div><span>Courier</span><b>{awbCourierOf(o) || '—'}</b></div>
@@ -537,7 +543,7 @@ function PackGroup({ g, orders, canAct, busy, onDone, onOpen, forceOpen = false,
         {g.url
           ? <a className="btn ghost dq-dl" href={g.url} target="_blank" rel="noreferrer" download={`manifest-${g.manifestId}.pdf`} title="Download the manifest PDF">⬇ Download manifest</a>
           : <button type="button" className="btn ghost dq-dl" onClick={() => downloadManifestSheet(g, orders)} title={`${providerLabel(g.provider)} did not give a manifest PDF, so this saves a sheet with the manifest number and all ${n} ${n === 1 ? 'order' : 'orders'} and AWBs`}>⬇ Download manifest</button>}
-        {canAct && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(g, orders)}>{busy ? 'Saving…' : `${L('btnDone')} · pack ${n === 1 ? '1 order' : `all ${n} orders`}`}</button>}
+        {canAct && <button className="btn good dq-done" disabled={busy} onClick={() => onDone(g, orders)}>{busy ? 'Saving…' : `${doneLabel('packed', L)} (${n})`}</button>}
       </div>
     </article>
   );
@@ -635,7 +641,7 @@ function ManifestSheet({ provider, couriers, names, preset, show, onClose, onDon
     return (
       <Sheet title={res.manifestId ? `Manifest ${res.manifestId} created` : 'No manifest created'} onClose={onDone}>
         {res.manifestId
-          ? <p>{res.created.length} {res.created.length === 1 ? 'order is' : 'orders are'} on {pl} manifest <b>{res.manifestId}</b> ({res.courier}). They are now in Order packed. Pack each box and press DONE. After that, hand over this manifest.{res.manifestUrl && <> <a href={res.manifestUrl} target="_blank" rel="noreferrer">Open the manifest PDF</a></>}</p>
+          ? <p>{res.created.length} {res.created.length === 1 ? 'order is' : 'orders are'} on {pl} manifest <b>{res.manifestId}</b> ({res.courier}). They are now in Order packed. Pack each box and press Mark packed. After that, hand over this manifest.{res.manifestUrl && <> <a href={res.manifestUrl} target="_blank" rel="noreferrer">Open the manifest PDF</a></>}</p>
           : res.noId
             ? <div className="banner warn"><b>{pl} said: “{res.shipwayMessage}”</b> but it did not send a manifest ID the app can read, so no order was grouped. The manifest may now exist in {pl}, so do not press Schedule pickup / Manifest again for these orders. Send the details below to support.</div>
             : <div className="banner">{pl} did not create a manifest, so no order was grouped.</div>}

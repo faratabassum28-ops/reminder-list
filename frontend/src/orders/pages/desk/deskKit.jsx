@@ -48,6 +48,9 @@ export function MoreMenu({ items, label = 'More actions', className = '' }) {
 }
 
 // ---------------------------------------------------------------- people
+// "BIJAY ." -> "BIJAY": a stray full stop at the end of a name is data noise.
+export const tidyName = (n) => String(n == null ? '' : n).replace(/[\s.]+$/, '').trim();
+export const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 export const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
 // Two people with the same name (an old and a new login) get a short tag so the dropdown can tell them apart.
@@ -87,6 +90,7 @@ export function AssigneeChip({ o, mode, isAdmin, me, people, onAssign }) {
     return (
       <label className={`as-chip ${o.assignee ? (o.assignee.auto ? 'auto' : 'manual') : 'none'}`} title={title}>
         <Avatar name={o.assignee ? o.assignee.name : ''} none={!o.assignee} mine={false} title={title} />
+        <span className="as-name">{o.assignee ? firstName(o.assignee.name) : 'Assign'}</span>
         <span className="as-caret" aria-hidden="true">▾</span>
         <select value={o.assignee ? o.assignee.id : ''} onChange={(e) => onAssign(o.orderId, e.target.value)} aria-label={`Assigned to, order ${o.orderName}`}>
           <option value="">{o.assignee ? 'Unassign' : 'Assign to…'}</option>
@@ -96,7 +100,7 @@ export function AssigneeChip({ o, mode, isAdmin, me, people, onAssign }) {
       </label>
     );
   }
-  if (o.assignee) return <span className="as-chip static"><Avatar name={o.assignee.name} mine={mine} title={mine ? 'Yours' : o.assignee.name} /></span>;
+  if (o.assignee) return <span className="as-chip static"><Avatar name={o.assignee.name} mine={mine} title={mine ? 'Yours' : o.assignee.name} /><span className="as-name">{mine ? 'You' : firstName(o.assignee.name)}</span></span>;
   return <button type="button" className="as-chip take" title="Take this order" onClick={() => onAssign(o.orderId, 'me')}><Avatar none title="Take this order" /><span className="as-take">Take</span></button>;
 }
 
@@ -141,3 +145,12 @@ export function Info({ children, label = 'More information', align }) {
   );
 }
 
+
+// Grey placeholder rows while a page loads (instead of a bare "Loading…" with dashes in every chip).
+export function SkeletonRows({ n = 5, cards = false }) {
+  return (
+    <div className={cards ? 'sk-cards' : 'sk-rows'} aria-busy="true" aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => <div key={i} className="sk-block"><i /><i /><i /></div>)}
+    </div>
+  );
+}

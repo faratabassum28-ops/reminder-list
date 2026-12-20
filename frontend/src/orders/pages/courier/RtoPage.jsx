@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from '../desk/deskKit.jsx';
 import { useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { useToast } from '../../deskUi.jsx';
@@ -72,7 +73,7 @@ export default function RtoPage() {
                   return (
                     <tr key={o.orderId} className="click" onClick={() => setOpen(o.orderId)}>
                       <td><b>{o.orderName}</b></td>
-                      <td>{o.name || '—'}<div className="muted">{[fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
+                      <td>{tidyName(o.name) || '—'}<div className="muted">{[fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
                       <td>{o.awb || '—'}<div className="muted">{o.courier}</div></td>
                       <td><span className={`cs-tag ${tone}`}>{label}</span><div className="muted">{o.shipStatus}</div></td>
                       <td>{o.since ? fmtWhen(o.since) : '—'}<div className="muted">{o.days == null ? '' : o.days === 0 ? 'today' : `${o.days} day${o.days === 1 ? '' : 's'} ago`}</div></td>

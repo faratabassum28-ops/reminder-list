@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useStaff } from '../../staff.jsx';
@@ -79,7 +80,7 @@ export default function DeskSearch() {
           {res && res.rows.map((o, i) => (
             <button type="button" key={o.orderId} role="option" aria-selected={i === active} className={`sd-search-row ${i === active ? 'on' : ''}`} onMouseEnter={() => setActive(i)} onClick={() => pick(o)}>
               <span className="sr-main"><b>{o.orderName}</b> <span className="muted">{fmtD(o.createdAt)}</span></span>
-              <span className="sr-cust">{o.name || '—'}{o.phone ? <span className="muted"> · {fmtPhone(o.phone)}</span> : null}</span>
+              <span className="sr-cust">{tidyName(o.name) || '—'}{o.phone ? <span className="muted"> · {fmtPhone(o.phone)}</span> : null}</span>
               <span className="sr-end"><span className="sr-amt">{inr(o.total)}</span><StageTag stage={o.stage}>{o.status}</StageTag></span>
             </button>
           ))}

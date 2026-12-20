@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api, useApi } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
-import { DEFAULT_TEMPLATE_PREVIEW, notifyDesk, useLabels } from './shared.jsx';
+import { CopyButton, DEFAULT_TEMPLATE_PREVIEW, notifyDesk, useLabels } from './shared.jsx';
+import { Info } from './deskKit.jsx';
 import AssignSettings from './AssignSettings.jsx';
 
 // Orders from before the start date that nobody has worked on: shown with a count and one button to clear them.
@@ -27,10 +28,11 @@ function StaleQueue() {
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']; // 0 = Monday, as the server numbers them
 const hm = (t) => { const [h, m] = String(t || '12:00').split(':').map(Number); return `${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`; };
+const doneWord = (k, L) => { const v = String(L('btnDone') || '').trim(); return v && v.toLowerCase() !== 'done' ? v : ({ handover: 'Mark handed over' })[k] || 'Done'; };
 const DQ_STAGES = [
-  ['slip', 'stepSlip', 'An order enters this step the moment it is confirmed. Press DONE after the slip is printed and stuck on the box, then choose Shipway or Shiprocket. The AWB is fetched; if the service has none, the person types it.', false],
+  ['slip', 'stepSlip', 'An order enters this step the moment it is confirmed. Press Label done after the slip is printed and stuck on the box, then choose Shipway or Shiprocket. The AWB is fetched; if the service has none, the person types it.', false],
   ['manifest', 'stepManifest', 'Counted from when the Generate label step was marked done. The team creates one manifest per courier for the orders that have an AWB.', false],
-  ['packed', 'stepPacked', 'Counted from when the order was put on a manifest. DONE is one tap: the AWB and manifest are already known. No photo needed.', false],
+  ['packed', 'stepPacked', 'Counted from when the order was put on a manifest. Mark packed is one tap: the AWB and manifest are already known. No photo needed.', false],
   ['handover', 'stepHandover', 'Counted from when the order was packed. The person selects the manifest and adds a photo of it; the order then moves to In-transit orders.', true],
 ];
 
@@ -45,23 +47,57 @@ const NumRow = ({ label, hint, value, onChange, unit, step = 'any', rename }) =>
   </div>
 );
 
+// Cancel reasons as chips: ✕ removes, the field adds, drag a chip to reorder. Same saved text as before (one reason per line).
+function ReasonChips({ value, onChange }) {
+  const list = String(value || '').split('\n').filter((x) => x.trim());
+  const [text, setText] = useState(''); const [drag, setDrag] = useState(null);
+  const commit = (arr) => onChange(arr.join('\n'));
+  const add = () => { const t = text.trim(); if (!t || list.includes(t)) { setText(''); return; } commit([...list, t]); setText(''); };
+  const drop = (to) => { if (drag === null || drag === to) return; const arr = [...list]; const [m] = arr.splice(drag, 1); arr.splice(to, 0, m); commit(arr); setDrag(null); };
+  return (
+    <div className="rs-chips">
+      <div className="rs-list" role="list" aria-label="Cancellation reasons">
+        {list.map((r, i) => (
+          <span key={r} role="listitem" className={`rs-chip ${drag === i ? 'drag' : ''}`} draggable onDragStart={() => setDrag(i)} onDragOver={(e) => e.preventDefault()} onDrop={() => drop(i)} onDragEnd={() => setDrag(null)} title="Drag to reorder">
+            <span className="rs-grip" aria-hidden="true">⋮⋮</span>{r}
+            <button type="button" className="rs-x" onClick={() => commit(list.filter((_, j) => j !== i))} aria-label={`Remove ${r}`} title="Remove">✕</button>
+          </span>
+        ))}
+        {list.length === 0 && <span className="muted">No reasons yet. Add one below.</span>}
+      </div>
+      <div className="rs-add">
+        <input type="text" value={text} maxLength={120} placeholder="Add a reason" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} aria-label="New cancellation reason" />
+        <button type="button" className="btn ghost" onClick={add} disabled={!text.trim()}>Add</button>
+      </div>
+    </div>
+  );
+}
+
 // One input per renameable name. Left empty (or equal to the original) it goes back to the original.
 function NamesCard({ groups, defaults, names, setName, resetAll }) {
+  const [find, setFind] = useState('');
+  const needle = find.trim().toLowerCase();
+  const changed = (k, def) => names[k] !== undefined && names[k] !== '' && names[k] !== def;
   return (
     <div className="sd-set-card" id="names">
-      <h2>Names and labels</h2>
-      <p className="cap">Rename anything you see on the desk: tabs, columns, buttons, outcomes. The new name appears everywhere straight after you save. Clear a box to get the original name back. Old history lines keep the words they were written with.</p>
-      {groups.map((g) => (
-        <div key={g.title} className="names-group">
-          <h3>{g.title}</h3>
-          <div className="names-grid">
-            {g.items.map(([k, def, hint]) => (
-              <label key={k} className="names-row"><span>{hint || def}<small>{names[k] && names[k] !== def ? `Original: ${def}` : ''}</small></span>
-                <input type="text" maxLength={90} value={names[k] === undefined ? '' : names[k]} placeholder={defaults[k] || def} onChange={(e) => setName(k, e.target.value)} aria-label={`Name for ${def}`} /></label>
-            ))}
-          </div>
-        </div>
-      ))}
+      <h2>Names and labels <Info label="About names and labels">Rename anything you see on the desk: tabs, columns, buttons, outcomes. The new name appears everywhere straight after you save. Clear a box to get the original name back. Old history lines keep the words they were written with.</Info></h2>
+      <input type="search" className="names-search" placeholder="Search names" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search names" />
+      {groups.map((g) => {
+        const items = g.items.filter(([k, def, hint]) => !needle || `${hint || ''} ${def} ${names[k] || ''}`.toLowerCase().includes(needle));
+        if (!items.length) return null;
+        const anyChanged = g.items.some(([k, def]) => changed(k, def));
+        return (
+          <details key={g.title} className="names-group" open={!!needle || anyChanged || undefined}>
+            <summary><h3>{g.title}{anyChanged ? <i className="tab-dot amber" title="Some names changed" aria-label="Some names changed" /> : null}</h3></summary>
+            <div className="names-grid">
+              {items.map(([k, def, hint]) => (
+                <label key={k} className="names-row"><span>{hint || def}{changed(k, def) ? <i className="tab-dot amber" title="Renamed" aria-label="Renamed" /> : null}<small>{names[k] && names[k] !== def ? `Original: ${def}` : ''}</small></span>
+                  <input type="text" maxLength={90} value={names[k] === undefined ? '' : names[k]} placeholder={defaults[k] || def} onChange={(e) => setName(k, e.target.value)} aria-label={`Name for ${def}`} /></label>
+              ))}
+            </div>
+          </details>
+        );
+      })}
       <button type="button" className="btn ghost" onClick={resetAll}>Reset every name to the original</button>
     </div>
   );
@@ -140,7 +176,7 @@ export default function DeskSettings() {
         <NumRow label={`${L('fu1')} is due`} rename={rn('fu1')} hint="After the order is placed. 0 means the moment it arrives." value={f.confirmHours[0]} onChange={(v) => setAt('confirmHours', 0, v)} unit="hours" />
         <NumRow label={`${L('fu2')} is due`} rename={rn('fu2')} hint={`After ${L('fu1')} was marked ${L('actDnp')}.`} value={f.confirmHours[1]} onChange={(v) => setAt('confirmHours', 1, v)} unit="hours" />
         <NumRow label={`${L('fu3')} is due`} rename={rn('fu3')} hint={`After ${L('fu2')} was marked ${L('actDnp')}.`} value={f.confirmHours[2]} onChange={(v) => setAt('confirmHours', 2, v)} unit="hours" />
-        <p className="sd-sum">An order placed at 10:00 is called {when(h1)} after it arrives, again {when(h2)} after the first {L('actDnp')}, and a third time {when(h3)} after the second.</p>
+        <p className="sd-sum fu-example">An order placed at 10:00 is called {when(h1)} after it arrives, again {when(h2)} after the first {L('actDnp')}, and a third time {when(h3)} after the second.</p>
       </div>
       <div className="sd-set-card">
         <h2 className="sd-rowname"><NameEdit {...rn('tabPending')} /> <i>follow-ups</i></h2>
@@ -162,31 +198,43 @@ export default function DeskSettings() {
         <label className="sheet-label" htmlFor="dq-hol">Holidays (one date per line, like 2026-11-08)</label>
         <textarea id="dq-hol" className="sd-text" rows={3} value={dq.holidays} onChange={(e) => setDq((x) => ({ ...x, holidays: e.target.value }))} placeholder="2026-11-08" />
       </div>
-      {DQ_STAGES.map(([k, title, cap, photo]) => {
-        const st = dq.stages[k]; const n = Number(st.dayOffset);
-        return (
-          <div className="sd-set-card" key={k}>
-            <h2>{L('tabDispatch')}: {L(title)}</h2>
-            <p className="cap">{cap}</p>
-            <label className="sd-set-row"><span><b>Due by</b><small>Time of day (IST) on the due working day.</small></span><input type="time" value={st.dueTime} onChange={(e) => setStage(k, 'dueTime', e.target.value)} /></label>
-            <NumRow label="Working days allowed" hint="0 = the same working day (the next one if this time has already passed). 1 = the next working day." value={st.dayOffset} onChange={(v) => setStage(k, 'dayOffset', v)} unit="days" step="1" />
-            {photo && <label className="sd-check"><input type="checkbox" checked={!!st.requirePhoto} onChange={(e) => setStage(k, 'requirePhoto', e.target.checked)} /> Require at least one {k === 'packed' ? 'photo of the packed box' : 'photo of the manifest'} {k === 'packed' ? `when pressing ${L('btnDone')}` : `before ${L('btnDone')}`}</label>}
-            <p className="sd-sum">{n === 0 ? `Due by ${hm(st.dueTime)} on a working day: the same day if the step starts earlier than that, otherwise the next working day.` : `Due by ${hm(st.dueTime)}, ${n} working day${n === 1 ? '' : 's'} after the step starts.`}</p>
-          </div>
-        );
-      })}
+      <div className="sd-set-card">
+        <h2>Dispatch queue: step deadlines</h2>
+        <div className="tablewrap"><table className="st-table">
+          <thead><tr><th>Step</th><th>Due by (IST)</th><th>Working days allowed</th><th>Example</th></tr></thead>
+          <tbody>
+            {DQ_STAGES.map(([k, title, cap, photo]) => {
+              const st = dq.stages[k]; const n = Number(st.dayOffset);
+              return (
+                <tr key={k}>
+                  <th scope="row">{L(title)}<Info label={`About ${L(title)}`}>{cap}</Info></th>
+                  <td><input type="time" value={st.dueTime} onChange={(e) => setStage(k, 'dueTime', e.target.value)} aria-label={`${L(title)}: due by`} /></td>
+                  <td><input type="number" min="0" step="1" value={st.dayOffset} onChange={(e) => setStage(k, 'dayOffset', e.target.value)} aria-label={`${L(title)}: working days allowed`} title="0 = the same working day (the next one if this time has already passed). 1 = the next working day." /></td>
+                  <td className="muted">{n === 0 ? `By ${hm(st.dueTime)} the same working day (next one if it is later)` : `By ${hm(st.dueTime)}, ${n} working day${n === 1 ? '' : 's'} after the step starts`}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+        {DQ_STAGES.filter((x) => x[3]).map(([k]) => { const st = dq.stages[k]; return <label key={k} className="sd-check"><input type="checkbox" checked={!!st.requirePhoto} onChange={(e) => setStage(k, 'requirePhoto', e.target.checked)} /> Require at least one photo of the manifest before {doneWord(k, L)}</label>; })}
+      </div>
         </>)}
         {tab === 'messages' && (<>
       <div className="sd-set-card">
         <h2>Cancellation reasons</h2>
-        <p className="cap">One per line. These are the quick choices when someone cancels an order. “Other” always lets them type their own.</p>
-        <textarea className="sd-text" rows={9} value={f.reasons} onChange={(e) => set('reasons', e.target.value)} aria-label="Cancellation reasons" />
+        <p className="cap">The quick choices when someone cancels an order. “Other” always lets them type their own.</p>
+        <ReasonChips value={f.reasons} onChange={(v) => set('reasons', v)} />
       </div>
       <div className="sd-set-card">
-        <h2>WhatsApp message and partial payments</h2>
+        <h2>WhatsApp message</h2>
         <p className="cap">Sent when someone presses “Open WhatsApp”. Placeholders: {'{name}'} {'{order}'} {'{items}'} {'{amount}'} {'{balance}'}.</p>
-        <textarea className="sd-text" rows={5} value={f.template} onChange={(e) => set('template', e.target.value)} aria-label="WhatsApp message" />
-        <p className="sd-preview">{DEFAULT_TEMPLATE_PREVIEW(f.template)}</p>
+        <div className="st-side">
+          <textarea className="sd-text" rows={6} value={f.template} onChange={(e) => set('template', e.target.value)} aria-label="WhatsApp message" />
+          <p className="sd-preview">{DEFAULT_TEMPLATE_PREVIEW(f.template)}</p>
+        </div>
+      </div>
+      <div className="sd-set-card">
+        <h2>Partial payments</h2>
         <label className="sd-check"><input type="checkbox" checked={f.requireScreenshot} onChange={(e) => set('requireScreenshot', e.target.checked)} /> Require a payment screenshot for Partial paid</label>
         <label className="sheet-label" htmlFor="partial-via">How is the “-C” balance order made after Partial paid?</label>
         <select id="partial-via" value={f.partialVia} onChange={(e) => set('partialVia', e.target.value)}>
@@ -209,7 +257,7 @@ export default function DeskSettings() {
       <div className="sd-set-card">
         <h2>Live from Shopify</h2>
         <p className="cap">The server pulls new and changed orders every {shop && shop.intervalMin ? shop.intervalMin : 2} minutes. For instant arrival, add webhooks in Shopify (Dev Dashboard, your app, Webhooks) for <b>orders/create</b> and <b>orders/updated</b> pointing to:</p>
-        <code className="sd-code">{webhook}</code>
+        <div className="st-copyrow"><code className="sd-code">{webhook}</code><CopyButton text={webhook} /></div>
         <p className="cap">{shop ? (shop.configured ? `Connected to ${shop.shop}. ${shop.orders} orders stored.` : 'Shopify is not connected yet. Connect it in the main Settings page.') : ''}</p>
       </div>
         </>)}

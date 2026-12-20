@@ -3,7 +3,7 @@ import { api, useApi } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { hasRole, isAdmin, rolesOf } from '../../flowUi.js';
 import { notifyDesk, useLabels } from './shared.jsx';
-import { Avatar, MoreMenu, personLabel } from './deskKit.jsx';
+import { Avatar, Info, MoreMenu, personLabel } from './deskKit.jsx';
 
 // Settings, Team assignment: for every column of the queues choose Off / Manual / Auto, who is on it and each person's share.
 const GROUPS = [
@@ -26,7 +26,7 @@ export default function AssignSettings({ onDirty }) {
   const { L } = useLabels();
   const { data, reload } = useApi('/desk/assign/config');
   const [cfg, setCfg] = useState(null); const [busy, setBusy] = useState(false); const [toast, show] = useToast();
-  const [everyone, setEveryone] = useState(false);
+  const [everyone, setEveryone] = useState(false); const [savedFlash, setSavedFlash] = useState(false);
   useEffect(() => { if (data) setCfg(JSON.parse(JSON.stringify(data.config))); }, [data]);
   const dirty = !!(cfg && data) && JSON.stringify(cfg) !== JSON.stringify(data.config);
   useEffect(() => { if (onDirty) onDirty(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -61,7 +61,7 @@ export default function AssignSettings({ onDirty }) {
   const payload = () => ({ visibility: cfg.visibility, keepSamePerson: cfg.keepSamePerson, slots: Object.fromEntries(Object.entries(cfg.slots).map(([k, sl]) => [k, { mode: sl.mode, members: sl.members.map((m) => ({ id: m.id, weight: Number(m.weight), on: m.on })) }])) });
   const save = async () => {
     setBusy(true);
-    try { await api.put('/desk/assign/config', payload()); notifyDesk(); reload(); show('Team assignment saved. Open orders were shared out following the new rules.'); }
+    try { await api.put('/desk/assign/config', payload()); notifyDesk(); reload(); show('Team assignment saved. Open orders were shared out following the new rules.'); setSavedFlash(true); setTimeout(() => setSavedFlash(false), 2000); }
     catch (e) { show(e.message, 'err'); } finally { setBusy(false); }
   };
   const reshare = async (slot) => {
@@ -118,7 +118,11 @@ export default function AssignSettings({ onDirty }) {
       </div>
       <details className="asg-adv">
         <summary>Advanced: set each column and each person's share separately</summary>
-      <p className="cap">Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</p>
+      <div className="asg-gridhead">
+        <h3>Team assignment grid <Info label="How the grid works"><>Each column can be <b>Off</b> (everyone sees everything), <b>Manual</b> (an admin gives orders to people) or <b>Auto</b> (shared out by themselves). In Auto, type each person's <b>share</b>: with shares 2 and 1 the first person gets twice as many orders. A blank cell means the person is not in that column. Untick <b>Present</b> for the day and their open orders move to the others.</></Info></h3>
+        <span className="grow" />
+        {(hidden > 0 || everyone) && <button type="button" className="asg-showall" onClick={() => setEveryone((v) => !v)}>{everyone ? 'Show only people in a column' : `Show everyone (${anyone.length})`}</button>}
+      </div>
       <div className="asg-grid-wrap">
         <table className="asg-grid">
           <colgroup><col className="c-who" /><col className="c-pres" />{cols.map((c) => <col key={c.k} className="c-slot" />)}</colgroup>
@@ -162,20 +166,20 @@ export default function AssignSettings({ onDirty }) {
             {rows.length === 0 && <tr><td colSpan={cols.length + 2} className="muted" style={{ padding: 14 }}>Nobody is in a column yet. Show everyone and add people.</td></tr>}
           </tbody>
           <tfoot>
-            <tr><th className="who" scope="row">Open orders</th><td />{cols.map((c) => <td key={c.k} className={`cell ${c.first ? 'first' : ''}`}><b>{openOf(c.k)}</b></td>)}</tr>
-            <tr className="split"><th className="who" scope="row">Split</th><td />{cols.map((c) => <td key={c.k} className={`cell ${c.first ? 'first' : ''}`}><small>{splitOf(c.k)}</small></td>)}</tr>
+            <tr className="asg-openrow"><th className="who" scope="row">Open orders</th><td />{cols.map((c) => <td key={c.k} className={`cell ${c.first ? 'first' : ''}`}><b>{openOf(c.k)}</b>{splitOf(c.k) ? <small className="asg-splitline" title="Share split">{splitOf(c.k)}</small> : null}</td>)}</tr>
           </tfoot>
         </table>
       </div>
-      {(hidden > 0 || everyone) && <button type="button" className="asg-showall" onClick={() => setEveryone((v) => !v)}>{everyone ? 'Show only people in a column' : `Show everyone (${anyone.length})`}</button>}
+      <p className="asg-key">Number = share · blank = not on this column</p>
       </details>
       {dirty && (
         <div className="sd-savebar2" role="region" aria-label="Unsaved team assignment changes">
-          <span>You have unsaved changes to team assignment.</span><span className="grow" />
+          <span>Unsaved changes</span><span className="grow" />
           <button type="button" className="btn ghost" disabled={busy} onClick={() => setCfg(JSON.parse(JSON.stringify(data.config)))}>Discard</button>
-          <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save team assignment'}</button>
+          <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         </div>
       )}
+      {!dirty && savedFlash && <div className="sd-savebar2 saved" role="status"><span>Saved ✓</span></div>}
       {toast}
     </div>
   );

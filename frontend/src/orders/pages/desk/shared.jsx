@@ -1,12 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { api, deskProofUrl, deskShotUrl, useApi } from '../../api.js';
 import { Sheet, useToast } from '../../deskUi.jsx';
 import { can, useStaff } from '../../staff.jsx';
-import { compressPhoto, duration, fmtWhen, hasRole, isAdmin, shortSpan, useNow, useServerOffset } from '../../flowUi.js';
+import { compressPhoto, duration, fmtWhen, hasRole, isAdmin, shortSpan, useAutoRefresh, useNow, useServerOffset } from '../../flowUi.js';
 import { inr } from '../../format.js';
 import LABEL_FALLBACK from '../../labelDefaults.json';
-import { AssigneeChip, Avatar, MoreMenu, itemsShort, personLabel } from './deskKit.jsx';
+import { SkeletonRows } from './deskKit.jsx';
+import { AssigneeChip, Avatar, MoreMenu, initials, itemsShort, personLabel } from './deskKit.jsx';
 import { BulkBar } from './deskBars.jsx';
 
 export const notifyDesk = () => window.dispatchEvent(new Event('desk-changed'));
@@ -84,10 +86,11 @@ export function DueChip({ o, now, offset, urgentOnly = false }) {
   const ms = new Date(o.dueAt).getTime() - (now + offset);
   const late = o.stage === 'pending' ? 6 : 2;
   if (urgentOnly && ms > 2 * 3600 * 1000) return null; // "Due in 13 hr" on every card is noise: show the chip only inside the last 2 hours, or once it is overdue
+  if (ms > 0 && ms < 60000) return <span className="sd-due now" title={`Opens ${fmtWhen(o.dueAt)}`}>Due now</span>;
   if (ms > 0) return <span className="sd-due wait" title={`Opens ${fmtWhen(o.dueAt)}`}>Due in {shortSpan(ms)}</span>;
   if (-ms > late * 3600 * 1000) return <span className="sd-due late" title={`Was due ${fmtWhen(o.dueAt)}`}>Overdue {shortSpan(-ms)}</span>;
   // Just became due (under a minute): "Due now". After that it counts up: "Due 2 min ago", "Due 1 hr ago".
-  return <span className="sd-due now" title={`Was due ${fmtWhen(o.dueAt)}`}>{-ms < 60000 ? 'Due now' : `Due ${shortSpan(-ms)} ago`}</span>;
+  return <span className="sd-due now" title={`Was due ${fmtWhen(o.dueAt)} (${shortSpan(-ms)} ago)`}>Due now</span>;
 }
 
 export function useClock(serverNow) { return { now: useNow(1000), offset: useServerOffset(serverNow) }; }
@@ -144,8 +147,8 @@ export function dnpOutcome(o, conf, L = (k) => LABEL_FALLBACK[k], fu = (c) => c)
 export const nextCName = (name) => { const m = String(name || '').match(/^(.*?)(?:-C(\d*))?$/); return m && m[2] !== undefined && /-C\d*$/.test(String(name)) ? `${m[1]}-C${(Number(m[2] || 1) + 1)}` : `${name}-C`; };
 const CHOICES = [
   ['confirm', 'actConfirm', (L) => `Customer confirmed. Moves to ${L('tabDispatch')}.`, 'good'],
-  ['dnp', 'actDnp', () => 'Did not pick up. Log the WhatsApp message.', 'warn'],
   ['confirm_wa', 'actConfirmWa', (L) => `Customer confirmed on the team WhatsApp. Moves to ${L('tabDispatch')}.`, 'good'],
+  ['dnp', 'actDnp', () => 'Did not pick up. Log the WhatsApp message.', 'warn'],
   ['partial_paid', 'actPartial', (L, conf, o) => (conf && conf.partialReplace === false ? `Customer paid part of the amount. Moves to ${L('tabDispatch')}.` : conf && conf.partialVia === 'shiprocket' ? `Customer paid part of the amount. This order closes; the website creates ${nextCName(o.orderName)} in Shiprocket for the balance.` : `Customer paid part of the amount. This order closes; you create ${nextCName(o.orderName)} in Shopify for the balance.`), 'violet'],
   ['to_ppq', 'actToPartialq', () => 'Customer will pay part of the amount. Moves to the Partial-pay queue for 3 follow-ups.', 'violet'],
   ['cancel', 'actCancel', () => 'Customer cancelled or cannot be reached. A reason is required.', 'bad'],
@@ -162,20 +165,39 @@ export function UpdateStatusSheet({ order: o, conf, now, offset, onClose, onDone
     catch (e) { show(e.message, 'err'); if (e.status === 409) onDone(); } finally { setBusy(false); }
   };
   const post = (body) => api.post(`/desk/orders/${o.orderId}/action`, body);
+  const visible = CHOICES.filter(([k]) => o.stage !== 'cancelq' || ['confirm', 'confirm_wa', 'partial_paid', 'cancel'].includes(k)); // Cancel queue: only a final decision, no more follow-up calls
+  // Keyboard 1-6 picks the same tile a click would (only while the list of options is showing and nobody is typing).
+  useEffect(() => {
+    if (choice) return undefined;
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      const hit = visible[Number(e.key) - 1];
+      if (!hit) return;
+      if (hit[0] === 'dnp' && notDue) return;
+      setChoice(hit[0]);
+    };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, [choice, notDue, o.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Sheet title={`${L('btnUpdate')} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {o.stage === 'cancelq' ? L('tabCancelq') : o.stage === 'partialq' ? `Partial-pay follow-up ${o.fuNo}` : fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
+    <Sheet title={`${L('btnUpdate')} · ${o.orderName} · ${tidyName(o.name) || 'No name'} · ${inr(o.total)}${o.financialStatus && /^paid$/i.test(o.financialStatus) ? ' Prepaid' : ' COD'}`} onClose={onClose}>
+      {o.phone && <a className="btn sd-call us-call" href={`tel:${o.phone}`} aria-label={`${L('btnCall')} ${fmtPhone(o.phone)}`}><PhoneIcon /> {fmtPhone(o.phone)}</a>}
+      <p className="muted">{tidyName(o.name) || 'No name'} · {o.stage === 'cancelq' ? L('tabCancelq') : o.stage === 'partialq' ? `Partial-pay follow-up ${o.fuNo}` : fu(o.stage === 'confirm' ? `FU${o.fuNo}` : `Day ${o.fuNo}`)} · {inr(o.total)}</p>
       {!choice && (
-        <div className="sd-choices">
-          {CHOICES.filter(([k]) => o.stage !== 'cancelq' || ['confirm', 'confirm_wa', 'partial_paid', 'cancel'].includes(k)).map(([k, key, hint, tone]) => { // Cancel queue: only a final decision, no more follow-up calls
+        <>
+        <div className="sd-choices us-grid">
+          {visible.map(([k, key, hint, tone], i) => {
             const off = k === 'dnp' && notDue;
+            const text = off ? `Opens ${fmtWhen(o.dueAt)}` : hint(L, conf, o);
             return (
-              <button key={k} className={`sd-choice ${tone}`} disabled={off} onClick={() => setChoice(k)}>
-                <b>{L(key)}</b><span>{off ? `Opens ${fmtWhen(o.dueAt)}` : hint(L, conf, o)}</span>
+              <button key={k} className={`sd-choice ${tone}`} disabled={off} onClick={() => setChoice(k)} title={text}>
+                <b><i className="us-key" aria-hidden="true">{i + 1}</i>{L(key)}</b><span>{text}</span>
               </button>
             );
           })}
         </div>
+        <p className="us-keys">Press 1–{visible.length} on the keyboard</p>
+        </>
       )}
       {choice === 'confirm' && (
         <>
@@ -390,8 +412,8 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
         {assign && <AssigneeChip o={o} {...assign} />}
         <MoreMenu className="sm" items={[rf.item]} />
       </header>
-      {urgent && <div className="qc-chips"><PayTag o={o} pay={false} /><DueChip o={o} now={now} offset={offset} urgentOnly /></div>}
-      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="qc-city">{o.city}</span> : null}</div>
+      {(urgent || o.stage === 'pending') && <div className="qc-chips"><PayTag o={o} pay={false} /><DueChip o={o} now={now} offset={offset} urgentOnly={o.stage !== 'pending'} /></div>}
+      <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="qc-city">{o.city}</span> : null}</div>
       <div className="qc-item" title={it.full}>{it.main ? <>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</> : 'Items not loaded'}</div>
       {o.lastAction && <div className="qc-last" title={fmtWhen(o.lastAction.at)}>Last: {o.lastAction.label}</div>}
       <div className="qc-actions">
@@ -439,7 +461,7 @@ function RefundSendSheet({ o, onClose }) {
   };
   return (
     <Sheet title={`Refund · ${o.orderName}`} onClose={() => onClose(done)}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)} · {r.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}{r.amount != null ? ` · to refund ${inr(r.amount)}` : ''}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)} · {r.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}{r.amount != null ? ` · to refund ${inr(r.amount)}` : ''}</p>
       {done ? (
         <>
           <div className="banner">{o.orderName} is in the Refund queue. Next: Step 1, Process refund.</div>
@@ -502,6 +524,55 @@ export function MultiPhotoField({ label, files, setFiles, required, max = 10, hi
 const packedPhotos = (p) => (p.photoIds && p.photoIds.length ? p.photoIds : p.photoId ? [p.photoId] : []);
 const manifestPhotos = (h) => (h.manifestIds && h.manifestIds.length ? h.manifestIds : h.manifestId ? [h.manifestId] : []);
 const D = (s) => (s ? new Date(s).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : '—');
+
+// ---------------------------------------------------------------- order panel: History helpers (display only)
+const KEY_SYSTEM = ['cancel', 'auto_cancel', 'shopify_cancel', 'to_cancelq', 'confirm', 'dispatch', 'to_pending', 'to_partialq', 'to_refundq', 'partial_paid'];
+const isSystemLine = (e) => (/^system$/i.test(e.by || '') || e.action === 'enter_queue' || (e.action === 'assign' && /\(auto\)|automatic/i.test(e.label || ''))) && !KEY_SYSTEM.includes(e.action);
+const istDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const dayHeading = (at, nowMs) => {
+  const k = istDay(at);
+  if (k === istDay(nowMs)) return 'Today';
+  if (k === istDay(nowMs - 86400000)) return 'Yesterday';
+  return new Date(at).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+};
+const dotTone = (e) => (['confirm', 'partial_paid', 'dispatch'].includes(e.action) ? 'good' : ['cancel', 'auto_cancel', 'shopify_cancel'].includes(e.action) ? 'bad' : ['dnp', 'to_pending', 'hold'].includes(e.action) ? 'warn' : '');
+function HistoryList({ log, now }) {
+  const [mode, setMode] = useState('key');
+  const all = [...log].reverse();
+  const rows = mode === 'key' ? all.filter((e) => !isSystemLine(e)) : all;
+  const groups = [];
+  rows.forEach((e) => { const h = dayHeading(e.at, now); const g = groups[groups.length - 1]; if (g && g.h === h) g.items.push(e); else groups.push({ h, items: [e] }); });
+  return (
+    <>
+      <div className="od-histbar">
+        <div className="sd-seg od-histfilter" role="group" aria-label="History filter">
+          <button type="button" className={mode === 'key' ? 'on' : ''} onClick={() => setMode('key')}>Key events</button>
+          <button type="button" className={mode === 'all' ? 'on' : ''} onClick={() => setMode('all')}>Everything</button>
+        </div>
+        <span className="od-legend" aria-label="Colour key"><i className="good" /> confirmed <i className="warn" /> no answer / hold <i className="bad" /> cancelled</span>
+      </div>
+      {rows.length === 0 ? <p className="muted">No key events yet. Switch to Everything to see system notes.</p> : groups.map((g) => (
+        <section key={g.h} className="od-day">
+          <h4>{g.h}</h4>
+          <ol className="timeline">
+            {g.items.map((e, i) => {
+              const sys = isSystemLine(e);
+              return (
+                <li key={i} className={`${dotTone(e)} ${sys ? 'sys' : 'human'}`}>
+                  <div className="tl-main">{!sys && e.by && !/^system$/i.test(e.by) ? <span className="tl-ini" title={e.by}>{initials(e.by)}</span> : null}<b>{e.label}</b></div>
+                  <div className="tl-sub">{e.by} · {fmtWhen(e.at)}</div>
+                  {e.note && <div className="tl-note">“{e.note}”</div>}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      ))}
+    </>
+  );
+}
+const SHIP_STEPS = [['slip', 'Label'], ['awb', 'Pickup'], ['packed', 'Packed'], ['handover', 'Handed over']];
+
 const DRAWER_TABS = [['history', 'History'], ['order', 'Order'], ['marketing', 'Marketing']];
 const CALL_STAGES = ['confirm', 'pending', 'cancelq']; // where the Update status sheet applies
 export function OrderDrawer({ orderId, onClose }) {
@@ -515,6 +586,8 @@ export function OrderDrawer({ orderId, onClose }) {
   const [shot, setShot] = useState(null);
   const [proof, setProof] = useState(null); // { src, title }
   const [sheet, setSheet] = useState(false);
+  useAutoRefresh(reload, 20); // keeps History and the status in step with what teammates do
+  useEffect(() => { window.addEventListener('desk-changed', reload); return () => window.removeEventListener('desk-changed', reload); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const c = data && data.card; const s = data && data.shopify;
   const m = (s && s.marketing) || {};
   const admin = isAdmin(user);
@@ -542,12 +615,18 @@ export function OrderDrawer({ orderId, onClose }) {
             <button type="button" className="od-x" onClick={onClose} aria-label="Close order">✕</button>
           </div>
           {error && <div className="banner err">{error}</div>}
-          {loading && !data && <div className="empty">Loading…</div>}
+          {loading && !data && <SkeletonRows n={3} />}
           {data && (
             <>
+              <div className="od-cust"><b>{c.name || 'No name'}</b>{c.city ? <span> · {c.city}</span> : null}{c.dueAt && CALL_STAGES.includes(c.stage) ? <DueChip o={c} now={now} offset={offset} /> : null}{data.shipway && data.shipway.status && (c.stage === 'dispatched' || c.dispatch) ? <span className="od-courier">{(data.shipway.provider === 'shiprocket') ? 'Shiprocket' : 'Shipway'}: <b>{data.shipway.status}</b></span> : null}</div>
+              {(c.stage === 'dispatched' || c.dispatch) && c.dq && (
+                <ol className="od-prog" aria-label="Dispatch steps">
+                  {SHIP_STEPS.map(([k, label]) => { const done = k === 'handover' ? !!(c.dq.handover || c.dispatch) : !!c.dq[k]; return <li key={k} className={done ? 'done' : ''}><i />{label}</li>; })}
+                </ol>
+              )}
               <div className="sd-dhead"><StageTag stage={data.inQueue ? c.stage : 'none'}>{c.status}</StageTag>{c.stage === 'confirm' || c.stage === 'pending' ? <Ladder stage={c.stage} fuNo={c.fuNo} dnpCount={c.dnpCount} /> : null}</div>
               <div className="od-actions">
-                {c.phone ? <a className="btn sd-call" href={`tel:${c.phone}`}><PhoneIcon /> {L('btnCall') || 'Call'}</a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
+                {c.phone ? <a className="btn sd-call" href={`tel:${c.phone}`}><PhoneIcon /> {L('btnCall') || 'Call'} {fmtPhone(c.phone)}</a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
                 {c.wa && <a className="btn ghost" href={c.wa} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
                 {canUpdate && <button type="button" className="btn ghost sd-update" onClick={() => setSheet(true)}>{L('btnUpdate')}</button>}
                 {assignable && mode !== 'off' && (
@@ -571,18 +650,7 @@ export function OrderDrawer({ orderId, onClose }) {
           <div className="od-body">
             {tab === 'history' && (
               <>
-                {c.assignee && <p className="muted od-line">Assigned to <b>{c.assignee.name}</b>{c.assignee.auto ? ' (automatic)' : ''}</p>}
-                {data.log.length === 0 ? <p className="muted">No follow-ups yet.</p> : (
-                  <ol className="timeline">
-                    {[...data.log].reverse().map((e, i) => (
-                      <li key={i} className={['confirm', 'partial_paid', 'dispatch'].includes(e.action) ? 'good' : ['cancel', 'auto_cancel', 'shopify_cancel'].includes(e.action) ? 'bad' : ['dnp', 'to_pending', 'hold'].includes(e.action) ? 'warn' : ''}>
-                        <div className="tl-main"><b>{e.label}</b></div>
-                        <div className="tl-sub">{e.by} · {fmtWhen(e.at)}</div>
-                        {e.note && <div className="tl-note">“{e.note}”</div>}
-                      </li>
-                    ))}
-                  </ol>
-                )}
+                {data.log.length === 0 ? <p className="muted">No follow-ups yet.</p> : <HistoryList log={data.log} now={now + offset} />}
               </>
             )}
             {tab === 'order' && (

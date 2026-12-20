@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { tidyName } from '../desk/deskKit.jsx';
 import { api } from '../../api.js';
 import { Sheet } from '../../deskUi.jsx';
 import { fmtWhen } from '../../flowUi.js';
@@ -57,7 +58,7 @@ export function ClosedList({ items, onOpen, extra }) {
         <thead><tr><th>Order</th><th>Customer</th><th>Result</th><th>Closed</th><th>By</th><th>Notes</th>{extra && <th className="num">{extra.label}</th>}</tr></thead>
         <tbody>{items.map((o) => (
           <tr key={o.case.id} className={o.orderId ? 'click' : ''} onClick={() => o.orderId && onOpen && onOpen(o.orderId)}>
-            <td><b>{o.orderName}</b></td><td>{o.name || '—'}</td><td><OutcomeTag o={o.case.resolution.outcome} /></td>
+            <td><b>{o.orderName}</b></td><td>{tidyName(o.name) || '—'}</td><td><OutcomeTag o={o.case.resolution.outcome} /></td>
             <td>{fmtWhen(o.case.resolution.at)}</td><td>{o.case.resolution.by}</td><td className="wrap">{o.case.resolution.note || <span className="muted">—</span>}</td>
             {extra && <td className="num">{extra.get(o)}</td>}
           </tr>))}</tbody>
@@ -91,7 +92,7 @@ export function RtoCheckSheet({ o, onClose, onDone, show }) {
   };
   return (
     <Sheet title={`${had ? 'Change check-in' : 'Check in returned parcel'} · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · AWB {o.awb || '—'}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · AWB {o.awb || '—'}</p>
       <p>Open the parcel. What came back?</p>
       <div className="inv-picks" role="radiogroup" aria-label="What came back">
         {RTO_RESULTS.map(([k, label, hint, tone]) => (

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';
@@ -30,7 +31,7 @@ function FollowUpSheet({ order: o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`Follow-up ${o.fuNo} of 3 · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)}.{o.partialQueue && o.partialQueue.note ? ` Sent here for: “${o.partialQueue.note}”.` : ''}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)}.{o.partialQueue && o.partialQueue.note ? ` Sent here for: “${o.partialQueue.note}”.` : ''}</p>
       <label className="sheet-label" htmlFor="pp-note">What did the customer say? (optional)</label>
       <textarea id="pp-note" className="sd-text" rows={3} maxLength={300} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: will pay the advance by evening" />
       {last && <div className="banner warn">This is the 3rd follow-up. Saving it confirms the order automatically and moves it to {L('tabDispatch')}.</div>}
@@ -51,11 +52,11 @@ function PpCard({ o, canAct, onFollow, onChoose, onOpen, assign, picked, onPick 
         <span className="qc-amt">{inr(o.total)}</span>
         <PayTag o={o} />
         <span className="grow" />
-        <span className="sd-due wait" title={pq.at ? `In this queue since ${fmtWhen(pq.at)}` : ''}>FU{o.fuNo}/3</span>
+        {pq.at && (() => { const h = Math.max(0, (Date.now() - new Date(pq.at).getTime()) / 3600e3); return <span className={`sd-due ${h >= 48 ? 'late' : 'wait'}`} title={`In this queue since ${fmtWhen(pq.at)}`}>{h < 24 ? `${Math.max(1, Math.floor(h))} h` : `${Math.floor(h / 24)} ${Math.floor(h / 24) === 1 ? 'day' : 'days'}`}</span>; })()}
         {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
-      {pq.at && <div className="dq-note"><b>Sent here</b>{pq.note ? <> “{pq.note}”</> : ''}<span className="muted"> · {pq.byName}, {fmtWhen(pq.at)}{pq.fromFu ? ` · from ${pq.fromFu}` : ''}</span></div>}
+      <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+      {pq.at && <div className="dq-note"><b>Moved here</b>{pq.note ? <> “{pq.note}”</> : ''}<span className="muted"> · {pq.byName}, {fmtWhen(pq.at)}{pq.fromFu ? ` · from ${pq.fromFu}` : ''}</span></div>}
       {pq.fuAt && <div className="dq-note"><b>Last follow-up</b>{pq.fuNote ? <> “{pq.fuNote}”</> : ' done'}<span className="muted"> · {pq.fuByName}, {fmtWhen(pq.fuAt)}{pq.calls > 1 ? ` · ${pq.calls} calls` : ''}</span></div>}
       {canAct && (
         <div className="qc-actions">
@@ -89,11 +90,13 @@ export default function PartialPayQueue() {
   const assign = useAssign({ reload, show });
   const bulk = useBulkAssign({ items: all, enabled: isAdmin && mode !== 'off', people, reload, show });
   const assignProp = mode && mode !== 'off' ? { mode, isAdmin, me: user.id, people, onAssign: assign } : null;
+  const [openEmpty, setOpenEmpty] = useState({}); // an empty column the person chose to open
+  const emptyCol = (n) => n > 1 && !q && !who && data && (data.columns[n] || []).length === 0 && !openEmpty[n];
   const done = (setter) => () => { setter(null); reload(); };
   return (
     <section>
       <QueueBar
-        stats={counts ? [[int(counts.total), 'in partial-pay queue'], ...COLS.map((n) => [int(counts.fu[n - 1]), `in follow-up ${n}`])] : []}
+        stats={[]}
         q={q} setQ={setQ}
         who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={(mode && mode !== 'off') || !!who} />}
         info={<span>Orders sent here from the Confirm queue or Pending orders are followed up 3 times. After the 3rd follow-up the order is confirmed automatically and moves to the Dispatch queue.</span>}
@@ -101,9 +104,10 @@ export default function PartialPayQueue() {
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
-          <div className="dq-board">
+          <div className="dq-board" style={{ gridTemplateColumns: COLS.map((n) => (emptyCol(n) ? '44px' : 'minmax(0, 1fr)')).join(' ') }}>
             {COLS.map((n) => {
               const items = data.columns[n] || [];
+              if (emptyCol(n)) return <button key={n} type="button" className="dq-col dq-strip" onClick={() => setOpenEmpty((m) => ({ ...m, [n]: true }))} title={`Follow-up ${n} is empty. Open it.`} aria-label={`Follow-up ${n}, empty. Open it.`}><span>Follow-up {n} · 0</span></button>;
               return (
                 <div key={n} className="dq-col pend">
                   <div className="dq-colhead ch">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { api } from '../../api.js';
+import { api, useApi } from '../../api.js';
 import { useToast } from '../../deskUi.jsx';
 import { useStaff } from '../../staff.jsx';
 import { hasRole, isAdmin, rolesOf, useNow } from '../../flowUi.js';
@@ -17,14 +17,16 @@ import CancelQueue from './CancelQueue.jsx';
 import RefundQueue from './RefundQueue.jsx';
 import DeskSettings from './DeskSettings.jsx';
 import DeskSearch from './DeskSearch.jsx';
+import NdrPage from '../courier/NdrPage.jsx';
 
 // Every desk page (Confirm, Pending, Dispatch, More = In transit / Partial / Cancelled, Settings) is a tab inside the Shopify desk page. The sidebar has one "Shopify desk" link.
 // This list says who may open which page; the sidebar and the routes below both follow it.
-function tabsFor(user, c, L, heldSeen) {
+function tabsFor(user, c, L, heldSeen, ndr) {
   const n = (v) => (v ? v : null);
   const ALL = ['admin', 'confirmation', 'packing'];
   const all = [
     ['confirm', L('tabConfirm'), c && n(c.confirm.total), ['admin', 'confirmation'], c && c.confirm.due],
+    ['ndr', 'NDR', ndr && n(ndr.due || ndr.open), ALL, ndr && ndr.due],
     ['pending', L('tabPending'), c && n(c.pending.total), ['admin', 'confirmation'], c && c.pending.due],
     ['cancelq', L('tabCancelq'), c && n(c.cancelq), ['admin', 'confirmation'], c && c.cancelq],
     ['partialq', L('tabPartialq'), c && n(c.partialq && c.partialq.total), ['admin', 'confirmation']],
@@ -117,7 +119,9 @@ function DeskInner() {
   const counts = useDeskCounts();
   const [heldSeen, setHeldSeen] = useState(null); // live count sent by the Dispatch and On hold pages
   useEffect(() => { const on = (e) => setHeldSeen(e.detail); window.addEventListener('desk-hold-count', on); return () => window.removeEventListener('desk-hold-count', on); }, []);
-  const tabs = tabsFor(user, counts, L, heldSeen);
+  const ndrCases = useApi('/desk/cases/counts');
+  useEffect(() => { const on = () => ndrCases.reload(); window.addEventListener('desk-changed', on); const t = setInterval(() => { if (!document.hidden) ndrCases.reload(); }, 60000); return () => { window.removeEventListener('desk-changed', on); clearInterval(t); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabs = tabsFor(user, counts, L, heldSeen, ndrCases.data && ndrCases.data.ndr);
   const allowed = new Set(tabs.map((t) => t[0]));
   if (isWholesale() && allowed.has('dispatch')) allowed.add('hold'); // held orders are reached from the Dispatch queue ("N on hold"), not from a tab
   const guard = (key, el) => (allowed.has(key) ? el : <Navigate to={deskHome(user)} replace />);
@@ -136,12 +140,13 @@ function DeskInner() {
       </div>
       <nav className="sd-tabs" aria-label="Shopify desk pages" ref={tabsRef}>
         {tabs.map(([key, label, count, , hot]) => (key === 'settings' ? (
-          <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => `sd-tab-gear ${isActive ? 'on' : ''}`} title={label} aria-label={label}>
+          <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => `sd-tab-gear ${isActive ? 'on' : ''}`} title="Desk settings" aria-label="Desk settings">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+            <span className="sd-gear-label">Desk settings</span>
           </NavLink>
         ) : (
           <NavLink key={key} to={`/orders/shopify-desk/${key}`} className={({ isActive }) => (isActive ? 'on' : '')}>
-            {label}{count ? <span className="sd-count" title={`${count} open`}>{count}</span> : null}{hot ? <i className="tab-dot" title={`${hot} ${key === 'dispatch' ? 'overdue' : key === 'cancelq' ? 'waiting for a decision' : 'due now'}`} aria-label={`${hot} need attention`} /> : null}
+            {label}{count ? <span className="sd-count" title={`${count} open`}>{count}</span> : null}{hot ? <i className="tab-dot" title={`${hot} ${key === 'dispatch' ? 'overdue' : key === 'cancelq' ? 'waiting for a decision' : key === 'ndr' ? 'NDR calls due now' : 'due now'}`} aria-label={`${hot} need attention`} /> : null}
           </NavLink>
         )))}
       </nav>
@@ -153,6 +158,7 @@ function DeskInner() {
         <Route path="analysis" element={<Navigate to="/orders/order-analysis" replace />} />
         <Route path="confirm" element={guard('confirm', <ConfirmQueue />)} />
         <Route path="pending" element={guard('pending', <PendingQueue />)} />
+        <Route path="ndr" element={guard('ndr', <NdrPage embedded />)} />
         <Route path="cancelq" element={guard('cancelq', <CancelQueue />)} />
         <Route path="partialq" element={guard('partialq', <PartialPayQueue />)} />
         <Route path="refundq" element={guard('refundq', <RefundQueue />)} />

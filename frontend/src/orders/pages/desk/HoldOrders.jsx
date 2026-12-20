@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';
@@ -7,7 +8,7 @@ import { inr } from '../../format.js';
 import { can, useStaff } from '../../staff.jsx';
 import { isAdmin as isAdminUser } from '../../flowUi.js';
 import { PROVIDERS, ProviderBadge, providerLabel, providerStyle } from '../../providers.jsx';
-import { Empty, Info, OrderDrawer, PayTag, WhoFilter, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useLabels, useRefund, useTeam, useUrlSearch } from './shared.jsx';
+import { Empty, Info, OrderDrawer, PayTag, PhoneIcon, WhoFilter, fmtPhone, notifyDesk, peopleFor, useAssign, useBulkAssign, useClock, useDebounced, useLabels, useRefund, useTeam, useUrlSearch } from './shared.jsx';
 import { AssigneeChip, Avatars, MoreMenu, itemsShort } from './deskKit.jsx';
 import { QueueBar } from './deskBars.jsx';
 import { CancelSheet, ResumeSheet, STEP_KEYS } from './DispatchBoard.jsx';
@@ -25,7 +26,7 @@ function CallSheet({ order: o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`FU${fu} call · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)}. Held for: “{o.dq.hold.note}”.</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)}. Held for: “{o.dq.hold.note}”.</p>
       <label className="sheet-label" htmlFor="fu-note">What did the customer say? (optional)</label>
       <textarea id="fu-note" className="sd-text" rows={3} maxLength={300} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: will confirm the new address by evening" />
       <button className="btn big good" disabled={busy} onClick={submit}>{busy ? 'Saving…' : fu === 1 ? 'Call done · move to FU2' : 'Call done'}</button>
@@ -53,14 +54,15 @@ function HoldCard({ o, now, offset, canAct, onCall, onResume, onCancel, onOpen, 
         <span className={`sd-due wait age ${age}`} title={`On hold since ${fmtWhen(h.at)}`}>{duration(Math.max(0, ms))}</span>
         {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+      <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
       <div className="dq-note"><b>Note</b> “{h.note}”<span className="muted"> · {h.byName}, {fmtWhen(h.at)} · was at {L(STEP_KEYS[h.step] || 'stepSlip')}</span></div>
       {h.fuAt && <div className="dq-note"><b>Last call</b>{h.fuNote ? <> “{h.fuNote}”</> : ' done'}<span className="muted"> · {h.fuByName}, {fmtWhen(h.fuAt)}{h.calls > 1 ? ` · ${h.calls} calls` : ''}</span></div>}
       {canAct && (
         <div className="qc-actions">
-          <button className="btn sd-call" onClick={() => onCall(o)}>{h.fu === 2 ? 'Log call' : 'Call done'}</button>
+          {phone ? <a className="btn sd-call" href={`tel:${phone}`} aria-label={`Call ${fmtPhone(phone)}`}><PhoneIcon /> Call<span className="qc-num">{fmtPhone(phone).replace(/^\+91\s/, '')}</span></a> : null}
+          <button className="btn ghost sd-update" onClick={() => onCall(o)}>{h.fu === 2 ? 'Log call' : 'Call done'}</button>
           <button className="btn ghost sd-update" onClick={() => onResume(o)}>▶ Resume</button>
-          <MoreMenu items={[phone && { key: 'call', label: 'Call', href: `tel:${phone}` }, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }, rf.item]} />
+          <MoreMenu items={[o.wa && { key: 'wa', label: 'WhatsApp', href: o.wa, external: true }, rf.item, { key: 'cancel', label: 'Cancel order', danger: true, onClick: () => onCancel(o) }]} />
         </div>
       )}
       {rf.sheet}

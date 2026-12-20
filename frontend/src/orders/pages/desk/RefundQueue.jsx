@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { Sheet, useToast } from '../../deskUi.jsx';
@@ -48,7 +49,7 @@ function ProcessSheet({ o, show, onClose, onDone }) {
   }
   return (
     <Sheet title={`Process refund · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · {inr(o.total)} · {rf.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}{rf.note ? ` · “${rf.note}”` : ''}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · {inr(o.total)} · {rf.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}{rf.note ? ` · “${rf.note}”` : ''}</p>
       <div className="banner warn">Refund the money first (Shopify / Razorpay). Only then press the button: the order is cancelled in Shiprocket, Shipway and Shopify straight away, and cannot be restored.</div>
       <label className="sheet-label" htmlFor="rf-amt">Amount refunded (₹)</label>
       <input id="rf-amt" type="number" inputMode="decimal" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
@@ -71,7 +72,7 @@ function InformSheet({ o, show, onClose, onDone }) {
   };
   return (
     <Sheet title={`Inform the customer · ${o.orderName}`} onClose={onClose}>
-      <p className="muted">{o.name || 'No name'} · refunded {inr(rf.amount)}{rf.ref ? ` · ref ${rf.ref}` : ''}</p>
+      <p className="muted">{tidyName(o.name) || 'No name'} · refunded {inr(rf.amount)}{rf.ref ? ` · ref ${rf.ref}` : ''}</p>
       <div className="dq-row dq-actions">
         {digits && <a className="btn ghost" href={`https://wa.me/${digits}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener noreferrer">WhatsApp with the message</a>}
         {o.phone && <a className="btn ghost" href={`tel:${o.phone}`}>☎ Call</a>}
@@ -99,10 +100,10 @@ function RfCard({ o, step, canAct, onAct, onOpen, assign, picked, onPick }) {
         <span className="qc-amt">{inr(o.total)}</span>
         <PayTag o={o} />
         <span className="grow" />
-        <span className="sd-due wait">{rf.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}</span>
+        {(() => { const at = step === 2 && rf.processedAt ? rf.processedAt : rf.at; if (!at) return <span className="sd-due wait">{rf.kind === 'prepaid' ? 'Prepaid' : 'Partial paid'}</span>; const h = Math.max(0, (Date.now() - new Date(at).getTime()) / 3600e3); const d = Math.floor(h / 24); return <span className={`sd-due ${d >= 2 ? 'late' : 'wait'}`} title={`In this step since ${fmtWhen(at)}`}>Waiting {h < 24 ? `${Math.max(1, Math.floor(h))} h` : `${d} ${d === 1 ? 'day' : 'days'}`}</span>; })()}
         {assign && <AssigneeChip o={o} {...assign} />}
       </header>
-      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+      <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
       <div className="rf-amount"><span>{step === 1 ? 'To refund' : 'Refunded'}</span><b>{inr(rf.amount)}</b>{step === 2 && rf.ref ? <small>ref {rf.ref}</small> : null}</div>
       <div className="dq-note"><b>Why</b> “{rf.note}”<span className="muted"> · {rf.byName}, {fmtWhen(rf.at)}{rf.fromStage ? ` · from ${rf.fromStage}` : ''}</span></div>
       {step === 2 && rf.processedAt && <div className="dq-note"><b>Refund done</b><span className="muted"> · {rf.processedBy}, {fmtWhen(rf.processedAt)} · order cancelled, tag team-refund</span></div>}
@@ -136,6 +137,8 @@ export default function RefundQueue() {
   const assign = useAssign({ reload, show });
   const bulk = useBulkAssign({ items: all, enabled: isAdmin && (modes.refund1 !== 'off' || modes.refund2 !== 'off'), people, reload, show });
   const assignFor = (n) => { const mode = modes[`refund${n}`]; return mode && mode !== 'off' ? { mode, isAdmin, me: user.id, people, onAssign: assign } : null; };
+  const [openEmpty, setOpenEmpty] = useState({});
+  const emptyCol = (n) => n === 2 && !q && !who && data && (data.columns[2] || []).length === 0 && !openEmpty[2];
   const done = () => { setSheet(null); reload(); };
   return (
     <section>
@@ -148,9 +151,10 @@ export default function RefundQueue() {
       {bulk.bar}
       <Loading error={error} loading={loading && !data}>
         {data && (
-          <div className="dq-board">
+          <div className="dq-board" style={{ gridTemplateColumns: cols.map(([n]) => (emptyCol(n) ? '44px' : 'minmax(0, 1fr)')).join(' ') }}>
             {cols.map(([n, title, hint]) => {
               const items = data.columns[n] || [];
+              if (emptyCol(n)) return <button key={n} type="button" className="dq-col dq-strip" onClick={() => setOpenEmpty((m) => ({ ...m, [n]: true }))} title={`${title} is empty. Open it.`} aria-label={`${title}, empty. Open it.`}><span>Step {n} · 0</span></button>;
               return (
                 <div key={n} className="dq-col pend">
                   <div className="dq-colhead ch"><h2>{title}</h2><span className="sd-count">{items.length}</span><Info label={`About ${title}`}>{hint}</Info>{assignFor(n) && <Avatars items={items} />}</div>

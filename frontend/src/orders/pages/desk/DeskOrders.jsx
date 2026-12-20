@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { useApi } from '../../api.js';
 import { FilterBar, Loading } from '../../components.jsx';
 import { useAutoRefresh } from '../../flowUi.js';
@@ -47,7 +48,7 @@ export default function DeskOrders() {
                 <tbody>{data.rows.map((o) => (
                   <tr key={o.orderId} className="click" onClick={() => setOpen(o.orderId)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(o.orderId)}>
                     <td><b>{o.orderName}</b></td><td>{fmtDT(o.createdAt)}</td>
-                    <td>{o.name || '—'}<div className="muted">{[o.phone && fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
+                    <td>{tidyName(o.name) || '—'}<div className="muted">{[o.phone && fmtPhone(o.phone), o.city].filter(Boolean).join(' · ')}</div></td>
                     <td className="clip" title={o.items}>{o.items}</td><td className="num">{inr(o.total)}</td>
                     <td><PayTag o={o} />{o.partialAmount ? <div className="muted">paid {inr(o.partialAmount)}</div> : null}</td>
                     <td><StageTag stage={o.stage}>{o.status}</StageTag>{o.cancelReason && <div className="muted clip" title={o.cancelReason}>{o.cancelReason}</div>}</td>

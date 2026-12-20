@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { api, useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { int } from '../../format.js';
@@ -74,7 +73,6 @@ function CallBoard({ kind }) {
         who={<WhoFilter value={who} onChange={setWho} people={isAdmin ? people : []} show={!!anyAssign || !!who} />}
         info={<span>{kind === 'confirm' ? `New Shopify orders land in ${fu('FU1')}. ${L('actDnp')} moves an order to the next column; each column has its own timing.` : 'Orders land here after three unanswered confirm calls. Each follow-up is counted in hours from the previous no-answer.'}</span>}
       >
-        {isAdmin && <Link className="qb-gear" to="/orders/shopify-desk/settings#followups" title="Follow-up settings" aria-label="Follow-up settings"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M2 4.5h7M12.5 4.5H14M2 11.5h1.5M7 11.5h7" /><circle cx="10.7" cy="4.5" r="1.7" /><circle cx="5.3" cy="11.5" r="1.7" /></svg></Link>}
       </QueueBar>
       {isAdmin && picked.length > 0 && <BulkBar count={picked.length} people={people} busy={busy} onAssign={applyBulk} onUnassign={() => applyBulk('')} onClear={() => setPicked([])} />}
       <Loading error={error} loading={loading && !data}>

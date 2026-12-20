@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tidyName } from './deskKit.jsx';
 import { useApi } from '../../api.js';
 import { Loading } from '../../components.jsx';
 import { useToast } from '../../deskUi.jsx';
@@ -29,10 +30,10 @@ function CqCard({ o, canAct, now, offset, onChoose, onOpen, assign, picked, onPi
           <span className="qc-amt">{inr(o.total)}</span>
           <PayTag o={o} />
           <span className="grow" />
-          {since && <span className="sd-due wait" title="Time in this queue">Waiting {since}</span>}
+          {since && <span className={`sd-due ${cq.at && now + offset - new Date(cq.at).getTime() > 12 * 3600e3 ? 'late' : 'wait'}`} title="Time in this queue. Red after 12 h: these are final decisions.">Waiting {since}</span>}
           {assign && <AssigneeChip o={o} {...assign} />}
         </header>
-        <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+        <div className="qc-who"><b>{tidyName(o.name) || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
         {meta.length > 0 && <div className="qc-last">{meta.join(' · ')}</div>}
         {o.lastAction && <div className="qc-last" title={o.lastAction.label}>Last: {o.lastAction.label}</div>}
       </div>
