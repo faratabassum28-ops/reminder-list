@@ -573,6 +573,8 @@
 .oa-scope .side a:not(.rail-link):not(.active):active { background: var(--go-hover); }
 .oa-scope .side a.active:not(.rail-link) { background: var(--hl-mid); border: 1px solid #9ccbb9; color: var(--go); font-weight: 700; }
 .oa-scope .side a.sub:not(.rail-link):not(.active) { background: #fff; }
+.oa-scope .side a.sub:not(.rail-link):not(.active):hover { background: var(--go); border-color: var(--go); color: #fff; }
+.oa-scope .side a.sub:not(.rail-link):not(.active):hover .nl, .oa-scope .side a.sub:not(.rail-link):not(.active):hover svg { color: #fff; }
 .oa-scope .side .oa-foot a:not(.rail-link):not(.active) { background: #fff; color: var(--go); font-weight: 600; }
 .oa-scope .side .oa-foot a:not(.rail-link):not(.active):hover { background: var(--go); color: #fff; }
 
@@ -598,3 +600,15 @@
 
 /* queue tabs */
 .oa-scope .sd-tabs a:not(.on):hover { background: var(--hl-soft); color: var(--go); }
+
+/* ---------- stronger borders: cards and columns were blending into the background ---------- */
+.oa-scope .dq-col:is(.fu1, .fu2, .fu3, .pend) { border: 1.5px solid #c9d1c4; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6); }
+.oa-scope .sd-card.qc, .oa-scope .sd-card.qc.confirm, .oa-scope .sd-card.qc.pending, .oa-scope .sd-card.qc.late, .oa-scope .sd-card.qc.ready {
+  border: 1.5px solid #b9c4b4; box-shadow: 0 1px 3px rgba(20, 28, 40, .10);
+}
+.oa-scope .sd-card.qc:hover { border-color: var(--go); box-shadow: 0 6px 16px rgba(20, 28, 40, .12); }
+.oa-scope .sd-card.qc.tone-late { border-color: #e2a39d; }
+.oa-scope .sd-card.qc.tone-due { border-color: #e3c27d; }
+.oa-scope .sd-card.qc.selected { border-color: var(--go); box-shadow: 0 0 0 2px rgba(31, 92, 74, .22); }
+/* divider between the order details and the action buttons */
+.oa-scope .sd-card.qc .qc-actions { border-top: 1px solid #e3e8df; padding-top: 10px; margin-top: 8px; }
