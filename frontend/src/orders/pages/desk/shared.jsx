@@ -380,7 +380,7 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
   const it = itemsShort(o.items);
   const urgent = (o.rtoRisk && o.rtoRisk.level === 'high') || (o.dueAt && new Date(o.dueAt).getTime() - (now + offset) <= 2 * 3600e3);
   return (
-    <article className={`sd-card qc ${o.stage} fu${o.fuNo} ${late ? 'late' : ready ? 'ready' : ''}`} aria-label={`${o.orderName}, ${o.status}`}>
+    <article className={`sd-card qc ${o.stage} fu${o.fuNo} ${late ? 'late' : ready ? 'ready' : ''} tone-${late ? 'late' : ready ? 'due' : 'ok'}${picked ? ' selected' : ''}`} aria-label={`${o.orderName}, ${o.status}`}>
       <header className="qc-top">
         {onPick && <input type="checkbox" className="dq-pick" checked={!!picked} onChange={() => onPick(o.orderId)} aria-label={`Select ${o.orderName}`} />}
         <button className="link" onClick={() => onOpen(o.orderId)}>{o.orderName}</button>
@@ -391,7 +391,8 @@ export function QueueCard({ o, now, offset, canAct, onUpdate, onOpen, assign = n
         <MoreMenu className="sm" items={[rf.item]} />
       </header>
       {urgent && <div className="qc-chips"><PayTag o={o} pay={false} /><DueChip o={o} now={now} offset={offset} urgentOnly /></div>}
-      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="muted"> · {o.city}</span> : null}{it.main ? <span className="muted"> · <span title={it.full}>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</span></span> : <span className="muted"> · Items not loaded</span>}</div>
+      <div className="qc-who"><b>{o.name || 'No name'}</b>{o.city ? <span className="qc-city">{o.city}</span> : null}</div>
+      <div className="qc-item" title={it.full}>{it.main ? <>{it.main}{it.extra ? <em className="qc-plus"> +{it.extra}</em> : null}</> : 'Items not loaded'}</div>
       {o.lastAction && <div className="qc-last" title={fmtWhen(o.lastAction.at)}>Last: {o.lastAction.label}</div>}
       <div className="qc-actions">
         {o.phone ? <a className="btn sd-call" href={`tel:${o.phone}`} aria-label={`${L('btnCall')} ${fmtPhone(o.phone)}`}><PhoneIcon /> {L('btnCall') || 'Call'}<span className="qc-num">{fmtPhone(o.phone).replace(/^\+91\s/, '')}</span></a> : <span className="btn ghost" aria-disabled="true">No phone number</span>}
