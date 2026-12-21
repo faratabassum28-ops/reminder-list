@@ -39,7 +39,7 @@ import { runTicketReminders, inReminderWindow } from "./utils/ticketReminders.js
 import { runSlipReminders } from "./utils/slipReminders.js";
 import { getSettings } from "./models/Settings.js";
 import { sendDailyReminders } from "./utils/sendDailyReminders.js";
-import { requireAuth, requireAdmin, requireApp } from "./middleware/auth.js";
+import { requireAuth, requireAdmin, requireApp, requireCertAdmin } from "./middleware/auth.js";
 import TaskInstance from "./models/TaskInstance.js";
 import User from "./models/User.js";
 import { TRACKING_START } from "./utils/trackingStart.js";
@@ -169,7 +169,7 @@ app.use(compression({ threshold: 1024 }));
 
 app.use("/api/auth", authRoutes);
 app.use("/api/quiz-certificates/intake", quizcert.publicRouter); // secret-protected, called by the Google Sheet
-app.use("/api/quiz-certificates", requireAuth, requireAdmin, quizcert.router);
+app.use("/api/quiz-certificates", requireAuth, requireApp("certificates"), requireCertAdmin, quizcert.router);
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 // Everything below requires a signed-in user. Doers/Tasks/Master/

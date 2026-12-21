@@ -22,6 +22,7 @@ const Generate = lazyRetry(() => import("./pages/Generate.jsx"));
 const Edit = lazyRetry(() => import("./pages/Edit.jsx"));
 const History = lazyRetry(() => import("./pages/History.jsx"));
 const ChangeRequests = lazyRetry(() => import("./pages/ChangeRequests.jsx"));
+const QuizCertificates = lazyRetry(() => import("../pages/QuizCertificates.jsx"));
 const Account = lazyRetry(() => import("../pages/Account.jsx"));
 
 const I = {
@@ -67,6 +68,7 @@ function Shell() {
   const links = [
     { to: C, label: "All certificates", end: true, icon: "gallery" },
     ...(isAdmin ? [{ to: `${C}/new`, label: "Upload certificate", icon: "upload" }] : []),
+    ...(isAdmin ? [{ to: `${C}/quiz`, label: "Quiz certificates", icon: "history" }] : []),
     { to: `${C}/issued`, label: "Issued certificates", icon: "history" },
     { to: `${C}/requests`, label: isAdmin ? "Change requests" : "My change requests", icon: "requests", badge: pending },
   ];
@@ -175,6 +177,7 @@ function Shell() {
               <Route path="new" element={isAdmin ? <NewTemplate /> : <Navigate to={C} replace />} />
               <Route path="t/:id" element={<Generate />} />
               <Route path="t/:id/edit" element={isAdmin ? <Edit /> : <Navigate to={C} replace />} />
+              <Route path="quiz" element={isAdmin ? <QuizCertificates /> : <Navigate to={C} replace />} />
               <Route path="issued" element={<History />} />
               <Route path="requests" element={<ChangeRequests />} />
               <Route path="account" element={<Account />} />
