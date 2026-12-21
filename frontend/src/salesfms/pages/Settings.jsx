@@ -5,6 +5,7 @@ import { api } from "../api.js";
 import { useLeads } from "../LeadsContext.jsx";
 import { fmt } from "../leadUtils.js";
 import { Panel } from "../ui.jsx";
+import VslAssign from "./VslAssign.jsx";
 import TimeField, { clock24 } from "../TimeField.jsx";
 
 const MAX_FU = 10;
@@ -125,6 +126,8 @@ function Form({ cfg, load, sync, toast, leads, workshops }) {
         <p className="ld-small" style={{ marginTop: 0 }}>Revenue on <b>Closer Performance</b> comes from the “Closed By” column of the revenue sheet. If a closer is spelled differently there, their money lands in “Not matched to a closer”. Map each spelling to the team member — one per line, <code>name in sheet = team member</code>, for example <code>Faraz = Fara</code>.</p>
         <textarea className="ld-textarea" rows={4} value={aliasText} onChange={(e) => setAliasText(e.target.value)} placeholder={"Faraz = Fara\nPriya S = Priya"} aria-label="Closer name mapping" />
       </Panel>
+
+      <VslAssign />
 
       <Panel title="Call status options">
         <Field label="Comma separated" hint="These become the one-tap buttons callers see."><input className="ld-input" value={st} onChange={(e) => setSt(e.target.value)} /></Field>

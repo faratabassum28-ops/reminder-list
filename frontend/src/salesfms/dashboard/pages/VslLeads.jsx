@@ -32,6 +32,7 @@ function VslList() {
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [start, setStart] = useState("");
+  const [callers, setCallers] = useState(null); // admin only
   const [tab, setTab] = useState("today");
   const [call, setCall] = useState(null); // the call being logged
   const [saving, setSaving] = useState(false);
@@ -54,7 +55,7 @@ function VslList() {
     setLoading(true);
     setError("");
     return api.sd("/vsl-leads", fresh ? { fresh: 1 } : {})
-      .then((d) => setLeads(d.leads))
+      .then((d) => { setLeads(d.leads); setCallers(d.callers || null); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   };
@@ -65,6 +66,10 @@ function VslList() {
       ? <div className="sd-notice sd-error">{error} <button type="button" className="ld-btn" onClick={() => load(true)}>Try again</button></div>
       : <p>Loading VSL leads…</p>;
   }
+
+  const assign = (key, assignedTo) => api.sdVslAssignee({ key, assignedTo })
+    .then(() => load()).then(() => window.dispatchEvent(new Event("vsl-changed")))
+    .catch((e) => setError(e.message));
 
   const q = query.trim().toLowerCase();
   const inTab = (l, t) => t === "all" || dueGroup(l) === t;
@@ -96,9 +101,9 @@ function VslList() {
       {error && <div className="sd-notice sd-error">{error}</div>}
       <div className="table-wrap" style={{ maxHeight: "70vh", overflow: "auto" }}>
         <table className="table">
-          <thead><tr><th>Lead</th><th>Phone</th><th>Profile</th><th>Call slot</th><th>Invest</th><th>Start</th><th>Ad</th><th>Registered</th><th>Follow-up</th></tr></thead>
+          <thead><tr><th>Lead</th><th>Phone</th><th>Profile</th><th>Call slot</th><th>Invest</th><th>Start</th><th>Ad</th><th>Registered</th><th>Follow-up</th>{callers && <th>Assigned to</th>}</tr></thead>
           <tbody>
-            {shown.length === 0 && <tr><td colSpan={9}>No leads here.</td></tr>}
+            {shown.length === 0 && <tr><td colSpan={10}>No leads here.</td></tr>}
             {shown.map((l, i) => (
               <tr key={`${l.email}-${i}`}>
                 <td><b>{`${l.firstName} ${l.lastName}`.trim() || "—"}</b><br /><small>{l.email}</small></td>
@@ -114,6 +119,14 @@ function VslList() {
                   {l.note && <><br /><small>{l.note}</small></>}<br />
                   <button type="button" className="ld-btn" onClick={() => setCall({ key: l.key, name: l.firstName || l.email, status: "", note: "", nextAt: "" })}>Log call</button>
                 </td>
+                {callers && (
+                  <td>
+                    <select aria-label="Assigned to" value={l.assignedTo} onChange={(e) => assign(l.key, e.target.value)}>
+                      <option value="">Unassigned</option>
+                      {[...new Set([...callers, l.assignedTo].filter(Boolean))].map((n) => <option key={n}>{n}</option>)}
+                    </select>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

@@ -90,7 +90,6 @@ function Shell() {
   // red dot on VSL Leads while any call is due today or delayed
   const [vslPending, setVslPending] = useState(false);
   useEffect(() => {
-    if (!admin) return undefined;
     const check = () => api.sd("/vsl-leads").then((d) => {
       const end = new Date(); end.setHours(23, 59, 59, 999);
       setVslPending(d.leads.some((x) => x.due && new Date(x.due) <= end));
@@ -99,13 +98,14 @@ function Shell() {
     const timer = setInterval(check, 5 * 60 * 1000);
     window.addEventListener("vsl-changed", check);
     return () => { clearInterval(timer); window.removeEventListener("vsl-changed", check); };
-  }, [admin]);
+  }, []);
   // Sales FMS: every lead lands in FU1 straight from the sheet — no Day 1 / Day 2 attendee stages.
   const links = [
     { section: admin ? "Command centre" : "My work" },
     ...(admin ? [{ to: "/board", label: "Daily Board", icon: "board" }] : []),
     ...(admin ? [{ to: "/hub", label: "Team Hub", icon: "hub" }] : []), // Assignments + Team Performance + Reports, one place
-    ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }, { to: "/vsl-leads", label: "VSL Leads", icon: "dashboard", dot: vslPending }] : []),
+    ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }] : []),
+    { to: "/vsl-leads", label: "VSL Leads", icon: "dashboard", dot: vslPending },
     { to: "/planner", label: "Call Planner", icon: "planner", badge: overdue, tone: "bad" },
     { to: "/tasks", label: "Today Follow-ups", icon: "tasks", badge: todayCount },
     { to: "/followups", label: "Delayed Follow-ups", icon: "followups", badge: followCount, tone: "bad" },
@@ -210,7 +210,7 @@ function Shell() {
               <Route path="assignments" element={<Navigate to={BASE + "/hub"} replace />} />
               <Route path="closers" element={<CloserPerformance />} />
               <Route path="revenue/*" element={guard(<SalesDashboard />)} />
-              <Route path="vsl-leads" element={guard(<VslLeads />)} />
+              <Route path="vsl-leads" element={<VslLeads />} />
               <Route path="reports" element={admin ? <Navigate to={BASE + "/hub"} replace /> : <Reports />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="tasks" element={<Tasks />} />

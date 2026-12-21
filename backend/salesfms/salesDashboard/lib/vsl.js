@@ -1,6 +1,7 @@
 // VSL leads: read straight from the Tarot Mastery MasterSheet (LeadMasterSheet tab), cached for 5 minutes.
 import mongoose from 'mongoose';
 import { db } from '../../db.js';
+import { Team } from '../../team.js';
 import { fetchTab } from './sources.js';
 
 const SHEET_ID = process.env.SD_VSL_SHEET_ID || '1bkWMhSekS4XAd4QCnanMXVJSSqhr5sQ495LMf54NY4c';
@@ -40,7 +41,46 @@ const Call = db().models.VslFollowUp || db().model('VslFollowUp', new mongoose.S
   key: { type: String, unique: true },
   calls: [{ _id: false, at: Date, status: String, note: String }],
   next: Date, // null = closed, nothing more to do
+  assignedTo: String,
 }));
+
+// ---- assignment: auto = 1:1 (whoever has the fewest VSL leads gets the next one), manual = admin picks ----
+const Settings = db().models.VslSettings || db().model('VslSettings', new mongoose.Schema({ mode: String, people: [String] }));
+
+export const callerNames = async () => (await Team.callers()).map((u) => u.leadName || u.name);
+export async function getAssignConfig() {
+  const s = await Settings.findOne().lean();
+  return { mode: s?.mode || 'auto', people: s?.people || [], callers: await callerNames() }; // no people ticked = all callers
+}
+export async function saveAssignConfig({ mode, people } = {}) {
+  await Settings.updateOne({}, { mode: mode === 'manual' ? 'manual' : 'auto', people: Array.isArray(people) ? people.map(String) : [] }, { upsert: true });
+}
+export async function setAssignee({ key, assignedTo } = {}) {
+  if (!key) throw new Error('Lead is missing.');
+  await Call.updateOne({ key: String(key) }, { $set: { assignedTo: String(assignedTo || '') } }, { upsert: true });
+}
+export const assigneeOf = async (key) => (await Call.findOne({ key: String(key) }).lean())?.assignedTo || '';
+
+let assigning = Promise.resolve(); // one run at a time, so two page loads cannot share out the same lead twice
+function autoAssign(leads) {
+  assigning = assigning.catch(() => {}).then(async () => {
+    const cfg = await getAssignConfig();
+    const pool = cfg.callers.filter((n) => !cfg.people.length || cfg.people.includes(n));
+    if (cfg.mode !== 'auto' || !pool.length) return;
+    const saved = new Map((await Call.find().lean()).map((c) => [c.key, c]));
+    const load = new Map(pool.map((n) => [n, 0]));
+    for (const l of leads) { const n = saved.get(keyOf(l))?.assignedTo; if (load.has(n)) load.set(n, load.get(n) + 1); }
+    for (const l of [...leads].reverse()) { // oldest first
+      const c = saved.get(keyOf(l));
+      if (c?.assignedTo || (c?.calls?.length && !c.next)) continue;
+      const [name] = [...load].sort((a, b) => a[1] - b[1])[0];
+      await setAssignee({ key: keyOf(l), assignedTo: name });
+      saved.set(keyOf(l), { ...c, assignedTo: name });
+      load.set(name, load.get(name) + 1);
+    }
+  });
+  return assigning;
+}
 
 const keyOf = (l) => (l.email || l.phone).toLowerCase();
 
@@ -64,12 +104,13 @@ function firstDue(registered) {
 export async function getVslLeads(fresh) {
   if (!fresh && !(cache && Date.now() - cache.at < 5 * 60 * 1000)) fresh = true;
   if (fresh) cache = { at: Date.now(), leads: toLeads(await fetchTab(SHEET_ID, TAB)) };
+  await autoAssign(cache.leads);
   const saved = new Map((await Call.find().lean()).map((c) => [c.key, c]));
   return {
     leads: cache.leads.map((l) => {
       const c = saved.get(keyOf(l));
       const last = c?.calls?.at(-1);
-      return { ...l, key: keyOf(l), due: c ? c.next : firstDue(l.registered), attempts: c?.calls?.length || 0, status: last?.status || '', note: last?.note || '' };
+      return { ...l, key: keyOf(l), assignedTo: c?.assignedTo || '', due: c?.calls?.length ? c.next : firstDue(l.registered), attempts: c?.calls?.length || 0, status: last?.status || '', note: last?.note || '' };
     }),
   };
 }
