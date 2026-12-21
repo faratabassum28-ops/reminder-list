@@ -66,7 +66,7 @@
 .hub-card-leadfms { --tone: #5b5fe0; animation-delay: 0.48s; }
 .hub-card-salesfms { --tone: #0d9488; animation-delay: 0.56s; }
 .hub-card-helpslip { --tone: #c2491a; animation-delay: 0.64s; }
-.hub-card-attendance { --tone: #c21f63; animation-delay: 0.72s; }
+.hub-card-attendance { --tone: #5f8a14; animation-delay: 0.72s; }
 
 /* the managers also get the company Team Performance on top, which wants more room */
 .hub-main.hub-main-wide { width: min(1180px, 100%); }
