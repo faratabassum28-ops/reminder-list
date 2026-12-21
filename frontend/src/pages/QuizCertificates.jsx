@@ -2,16 +2,21 @@ import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import { useToast } from "../components/Toast.jsx";
+import InlineLoader from "../components/InlineLoader.jsx";
 
 export default function QuizCertificates() {
   const [data, setData] = useState(null);
   const [test, setTest] = useState({ name: "", email: "" });
   const [sending, setSending] = useState(false);
   const [sheet, setSheet] = useState(null);
+  const [sheetLoading, setSheetLoading] = useState(true);
   const toast = useToast();
   const load = () => api.quizCert("").then(setData).catch((e) => toast(e.message, "bad"));
   useEffect(() => { load(); }, []);
-  const loadSheet = () => api.quizCert("/responses").then(setSheet).catch((e) => toast(e.message, "bad"));
+  const loadSheet = () => {
+    setSheetLoading(true);
+    return api.quizCert("/responses").then(setSheet).catch((e) => toast(e.message, "bad")).finally(() => setSheetLoading(false));
+  };
   useEffect(() => { loadSheet(); }, []);
   const act = (path, options) => api.quizCert(path, options).then(load).catch((e) => toast(e.message, "bad"));
 
@@ -28,7 +33,7 @@ export default function QuizCertificates() {
     }
   };
 
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data) return <p className="muted"><InlineLoader label="Loading certificates" block /></p>;
   return (
     <>
       <PageHeader title="Quiz Certificates" subtitle={`Students scoring more than ${data.passMark} get a certificate by email.`} />
@@ -71,10 +76,11 @@ export default function QuizCertificates() {
           </tbody>
         </table>
       </div>
-      <h3 style={{ marginTop: 28 }}>All responses{sheet ? ` (${sheet.rows.length})` : ""}</h3>
-      <p><button type="button" className="btn-ghost" onClick={() => { load(); loadSheet(); }}>Refresh</button></p>
-      {sheet && sheet.rows.length === 0 && <p className="muted">No responses copied from the sheet yet.</p>}
-      {sheet && sheet.rows.length > 0 && (
+      <h3 style={{ marginTop: 28 }}>All responses{sheet && !sheetLoading ? ` (${sheet.rows.length})` : ""}</h3>
+      <p><button type="button" className="btn-ghost" disabled={sheetLoading} onClick={() => { load(); loadSheet(); }}>{sheetLoading ? "Loading…" : "Refresh"}</button></p>
+      {sheetLoading && <p className="muted"><InlineLoader label="Loading all responses, this can take a few seconds" block /></p>}
+      {!sheetLoading && sheet && sheet.rows.length === 0 && <p className="muted">No responses copied from the sheet yet.</p>}
+      {!sheetLoading && sheet && sheet.rows.length > 0 && (
         <div className="table-wrap" style={{ maxHeight: "70vh", overflow: "auto" }}>
           <table className="table">
             <thead><tr>{sheet.headers.map((h, i) => <th key={i} style={{ minWidth: 160 }}>{h}</th>)}</tr></thead>
