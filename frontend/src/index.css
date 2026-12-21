@@ -880,6 +880,7 @@ a.generate-btn { display: inline-block; text-decoration: none; }
   font-size: 13px;
 }
 .holiday-form { margin-bottom: 12px; }
+.holiday-row { margin-bottom: 8px; }
 .holiday-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
 .holiday-list li {
   display: flex;

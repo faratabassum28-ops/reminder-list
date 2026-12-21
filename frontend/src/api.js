@@ -451,6 +451,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  addHolidays: (items) =>
+    request("/settings/holidays/bulk", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+
   removeHoliday: (id) =>
     request(`/settings/holidays/${id}`, {
       method: "DELETE",

@@ -172,6 +172,26 @@ router.post("/holidays", needAdmin, wrap(async (req, res) => {
   if (await lockOf(R.monthOf(c.value.date))) return err(res, 409, `${R.monthOf(c.value.date)} is locked. Unlock it first.`);
   res.status(201).json(shapeHoliday(await AttHoliday.create(c.value)));
 }));
+// Several holidays in one go. Every row is checked before anything is saved; ones already on the calendar are skipped.
+router.post("/holidays/bulk", needAdmin, wrap(async (req, res) => {
+  const { items, appliesTo } = req.body || {};
+  if (!Array.isArray(items) || !items.length) return err(res, 400, "Add at least one holiday");
+  if (items.length > 100) return err(res, 400, "Add up to 100 holidays at a time");
+  const values = [];
+  for (const [i, row] of items.entries()) {
+    const c = await cleanHoliday({ ...row, appliesTo });
+    if (c.error) return err(res, 400, `Row ${i + 1}: ${c.error}`);
+    values.push(c.value);
+  }
+  const locked = await lockedSet([...new Set(values.map((v) => R.monthOf(v.date)))]);
+  if (locked.size) return err(res, 409, `${[...locked][0]} is locked. Unlock it first.`);
+  const keyOf = (h) => `${h.date}|${h.name.toLowerCase()}`;
+  const existing = await AttHoliday.find({ date: { $in: values.map((v) => v.date) } }).lean();
+  const seen = new Set(existing.map(keyOf));
+  const fresh = values.filter((v) => !seen.has(keyOf(v)) && seen.add(keyOf(v)));
+  if (fresh.length) await AttHoliday.insertMany(fresh);
+  res.status(201).json({ added: fresh.length, skipped: values.length - fresh.length });
+}));
 router.put("/holidays/:id", needAdmin, wrap(async (req, res) => {
   if (!isId(req.params.id)) return err(res, 404, "Not found");
   const c = await cleanHoliday(req.body || {});

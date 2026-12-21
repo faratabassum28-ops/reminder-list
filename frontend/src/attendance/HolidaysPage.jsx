@@ -20,7 +20,7 @@ export default function HolidaysPage() {
   };
   return (
     <>
-      <PageHeader title="Company Holidays" subtitle="Paid days off for everyone, or for chosen departments. They never use anyone's Extra Holiday." meta={admin && <button type="button" onClick={() => setEdit({ date: "", name: "", type: "full", appliesTo: [] })}>Add holiday</button>} />
+      <PageHeader title="Company Holidays" subtitle="Paid days off for everyone, or for chosen departments. They never use anyone's Extra Holiday." meta={admin && <button type="button" onClick={() => setEdit({})}>Add holidays</button>} />
       <div className="at-bar">
         <div className="at-monthnav">
           <button type="button" className="btn-ghost" onClick={() => setYear(String(Number(year) - 1))}>‹</button>
@@ -51,22 +51,39 @@ export default function HolidaysPage() {
 }
 
 function HolidayModal({ h, departments, onClose, onSaved }) {
-  const [f, setF] = useState({ date: h.date || "", name: h.name || "", type: h.type || "full", appliesTo: h.appliesTo || [] });
+  const [f, setF] = useState({ appliesTo: h.appliesTo || [] });
+  const blank = { date: "", name: "", type: "full" };
+  const [items, setItems] = useState([h._id ? { date: h.date, name: h.name, type: h.type } : blank]);
+  const setItem = (i, patch) => setItems((p) => p.map((r, n) => (n === i ? { ...r, ...patch } : r)));
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const save = async (e) => {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await api.att(h._id ? `/holidays/${h._id}` : "/holidays", { method: h._id ? "PUT" : "POST", body: JSON.stringify(f) }); onSaved(); } catch (x) { setErr(x.message); setBusy(false); }
+    try {
+      if (h._id) await api.att(`/holidays/${h._id}`, { method: "PUT", body: JSON.stringify({ ...items[0], ...f }) });
+      else {
+        const r = await api.att("/holidays/bulk", { method: "POST", body: JSON.stringify({ items, ...f }) });
+        toast(`${r.added} added${r.skipped ? `, ${r.skipped} already on the calendar` : ""}`, "good");
+      }
+      onSaved();
+    } catch (x) { setErr(x.message); setBusy(false); }
   };
   const toggle = (d) => setF((p) => ({ ...p, appliesTo: p.appliesTo.includes(d) ? p.appliesTo.filter((x) => x !== d) : [...p.appliesTo, d] }));
   return (
-    <Modal title={h._id ? "Edit holiday" : "Add holiday"} onClose={onClose}>
+    <Modal title={h._id ? "Edit holiday" : "Add holidays"} onClose={onClose} wide>
       <form onSubmit={save}>
-        <label className="modal-field">Date<input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
-        <label className="modal-field">Name<input required maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Diwali" /></label>
-        <label className="modal-field">Type
-          <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}><option value="full">Full day</option><option value="half">Half day</option></select>
-        </label>
+        {items.map((r, i) => (
+          <div className="at-row" key={i}>
+            <label className="modal-field">Date<input type="date" required value={r.date} onChange={(e) => setItem(i, { date: e.target.value })} /></label>
+            <label className="modal-field">Name<input required maxLength={80} value={r.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="Diwali" /></label>
+            <label className="modal-field">Type
+              <select value={r.type} onChange={(e) => setItem(i, { type: e.target.value })}><option value="full">Full day</option><option value="half">Half day</option></select>
+            </label>
+            {items.length > 1 && <button type="button" className="btn-ghost danger" onClick={() => setItems(items.filter((_, n) => n !== i))}>Remove</button>}
+          </div>
+        ))}
+        {!h._id && <button type="button" className="btn-ghost" onClick={() => setItems([...items, blank])}>Add another date</button>}
         <div className="modal-field">Applies to (tick none for everyone)
           <div className="at-days">{departments.map((d) => <label key={d} className="at-check"><input type="checkbox" checked={f.appliesTo.includes(d)} onChange={() => toggle(d)} /> {d}</label>)}</div>
         </div>

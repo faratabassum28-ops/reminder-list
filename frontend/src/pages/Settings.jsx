@@ -13,7 +13,8 @@ function toDateInputValue(d) {
 export default function Settings() {
   const [settings, setSettings] = useState(null);
   const [holidays, setHolidays] = useState(null);
-  const [holidayForm, setHolidayForm] = useState({ date: "", label: "" });
+  const [holidayForm, setHolidayForm] = useState([{ date: "", label: "" }]);
+  const [addingHolidays, setAddingHolidays] = useState(false);
   const [mailerConfigured, setMailerConfigured] = useState(null);
   const [saving, setSaving] = useState(false);
   const [sendingNow, setSendingNow] = useState(false);
@@ -40,15 +41,21 @@ export default function Settings() {
     }
   };
 
-  const addHoliday = async (e) => {
+  const setHolidayRow = (i, patch) =>
+    setHolidayForm((rows) => rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
+
+  const addHolidays = async (e) => {
     e.preventDefault();
+    setAddingHolidays(true);
     try {
-      await api.addHoliday(holidayForm);
-      setHolidayForm({ date: "", label: "" });
+      const { added, skipped } = await api.addHolidays(holidayForm);
+      setHolidayForm([{ date: "", label: "" }]);
       load();
-      toast("Holiday added", "good");
+      toast(`${added} holiday${added === 1 ? "" : "s"} added${skipped ? `, ${skipped} already marked` : ""}`, "good");
     } catch (err) {
       toast(err.message, "bad");
+    } finally {
+      setAddingHolidays(false);
     }
   };
 
@@ -125,12 +132,26 @@ export default function Settings() {
         <section className="settings-card">
           <h3>Holidays</h3>
           <p className="settings-hint">Specific non-working dates within the schedule horizon.</p>
-          <form className="inline-form holiday-form" onSubmit={addHoliday}>
-            <input type="date" required value={holidayForm.date}
-              onChange={(e) => setHolidayForm({ ...holidayForm, date: e.target.value })} />
-            <input placeholder="Label (optional)" value={holidayForm.label}
-              onChange={(e) => setHolidayForm({ ...holidayForm, label: e.target.value })} />
-            <button type="submit">Add Holiday</button>
+          <form className="holiday-form" onSubmit={addHolidays}>
+            {holidayForm.map((row, i) => (
+              <div className="inline-form holiday-row" key={i}>
+                <input type="date" required aria-label="Holiday date" value={row.date}
+                  onChange={(e) => setHolidayRow(i, { date: e.target.value })} />
+                <input placeholder="Label (optional)" value={row.label}
+                  onChange={(e) => setHolidayRow(i, { label: e.target.value })} />
+                {holidayForm.length > 1 && (
+                  <button type="button" className="link-btn danger"
+                    onClick={() => setHolidayForm(holidayForm.filter((_, n) => n !== i))}>Remove</button>
+                )}
+              </div>
+            ))}
+            <div className="inline-form">
+              <button type="button" className="btn-ghost"
+                onClick={() => setHolidayForm([...holidayForm, { date: "", label: "" }])}>Add another date</button>
+              <button type="submit" disabled={addingHolidays}>
+                {holidayForm.length > 1 ? `Add ${holidayForm.length} holidays` : "Add holiday"}
+              </button>
+            </div>
           </form>
           <ul className="holiday-list">
             {holidays === null && <li className="muted"><InlineLoader label="Loading holidays" /></li>}
