@@ -2,7 +2,8 @@
 import express from "express";
 import fs from "node:fs";
 import mongoose from "mongoose";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, rgb } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import { sendMail } from "../utils/mailer.js";
 
 const { Schema, model } = mongoose;
@@ -16,17 +17,32 @@ const Result = model("QuizCert", new Schema({
 const Conf = model("QuizCertSetting", new Schema({ enabled: { type: Boolean, default: false }, passMark: { type: Number, default: 40 } }));
 const getConf = async () => (await Conf.findOne()) || Conf.create({});
 
-// Uses backend/quizcert/template.png as the design when present.
+// Layout copied from the approved "Mastery Certificate Design" PDF (A4 landscape, 842 x 595 pt).
+// template.jpg is that design with the name and the date left blank; both are drawn on top as live text.
+const asset = (f) => fs.readFileSync(new URL(`./${f}`, import.meta.url));
+const ORANGE = rgb(0.9098, 0.4275, 0.1686); // #E86D2B, same as "Completion"
+const NAME = { x: 278.9, y: 269.5, size: 31, maxWidth: 520 };
+const DATE = { x: 548.7, y: 188.2, size: 22 };
+
+// "28 June, 2026" (Indian time), the way the design writes it.
+const certDate = (d = new Date()) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.day} ${p.month}, ${p.year}`;
+};
+
+// Fonts are embedded whole (subsetting this font drops letters in pdf-lib).
 async function makePdf(name) {
   const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
   const page = pdf.addPage([842, 595]);
-  const font = await pdf.embedFont(StandardFonts.TimesRomanBold);
-  const centre = (text, y, size) => page.drawText(text, { x: (842 - font.widthOfTextAtSize(text, size)) / 2, y, size, font, color: rgb(0.2, 0.1, 0.3) });
-  const template = new URL("./template.png", import.meta.url);
-  if (fs.existsSync(template)) page.drawImage(await pdf.embedPng(fs.readFileSync(template)), { x: 0, y: 0, width: 842, height: 595 });
-  else { centre("Certificate of Completion", 430, 36); centre("Tarot Mastery", 370, 24); }
-  centre(name, 285, 34);
-  centre(new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "long" }), 120, 16);
+  page.drawImage(await pdf.embedJpg(asset("template.jpg")), { x: 0, y: 0, width: 842, height: 595 });
+  const nameFont = await pdf.embedFont(asset("fonts/CormorantGaramond-SemiBold.ttf"), { subset: false });
+  const dateFont = await pdf.embedFont(asset("fonts/CormorantGaramond-Bold.ttf"), { subset: false });
+  const text = String(name || "").replace(/\s+/g, " ").trim();
+  const fit = Math.min(1, NAME.maxWidth / nameFont.widthOfTextAtSize(text, NAME.size)); // long names shrink, never overflow
+  page.drawText(text, { x: NAME.x, y: NAME.y, size: NAME.size * fit, font: nameFont, color: ORANGE });
+  page.drawText(certDate(), { x: DATE.x, y: DATE.y, size: DATE.size, font: dateFont, color: rgb(0, 0, 0) });
   return Buffer.from(await pdf.save());
 }
 
