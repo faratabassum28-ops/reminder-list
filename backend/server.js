@@ -32,6 +32,7 @@ import emi from "./emi/index.js";
 import leadfms from "./leadfms/index.js";
 import salesfms from "./salesfms/index.js";
 import attendance from "./attendance/index.js";
+import * as quizcert from "./quizcert/index.js";
 import { syncOrdersTeam } from "./utils/ordersTeam.js";
 import { syncEmiTeam } from "./utils/emiTeam.js";
 import { runTicketReminders, inReminderWindow } from "./utils/ticketReminders.js";
@@ -167,6 +168,8 @@ app.use((req, res, next) => {
 app.use(compression({ threshold: 1024 }));
 
 app.use("/api/auth", authRoutes);
+app.use("/api/quiz-certificates/intake", quizcert.publicRouter); // secret-protected, called by the Google Sheet
+app.use("/api/quiz-certificates", requireAuth, requireAdmin, quizcert.router);
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
 // Everything below requires a signed-in user. Doers/Tasks/Master/

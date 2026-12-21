@@ -10,6 +10,7 @@ const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Notifications = lazyRetry(() => import("./pages/Notifications.jsx"));
 const Messages = lazyRetry(() => import("./pages/Messages.jsx"));
 const Account = lazyRetry(() => import("./pages/Account.jsx"));
+const QuizCertificates = lazyRetry(() => import("./pages/QuizCertificates.jsx"));
 const TicketsApp = lazyRetry(() => import("./tickets/TicketsApp.jsx"));
 const Hub = lazyRetry(() => import("./pages/Hub.jsx"));
 const AdminSettings = lazyRetry(() => import("./pages/AdminSettings.jsx"));
@@ -58,6 +59,7 @@ const adminLinks = [
   { to: "/doers", label: "Doer List", icon: "doers" },
   { to: "/settings", label: "Settings", icon: "settings" },
   { to: "/admin/apps", label: "Admin Settings", icon: "users" },
+  { to: "/quiz-certificates", label: "Quiz Certificates", icon: "settings" },
 ];
 
 // Wraps admin-only pages — someone could type /settings or /users into the
@@ -419,6 +421,7 @@ export default function App() {
           <Route path="/submissions" element={<SubmissionLog />} />
           <Route path="/messages" element={<Messages />} />
           <Route path="/account" element={<Account />} />
+          <Route path="/quiz-certificates" element={<AdminRoute isAdmin={isAdmin}><QuizCertificates /></AdminRoute>} />
           <Route path="/settings" element={<AdminRoute isAdmin={isAdmin}><Settings /></AdminRoute>} />
           <Route path="/users" element={<Navigate to="/admin/people" replace />} />
           <Route path="/notifications" element={<AdminRoute isAdmin={isAdmin}><Notifications /></AdminRoute>} />
