@@ -164,7 +164,9 @@ export const planFor = (ts, cfg, plan = cfg.plan) => {
   let prev = null;
   return plan.map((p, i) => {
     let at = slotAt(ts, cfg, p.days, p.time);
-    if (prev && +p.days > +plan[i - 1].days && at <= prev) at = adj(new Date(+prev + 864e5), cfg);
+    // Every step comes AFTER the one before it. When FU1's time has already passed it moves to tomorrow, and FU2 / FU3 move with it
+    // (same day as FU1, later in the day) instead of staying on an earlier day than FU1.
+    while (prev && at <= prev) at = adj(new Date(+at + 864e5), cfg);
     prev = at;
     return { planned: at };
   });
