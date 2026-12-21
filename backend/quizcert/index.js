@@ -11,6 +11,7 @@ const Result = model("QuizCert", new Schema({
   name: String, score: Number,
   status: { type: String, default: "held" }, // held | sending | sent | failed | not passed
   error: String, sentAt: Date,
+  answers: [{ _id: false, q: String, a: String }],
 }, { timestamps: true }));
 const Conf = model("QuizCertSetting", new Schema({ enabled: { type: Boolean, default: false }, passMark: { type: Number, default: 40 } }));
 const getConf = async () => (await Conf.findOne()) || Conf.create({});
@@ -29,17 +30,21 @@ async function makePdf(name) {
   return Buffer.from(await pdf.save());
 }
 
+const mailCertificate = async (email, name, subject = "Your Tarot Mastery Certificate") => {
+  const ok = await sendMail({
+    to: email, subject,
+    text: `Dear ${name},\n\nCongratulations on passing the quiz. Your certificate is attached.`,
+    attachments: [{ filename: "Tarot Mastery Certificate.pdf", content: await makePdf(name) }],
+  });
+  if (!ok) throw new Error("Email is not set up on the server");
+};
+
 async function send(id) {
   // Claim the row first so two requests can never send the same certificate.
   const r = await Result.findOneAndUpdate({ _id: id, status: { $in: ["held", "failed"] } }, { status: "sending" }, { new: true });
   if (!r) return;
   try {
-    const ok = await sendMail({
-      to: r.email, subject: "Your Tarot Mastery Certificate",
-      text: `Dear ${r.name},\n\nCongratulations on passing the quiz. Your certificate is attached.`,
-      attachments: [{ filename: "Tarot Mastery Certificate.pdf", content: await makePdf(r.name) }],
-    });
-    if (!ok) throw new Error("Email is not set up on the server");
+    await mailCertificate(r.email, r.name);
     r.set({ status: "sent", sentAt: new Date(), error: "" });
   } catch (e) {
     r.set({ status: "failed", error: e.message });
@@ -47,7 +52,25 @@ async function send(id) {
   await r.save();
 }
 
+// A copy of the response sheet, only for viewing. Saving rows here never sends any email.
+const SheetRow = model("QuizSheetRow", new Schema({ row: { type: Number, unique: true }, headers: [String], values: [String] }));
+
 export const publicRouter = express.Router();
+publicRouter.post("/sheet", async (req, res) => {
+  try {
+    const secret = process.env.QUIZ_CERT_SECRET;
+    const { headers, rows, replace } = req.body || {};
+    if (!secret || req.body?.secret !== secret) return res.status(401).json({ error: "Wrong secret" });
+    if (!Array.isArray(headers) || !Array.isArray(rows)) return res.status(400).json({ error: "Headers and rows are needed" });
+    if (replace) await SheetRow.deleteMany({});
+    if (rows.length) await SheetRow.bulkWrite(rows.map((r) => ({
+      updateOne: { filter: { row: Number(r.row) }, update: { headers: headers.map(String), values: (r.values || []).map(String) }, upsert: true },
+    })));
+    res.json({ saved: rows.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 publicRouter.post("/", async (req, res) => {
   try {
     const secret = process.env.QUIZ_CERT_SECRET;
@@ -56,12 +79,16 @@ publicRouter.post("/", async (req, res) => {
     const name = String(req.body.name || "").trim().slice(0, 80);
     const score = parseFloat(req.body.score);
     if (!email || !name || !Number.isFinite(score)) return res.status(400).json({ error: "Email, name and score are needed" });
+    const answers = (Array.isArray(req.body.answers) ? req.body.answers : []).slice(0, 200)
+      .map((x) => ({ q: String(x?.q || "").slice(0, 500), a: String(x?.a || "").slice(0, 2000) }));
     const old = await Result.findOne({ email });
+    // Keep the answers even when the status below does not change (already sent).
+    if (old && answers.length) await Result.updateOne({ _id: old._id }, { answers });
     if (old && ["sent", "sending"].includes(old.status)) return res.json({ status: old.status });
     const conf = await getConf();
     const passed = score > conf.passMark;
     if (old && !passed && old.score > conf.passMark) return res.json({ status: old.status });
-    const r = await Result.findOneAndUpdate({ email }, { name, score, status: passed ? "held" : "not passed", error: "" }, { upsert: true, new: true });
+    const r = await Result.findOneAndUpdate({ email }, { name, score, answers, status: passed ? "held" : "not passed", error: "" }, { upsert: true, new: true });
     if (passed && conf.enabled) await send(r._id);
     res.json({ ok: true });
   } catch (e) {
@@ -74,6 +101,25 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => res.status(400).jso
 router.get("/", wrap(async (req, res) => {
   const [conf, rows] = await Promise.all([getConf(), Result.find().sort({ createdAt: -1 }).limit(500).lean()]);
   res.json({ enabled: conf.enabled, passMark: conf.passMark, rows });
+}));
+// One certificate to one chosen person, for testing. Works while automatic sending is off and records nothing.
+router.post("/test", wrap(async (req, res) => {
+  const email = String(req.body.email || "").trim();
+  const name = String(req.body.name || "").trim().slice(0, 80);
+  if (!name || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)) return res.status(400).json({ error: "Enter a name and one valid email" });
+  const ok = await sendMail({
+    to: email, subject: "TEST: Your Tarot Mastery Certificate",
+    text: `Dear ${name},\n\nThis is a test certificate.`,
+    attachments: [{ filename: "Tarot Mastery Certificate.pdf", content: await makePdf(name) }],
+  });
+  if (!ok) return res.status(400).json({ error: "Email is not set up on the server" });
+  res.json({ ok: true });
+}));
+router.get("/responses", wrap(async (req, res) => {
+  const rows = await SheetRow.find().sort({ row: -1 }).limit(5000).lean();
+  // Columns as in the newest saved row.
+  const headers = rows[0]?.headers || [];
+  res.json({ headers, rows: rows.map((r) => ({ row: r.row, values: r.values })) });
 }));
 router.put("/settings", wrap(async (req, res) => {
   const conf = await getConf();
