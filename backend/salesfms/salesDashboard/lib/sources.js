@@ -16,20 +16,20 @@ async function loadServiceAccount() {
   }
 }
 
-async function fromSheetsApi(creds) {
+async function fromSheetsApi(creds, sheetId = config.sheetId, tab = config.sheetTab) {
   const client = new JWT({
     email: creds.client_email,
     key: creds.private_key,
     scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
   });
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${config.sheetId}/values/${encodeURIComponent(config.sheetTab)}`
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(tab)}`
     + '?valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS';
   const res = await client.request({ url });
   return res.data.values || [];
 }
 
-async function fromPublicCsv() {
-  const url = `https://docs.google.com/spreadsheets/d/${config.sheetId}/gviz/tv?tqx=out:csv&sheet=${encodeURIComponent(config.sheetTab)}`;
+async function fromPublicCsv(sheetId = config.sheetId, tab = config.sheetTab) {
+  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tv?tqx=out:csv&headers=1&sheet=${encodeURIComponent(tab)}`;
   const res = await fetch(url, { redirect: 'follow' });
   const text = await res.text();
   if (!res.ok || /^\s*<(!doctype|html)/i.test(text)) {
@@ -37,6 +37,12 @@ async function fromPublicCsv() {
       + 'or set GOOGLE_SERVICE_ACCOUNT_JSON and share the sheet with that service account.');
   }
   return parseCsv(text);
+}
+
+// Any other tab, e.g. the VSL LeadMasterSheet. Uses the service account when there is one.
+export async function fetchTab(sheetId, tab) {
+  const creds = await loadServiceAccount();
+  return creds ? fromSheetsApi(creds, sheetId, tab) : fromPublicCsv(sheetId, tab);
 }
 
 export async function fetchDashboardMatrix() {

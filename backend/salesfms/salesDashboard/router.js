@@ -1,6 +1,7 @@
 import express from "express";
 import { config } from "./config.js";
 import { getState } from "./store.js";
+import { getVslLeads } from "./lib/vsl.js";
 import { runSync, lastError } from "./sync.js";
 import { applyFilters, overview, programPerformance, bestPeriods, teamPerformance, GRANULARITIES } from "./lib/analytics.js";
 
@@ -41,6 +42,11 @@ router.get("/clean-rows", wrap((req) => {
 router.post("/sync", async (_req, res) => {
   const result = await runSync();
   res.status(result.ok ? 200 : 502).json(result);
+});
+
+router.get("/vsl-leads", async (req, res) => {
+  try { res.json(await getVslLeads(req.query.fresh === "1")); }
+  catch (e) { res.status(502).json({ error: e.message }); }
 });
 
 export default router;

@@ -10,6 +10,7 @@ import Overview from "./pages/Overview.jsx";
 import Programs from "./pages/Programs.jsx";
 import BestPeriods from "./pages/BestPeriods.jsx";
 import Team from "./pages/Team.jsx";
+import VslLeads from "./pages/VslLeads.jsx";
 import "./sales-dashboard.css";
 import { BASE } from "../base.js";
 
@@ -20,6 +21,7 @@ const TABS = [
   ["programs", "Program Performance"],
   ["best-periods", "Best Periods"],
   ["team", "Closer Performance"],
+  ["vsl-leads", "VSL Leads"],
 ];
 
 function Inner() {
@@ -67,13 +69,14 @@ function Inner() {
         </div>
       )}
 
-      <FilterBar showClosers={pathname.endsWith("/team")} />
+      {!pathname.endsWith("/vsl-leads") && <FilterBar showClosers={pathname.endsWith("/team")} />}
 
       <Routes key={rev}>
         <Route index element={<Overview />} />
         <Route path="programs" element={<Programs />} />
         <Route path="best-periods" element={<BestPeriods />} />
         <Route path="team" element={<Team />} />
+        <Route path="vsl-leads" element={<VslLeads />} />
       </Routes>
     </div>
   );
