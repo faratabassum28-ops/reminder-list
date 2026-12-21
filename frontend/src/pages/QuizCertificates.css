@@ -1,0 +1,25 @@
+.qc-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.qc-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+.qc-card summary { cursor: pointer; font-weight: 600; }
+.qc-card form { margin-top: 12px; }
+.qc-switch { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
+.qc .qc-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.qc button.qc-tab { background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 6px 14px; box-shadow: none; }
+.qc button.qc-tab[aria-pressed="true"] { background: var(--accent-light); color: var(--ink); border-color: var(--accent); }
+.qc input.qc-search { min-width: 240px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.qc .table td { vertical-align: middle; }
+.qc tr.qc-row { cursor: pointer; }
+.qc .qc-sub { color: var(--muted); font-size: 13px; }
+.qc .qc-status { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; text-transform: capitalize; white-space: nowrap; }
+.qc .s-sent { color: var(--tl-green, #059669); }
+.qc .s-held, .qc .s-sending { color: var(--tl-yellow, #d99a06); }
+.qc .s-failed { color: var(--tl-red, #dc2626); }
+.qc .s-not-passed { color: var(--muted); }
+.qc-drawer { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(460px, 100vw); max-width: 100vw; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.qc-drawer::backdrop { background: rgba(0, 0, 0, 0.5); }
+.qc-head { position: sticky; top: 0; display: flex; justify-content: space-between; gap: 12px; padding: 18px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.qc-head h3 { margin: 0 0 4px; }
+.qc-drawer ol { margin: 0; padding: 16px 20px 24px 40px; }
+.qc-drawer li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.qc-q { color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 4px; }
+.qc-a { font-weight: 600; overflow-wrap: anywhere; }

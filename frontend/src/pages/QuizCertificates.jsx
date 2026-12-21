@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import { useToast } from "../components/Toast.jsx";
 import InlineLoader from "../components/InlineLoader.jsx";
+import "./QuizCertificates.css";
 
 export default function QuizCertificates() {
   const [data, setData] = useState(null);
@@ -10,6 +11,11 @@ export default function QuizCertificates() {
   const [sending, setSending] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [sheetLoading, setSheetLoading] = useState(true);
+  const [tab, setTab] = useState("results");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(null); // person shown in the side panel
+  const drawer = useRef(null);
+  useEffect(() => { if (open) drawer.current?.showModal(); }, [open]);
   const toast = useToast();
   const load = () => api.quizCert("").then(setData).catch((e) => toast(e.message, "bad"));
   useEffect(() => { load(); }, []);
@@ -34,64 +40,106 @@ export default function QuizCertificates() {
   };
 
   if (!data) return <p className="muted"><InlineLoader label="Loading certificates" block /></p>;
+
+  const match = (text) => text.toLowerCase().includes(query.trim().toLowerCase());
+  const results = data.rows.filter((r) => match(`${r.name} ${r.email}`));
+
+  // Pick the columns to show in the list from the sheet's headings.
+  const headers = sheet?.headers || [];
+  const col = (re) => headers.findIndex((h) => re.test(h));
+  const nameCol = col(/name/i), emailCol = col(/e-?mail/i), scoreCol = col(/score/i);
+  const responses = (sheet?.rows || [])
+    .map((r) => ({
+      id: r.row,
+      name: r.values[nameCol] || `Response ${r.row}`,
+      email: r.values[emailCol] || "",
+      score: r.values[scoreCol] ?? "",
+      answers: headers.map((q, i) => ({ q, a: r.values[i] })).filter((_, i) => ![nameCol, emailCol, scoreCol].includes(i)),
+    }))
+    .filter((r) => match(`${r.name} ${r.email}`));
+
+  const isResults = tab === "results";
+  const list = isResults ? results.map((r) => ({ ...r, id: r._id })) : responses;
+  const loading = !isResults && sheetLoading;
+
   return (
-    <>
+    <div className="qc">
       <PageHeader title="Quiz Certificates" subtitle={`Students scoring more than ${data.passMark} get a certificate by email.`} />
-      <p>
-        <label>
+
+      <div className="qc-card">
+        <label className="qc-switch">
           <input type="checkbox" checked={data.enabled}
             onChange={(e) => act("/settings", { method: "PUT", body: JSON.stringify({ enabled: e.target.checked }) })} />
-          {" "}Send certificates automatically ({data.enabled ? "on" : "off"})
+          Send certificates automatically ({data.enabled ? "on" : "off"})
         </label>
-      </p>
-      <form className="inline-form" onSubmit={sendTest} style={{ marginBottom: 16 }}>
-        <input required aria-label="Name on certificate" placeholder="Name on certificate" value={test.name} onChange={(e) => setTest({ ...test, name: e.target.value })} />
-        <input required type="email" aria-label="Email" placeholder="Email" value={test.email} onChange={(e) => setTest({ ...test, email: e.target.value })} />
-        <button type="submit" disabled={sending}>{sending ? "Sending…" : "Send test certificate"}</button>
-      </form>
-      <div className="table-wrap">
-        <table className="table">
-          <thead><tr><th>Name</th><th>Email</th><th>Score</th><th>Status</th><th>Responses</th><th /></tr></thead>
-          <tbody>
-            {data.rows.length === 0 && <tr><td colSpan={6}>No results received yet.</td></tr>}
-            {data.rows.map((r) => (
-              <tr key={r._id}>
-                <td>{r.name}</td><td>{r.email}</td><td>{r.score}</td>
-                <td title={r.error}>{r.status}{r.error ? `: ${r.error}` : ""}</td>
-                <td>{r.answers?.length ? (
-                  <details>
-                    <summary>View</summary>
-                    <dl style={{ maxWidth: 420, margin: 0 }}>
-                      {r.answers.map((x, i) => (
-                        <React.Fragment key={i}><dt><strong>{x.q}</strong></dt><dd>{x.a || "—"}</dd></React.Fragment>
-                      ))}
-                    </dl>
-                  </details>
-                ) : "—"}</td>
-                <td>{data.enabled && ["held", "failed"].includes(r.status) && (
-                  <button type="button" onClick={() => act(`/${r._id}/send`, { method: "POST" })}>Send</button>
-                )}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       </div>
-      <h3 style={{ marginTop: 28 }}>All responses{sheet && !sheetLoading ? ` (${sheet.rows.length})` : ""}</h3>
-      <p><button type="button" className="btn-ghost" disabled={sheetLoading} onClick={() => { load(); loadSheet(); }}>{sheetLoading ? "Loading…" : "Refresh"}</button></p>
-      {sheetLoading && <p className="muted"><InlineLoader label="Loading all responses, this can take a few seconds" block /></p>}
-      {!sheetLoading && sheet && sheet.rows.length === 0 && <p className="muted">No responses copied from the sheet yet.</p>}
-      {!sheetLoading && sheet && sheet.rows.length > 0 && (
-        <div className="table-wrap" style={{ maxHeight: "70vh", overflow: "auto" }}>
+
+      <details className="qc-card">
+        <summary>Send a test certificate</summary>
+        <form className="inline-form" onSubmit={sendTest}>
+          <input required aria-label="Name on certificate" placeholder="Name on certificate" value={test.name} onChange={(e) => setTest({ ...test, name: e.target.value })} />
+          <input required type="email" aria-label="Email" placeholder="Email" value={test.email} onChange={(e) => setTest({ ...test, email: e.target.value })} />
+          <button type="submit" disabled={sending}>{sending ? "Sending…" : "Send test certificate"}</button>
+        </form>
+      </details>
+
+      <div className="qc-bar">
+        <div className="qc-tabs">
+          <button type="button" className="qc-tab" aria-pressed={isResults} onClick={() => setTab("results")}>Certificate results ({data.rows.length})</button>
+          <button type="button" className="qc-tab" aria-pressed={!isResults} onClick={() => setTab("all")}>All responses{sheet ? ` (${sheet.rows.length})` : ""}</button>
+          <button type="button" className="qc-tab" disabled={sheetLoading} onClick={() => { load(); loadSheet(); }}>{sheetLoading ? "Loading…" : "Refresh"}</button>
+        </div>
+        <input type="search" className="qc-search" aria-label="Search by name or email" placeholder="Search name or email" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+
+      {loading ? <p className="muted"><InlineLoader label="Loading all responses, this can take a few seconds" block /></p> : (
+        <div className="table-wrap">
           <table className="table">
-            <thead><tr>{sheet.headers.map((h, i) => <th key={i} style={{ minWidth: 160 }}>{h}</th>)}</tr></thead>
+            <thead><tr><th>Student</th><th>Score</th>{isResults && <th>Status</th>}<th /></tr></thead>
             <tbody>
-              {sheet.rows.map((r) => (
-                <tr key={r.row}>{sheet.headers.map((_, i) => <td key={i}>{r.values[i]}</td>)}</tr>
+              {list.length === 0 && <tr><td colSpan={4}>{query ? "No student matches that search." : "No results received yet."}</td></tr>}
+              {list.map((r) => (
+                <tr key={r.id} className="qc-row" onClick={() => setOpen(r)}>
+                  <td><strong>{r.name}</strong><div className="qc-sub">{r.email}</div></td>
+                  <td>{r.score}</td>
+                  {isResults && (
+                    <td>
+                      <span className={`qc-status s-${r.status.replace(" ", "-")}`}>{r.status}</span>
+                      {r.error && <div className="qc-sub">{r.error}</div>}
+                    </td>
+                  )}
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {isResults && data.enabled && ["held", "failed"].includes(r.status) && (
+                      <button type="button" onClick={(e) => { e.stopPropagation(); act(`/${r._id}/send`, { method: "POST" }); }}>Send</button>
+                    )}{" "}
+                    {r.answers?.length > 0 && <button type="button" className="btn-ghost">View answers</button>}
+                  </td>
+                </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-    </>
+
+      {open && (
+        <dialog ref={drawer} className="qc-drawer" onClose={() => setOpen(null)} onClick={(e) => e.target === drawer.current && drawer.current.close()}>
+          <div className="qc-head">
+            <div>
+              <h3>{open.name}</h3>
+              <div className="qc-sub">{open.email}</div>
+              {open.score !== "" && <div className="qc-sub">Score: {open.score}</div>}
+            </div>
+            <div><button type="button" className="btn-ghost" onClick={() => drawer.current.close()}>Close</button></div>
+          </div>
+          {open.answers?.length ? (
+            <ol>
+              {open.answers.map((x, i) => (
+                <li key={i}><div className="qc-q">{x.q}</div><div className="qc-a">{x.a || "—"}</div></li>
+              ))}
+            </ol>
+          ) : <p style={{ padding: 20 }}>No answers saved for this student.</p>}
+        </dialog>
+      )}
+    </div>
   );
 }
