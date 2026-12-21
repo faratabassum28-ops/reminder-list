@@ -1,3 +1,4 @@
+import { clearCache } from "../utils/fmsCache.js";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { api, setAuthToken, setUnauthorizedHandler } from "../api.js";
 
@@ -106,6 +107,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    clearCache(); // saved leads must not stay on a signed-out computer
     sessionStorage.removeItem("hubChosen");
     setAuthToken(null);
     localStorage.removeItem("authUser");

@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useRef } from "react";
 import { api } from "./api.js";
+import { readCache, writeCache } from "../utils/fmsCache.js";
 import { useAuth } from "./auth.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { usePolling } from "../hooks/usePolling.js";
@@ -26,13 +27,27 @@ export function LeadsProvider({ children }) {
   const [workshop, setWorkshopRaw] = useState(() => sessionStorage.getItem("ld-workshop") || "");
   const who = admin ? "" : leadName;
 
+  const cacheKey = `leadfms:${admin ? "admin" : leadName}`;
+  const gotFresh = useRef(false);
   const load = useCallback(async () => {
     const [l, c] = await Promise.all([api.ldLeads(), api.ldConfig()]);
-    setLeads(l);
+    gotFresh.current = true;
     setWork(c); // working hours -> every page judges "on time / overdue" the same way
+    setLeads(l);
     setCfg(c);
+    writeCache(cacheKey, { leads: l, cfg: c });
     if (admin) api.ldCallers().then(setCallers).catch(() => {});
-  }, [admin]);
+  }, [admin, cacheKey]);
+
+  // show the last saved copy straight away; the fresh data replaces it when it arrives
+  useEffect(() => {
+    readCache(cacheKey).then((saved) => {
+      if (!saved || gotFresh.current) return;
+      setWork(saved.cfg);
+      setLeads(saved.leads);
+      setCfg(saved.cfg);
+    });
+  }, [cacheKey]);
 
   useEffect(() => { load().catch((e) => toast(e.message, "bad")); }, [load]);
   usePolling(() => load().catch(() => {}), 90000); // pick up leads imported / updated by others

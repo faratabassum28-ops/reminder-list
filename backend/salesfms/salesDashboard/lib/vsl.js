@@ -101,9 +101,17 @@ function firstDue(registered) {
   return intoHours(new Date(`${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}T${k.slice(8, 10)}:${k.slice(10)}:00+05:30`));
 }
 
+let reading = null;
+function readSheet() {
+  reading ||= fetchTab(SHEET_ID, TAB)
+    .then((m) => { cache = { at: Date.now(), leads: toLeads(m) }; })
+    .finally(() => { reading = null; });
+  return reading;
+}
+
 export async function getVslLeads(fresh) {
-  if (!fresh && !(cache && Date.now() - cache.at < 5 * 60 * 1000)) fresh = true;
-  if (fresh) cache = { at: Date.now(), leads: toLeads(await fetchTab(SHEET_ID, TAB)) };
+  if (fresh || !cache) await readSheet();
+  else if (Date.now() - cache.at > 5 * 60 * 1000) readSheet().catch((e) => console.error('[vsl] refresh failed:', e.message)); // don't make the page wait
   await autoAssign(cache.leads);
   const saved = new Map((await Call.find().lean()).map((c) => [c.key, c]));
   return {
