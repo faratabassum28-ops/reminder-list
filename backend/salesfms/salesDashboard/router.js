@@ -1,7 +1,7 @@
 import express from "express";
 import { config } from "./config.js";
 import { getState } from "./store.js";
-import { getVslLeads } from "./lib/vsl.js";
+import { getVslLeads, saveVslCall } from "./lib/vsl.js";
 import { runSync, lastError } from "./sync.js";
 import { applyFilters, overview, programPerformance, bestPeriods, teamPerformance, GRANULARITIES } from "./lib/analytics.js";
 
@@ -47,6 +47,11 @@ router.post("/sync", async (_req, res) => {
 router.get("/vsl-leads", async (req, res) => {
   try { res.json(await getVslLeads(req.query.fresh === "1")); }
   catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+router.post("/vsl-leads/follow-up", express.json(), async (req, res) => {
+  try { await saveVslCall(req.body); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 export default router;

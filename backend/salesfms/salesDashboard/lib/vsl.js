@@ -1,4 +1,6 @@
 // VSL leads: read straight from the Tarot Mastery MasterSheet (LeadMasterSheet tab), cached for 5 minutes.
+import mongoose from 'mongoose';
+import { db } from '../../db.js';
 import { fetchTab } from './sources.js';
 
 const SHEET_ID = process.env.SD_VSL_SHEET_ID || '1bkWMhSekS4XAd4QCnanMXVJSSqhr5sQ495LMf54NY4c';
@@ -29,9 +31,53 @@ export function toLeads(matrix) {
     .sort((a, b) => sortKey(b.registered).localeCompare(sortKey(a.registered)));
 }
 
+// ---- follow-ups: the sheet gives the lead, the database keeps the calls ----
+const CLOSED = ['Already enrolled', 'Out of service', 'Invalid', 'Not interested', 'Wrong number'];
+const OPEN = ['DNP', 'Call Later'];
+const IST = 5.5 * 3600 * 1000;
+
+const Call = db().models.VslFollowUp || db().model('VslFollowUp', new mongoose.Schema({
+  key: { type: String, unique: true },
+  calls: [{ _id: false, at: Date, status: String, note: String }],
+  next: Date, // null = closed, nothing more to do
+}));
+
+const keyOf = (l) => (l.email || l.phone).toLowerCase();
+
+// keep a due time inside 09:30 - 19:00 IST, never on a Sunday
+function intoHours(date) {
+  const d = new Date(+date + IST);
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (m > 19 * 60) d.setUTCDate(d.getUTCDate() + 1);
+  if (m > 19 * 60 || m < 9 * 60 + 30) d.setUTCHours(9, 30, 0, 0);
+  if (d.getUTCDay() === 0) d.setUTCDate(d.getUTCDate() + 1);
+  return new Date(+d - IST);
+}
+
+// first call is due when the lead registered
+function firstDue(registered) {
+  const k = sortKey(registered);
+  if (!k) return intoHours(new Date());
+  return intoHours(new Date(`${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}T${k.slice(8, 10)}:${k.slice(10)}:00+05:30`));
+}
+
 export async function getVslLeads(fresh) {
-  if (!fresh && cache && Date.now() - cache.at < 5 * 60 * 1000) return cache.data;
-  const data = { leads: toLeads(await fetchTab(SHEET_ID, TAB)) };
-  cache = { at: Date.now(), data };
-  return data;
+  if (!fresh && !(cache && Date.now() - cache.at < 5 * 60 * 1000)) fresh = true;
+  if (fresh) cache = { at: Date.now(), leads: toLeads(await fetchTab(SHEET_ID, TAB)) };
+  const saved = new Map((await Call.find().lean()).map((c) => [c.key, c]));
+  return {
+    leads: cache.leads.map((l) => {
+      const c = saved.get(keyOf(l));
+      const last = c?.calls?.at(-1);
+      return { ...l, key: keyOf(l), due: c ? c.next : firstDue(l.registered), attempts: c?.calls?.length || 0, status: last?.status || '', note: last?.note || '' };
+    }),
+  };
+}
+
+export async function saveVslCall({ key, status, note, nextAt } = {}) {
+  if (!key || ![...OPEN, ...CLOSED].includes(status)) throw new Error('Choose a call status.');
+  if (status === 'Call Later' && !nextAt) throw new Error('Choose when to call again.');
+  // no time chosen: try again tomorrow
+  const next = CLOSED.includes(status) ? null : nextAt ? new Date(nextAt) : intoHours(new Date(Date.now() + 864e5));
+  await Call.updateOne({ key: String(key) }, { $set: { next }, $push: { calls: { at: new Date(), status, note: String(note || '').slice(0, 500) } } }, { upsert: true });
 }

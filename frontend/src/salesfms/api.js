@@ -33,6 +33,7 @@ function sdQuery(params = {}) {
 export const api = {
   // ---- sales dashboard (revenue) ----
   sd: (path, params) => request("/sales-dashboard" + path + sdQuery(params)),
+  sdSaveVsl: (data) => request("/sales-dashboard/vsl-leads/follow-up", { method: "POST", body: JSON.stringify(data) }),
   sdSync: () => request("/sales-dashboard/sync", { method: "POST" }),
   // ---- leads & follow-ups ----
   ldStats: () => request("/stats"),
