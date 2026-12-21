@@ -1,19 +1,19 @@
 /* ---------------------------------------------------------------------
    Attendance app (10th app) — reuses the app's tokens, table, card and
-   modal styles. `.at-scope` re-tints the accent to olive green so it reads as
+   modal styles. `.at-scope` re-tints the accent to gold so it reads as
    its own place next to the other apps.
 ------------------------------------------------------------------------*/
 .at-scope {
-  --accent: #5f8a14;
-  --accent-dark: #436309;
-  --accent-light: #eef5d6;
-  --accent-2: #7aa622;
+  --accent: #b27c00;
+  --accent-dark: #7a5700;
+  --accent-light: #fbf0cc;
+  --accent-2: #d19a14;
 }
 :root[data-theme="dark"] .at-scope {
-  --accent: #a3d13d;
-  --accent-dark: #c3e66e;
-  --accent-light: rgba(163, 209, 61, 0.16);
-  --accent-2: #b3dc5a;
+  --accent: #f2c240;
+  --accent-dark: #f7d77a;
+  --accent-light: rgba(242, 194, 64, 0.16);
+  --accent-2: #f5cd5c;
 }
 .at-scope .sidebar { background: linear-gradient(190deg, #2b1019, #170810); }
 .at-scope .nav-link.active { background: rgba(247, 122, 176, 0.22); }
