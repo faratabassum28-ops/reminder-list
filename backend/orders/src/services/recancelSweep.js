@@ -18,7 +18,7 @@
 //   RECANCEL_SWEEP_DAY=1                0 = Sunday ... 6 = Saturday (default 1, Monday), India time
 //   RECANCEL_SWEEP_HOUR=12              0-23, India time (default 12)
 //   RECANCEL_SWEEP_KEEP_REASONS=...     comma list of cancel reasons that are never brought back; "-" = bring back every low-risk order
-//   SLACK_WEBHOOK_URL                   the summary is posted here when it is set
+//   SWEEP_SLACK_WEBHOOK_URL             optional: the summary of a live run is posted here; unset = server log only
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let running = false;
@@ -114,7 +114,7 @@ function summaryText(r) {
   return out.join('\n');
 }
 async function notify(text) {
-  const url = process.env.SLACK_WEBHOOK_URL;
+  const url = process.env.SWEEP_SLACK_WEBHOOK_URL; // its own channel only; never the help-ticket webhook
   if (!url) return false;
   try { const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(10000) }); return res.ok; }
   catch (e) { console.warn('[sweep] Slack post failed:', e.message); return false; }
@@ -125,7 +125,7 @@ async function runAndReport(opts) {
   try {
     const r = await run(opts);
     console.log(`[sweep] ${r.live ? 'live' : 'dry run'}: ${r.total} orders`, r.tally);
-    await notify(summaryText(r));
+    if (r.live && r.total > 0) await notify(summaryText(r)); // dry runs and empty runs are only logged, not posted
     return r;
   } catch (e) {
     console.warn('[sweep] failed:', e.message);
