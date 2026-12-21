@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import SearchInput from "../../components/SearchInput.jsx";
 import { avatarStyleFromString, initials } from "../../utils/colorFromString.js";
-import { APP_LABEL, CERT_LABEL, CERT_ROLES, EMI_ROLES, EMI_ROLE_HINT, TEAMS, TEAM_HINT, TEAM_LABEL, WS_LABEL, WS_ROLES, defaultRoleCfg } from "./appAccess.js";
+import { APP_LABEL, ATT_HINT, ATT_LABEL, ATT_ROLES, CERT_LABEL, CERT_ROLES, EMI_ROLES, EMI_ROLE_HINT, TEAMS, TEAM_HINT, TEAM_LABEL, WS_LABEL, WS_ROLES, defaultRoleCfg } from "./appAccess.js";
 
 // "+ Add people": tick everyone who should get this app, pick the role once, save once.
 export default function AddPeopleModal({ app, candidates, preselected = [], onClose, onSave }) {
@@ -80,6 +80,13 @@ export default function AddPeopleModal({ app, candidates, preselected = [], onCl
             {app === "salesfms" && (
               <label className="ws-inline-check" style={{ marginTop: 6 }}><input type="checkbox" checked={cfg.copyFromLead} onChange={(e) => set({ copyFromLead: e.target.checked })} /> Copy role + caller name from Lead FMS (for people who have it)</label>
             )}
+          </div>
+        )}
+        {app === "attendance" && (
+          <div className="modal-field">Role (tick none for a plain team member)
+            <div className="acc-checks">{ATT_ROLES.map((r) => (
+              <label key={r} className="ws-inline-check" title={ATT_HINT[r]}><input type="checkbox" checked={cfg.attRoles.includes(r)} onChange={(e) => set({ attRoles: e.target.checked ? [...cfg.attRoles, r] : cfg.attRoles.filter((x) => x !== r) })} /> {ATT_LABEL[r]}</label>
+            ))}</div>
           </div>
         )}
         {err && <p className="modal-alert">{err}</p>}

@@ -36,7 +36,7 @@ mern-reminder-app/
 ## Admin Settings, per-app roles and light/dark choice
 
 - **Admin Settings** (`/admin`, admins only: the "⚙ Admin settings" button on the app chooser and "Admin Settings" in the Reminder List sidebar). Four tabs:
-  **Apps** (all nine apps, people per role, global on/off switch), **People & access** (who gets which app and which role inside it),
+  **Apps** (all ten apps, people per role, global on/off switch), **People & access** (who gets which app and which role inside it),
   **App settings** (Reminder List settings inline, deep links to the others) and **Appearance** (everyone's light/dark choice; set it or ask again).
 - **Roles per app**: Order Analytics = Confirmation team / Dispatch team / Admin; Certificate Studio = Certificate admin / Certificate issuer-creator
   (`certRole` on the user); EMI Manager = Admin / Manager / CRM / Viewer (+ verifies payments); Lead FMS and Sales FMS = Admin / Caller plus a caller name (`leadFmsRole`/`leadFmsName`, `salesFmsRole`/`salesFmsName`). Hub admins are admins everywhere.
@@ -76,6 +76,10 @@ claimed atomically per ticket, so it can never double-send. Admins can also trig
 4. Make sure every person has their **Slack ID** in the Doer List (needed both for the @ping and to know who clicked).
 5. Free-tier hosting that sleeps: add a cron-job.org job (every 30 min) calling
    `GET https://<your-backend>/api/slack/reminders?key=<TICKET_CRON_SECRET>`.
+
+## Attendance (10th app)
+
+Monthly attendance grid, leave requests with approval, and a salary export. Full guide: [ATTENDANCE-INTEGRATION.md](ATTENDANCE-INTEGRATION.md).
 
 ## Help Slip (9th app)
 

@@ -26,7 +26,8 @@
     "test:salesfms:flow": "node salesfms/test/flow.test.mjs",
     "close:leadfms": "node leadfms/close-connected.js",
     "close:salesfms": "node salesfms/close-connected.js",
-    "migrate:fms-team": "node utils/migrate-fms-team.js"
+    "migrate:fms-team": "node utils/migrate-fms-team.js",
+    "test:attendance": "node --test \"attendance/test/*.test.mjs\""
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

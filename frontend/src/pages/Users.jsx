@@ -187,6 +187,7 @@ export default function Users({ embedded = false }) {
       ...(apps.includes("certificates") ? { certRole: src.certRole || "issuer" } : {}),
       ...(apps.includes("leadfms") ? { leadFmsRole: src.leadFmsRole || "caller" } : {}),
       ...(apps.includes("salesfms") ? { salesFmsRole: src.salesFmsRole || "caller" } : {}),
+      ...(apps.includes("attendance") ? { attendanceRoles: src.attendanceRoles || [] } : {}),
     };
     const updated = await save(target, body, `${target.name} now has the same access as ${src.name}`);
     if (!updated) throw new Error("not saved");

@@ -14,6 +14,7 @@ import EmiLogo from "../components/EmiLogo.jsx";
 import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
 import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
+import AttendanceLogo from "../components/AttendanceLogo.jsx";
 import ToggleSwitch from "../components/ToggleSwitch.jsx";
 import PageLoader from "../components/PageLoader.jsx";
 import { lazyRetry } from "../utils/lazyRetry.js";
@@ -73,6 +74,11 @@ const APPS = [
     id: "helpslip", name: "Help Slip", tone: "#c2491a", Logo: HelpSlipLogo, home: "/help-slip", settings: null,
     blurb: "Raise a query to a teammate (posted to the #help-slip Slack channel) and track it until it's resolved.",
     roles: [["Admin", "Sees All Help Slips across the whole team"], ["Member", "Submits Help Slips and sees only the ones raised to them"]],
+  },
+  {
+    id: "attendance", name: "Attendance", tone: "#c21f63", Logo: AttendanceLogo, home: "/attendance", settings: null,
+    blurb: "Daily attendance grid, leave requests with approvals, company holidays and the monthly salary sheet.",
+    roles: [["Admin", "Team members, Work Timelines, holidays, Lock Month and the salary download (hub admins are always admins)"], ["Coordinator", "Marks the daily grid, adds leave for someone, and (at launch) approves every request"], ["Team Leader", "Approves the leave of the people they lead"], ["Team member", "Raises their own leave and sees their own calendar and balance"]],
   },
 ];
 

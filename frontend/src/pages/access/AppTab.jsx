@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import ConfirmDeleteButton from "../../components/ConfirmDeleteButton.jsx";
 import { avatarStyleFromString, initials } from "../../utils/colorFromString.js";
-import { APP_HINT, APP_LABEL, CERT_LABEL, CERT_ROLES, EMI_ROLES, EMI_ROLE_HINT, FMS_FIELDS, ON_FOR_ALL, TEAMS, TEAM_HINT, TEAM_LABEL, WS_LABEL, WS_ROLES, groupsFor } from "./appAccess.js";
+import { APP_HINT, APP_LABEL, ATT_HINT, ATT_LABEL, ATT_ROLES, CERT_LABEL, CERT_ROLES, EMI_ROLES, EMI_ROLE_HINT, FMS_FIELDS, ON_FOR_ALL, TEAMS, TEAM_HINT, TEAM_LABEL, WS_LABEL, WS_ROLES, groupsFor } from "./appAccess.js";
 
-const ROLE_HEAD = { workshop: "Workshop role", orders: "Teams (tick any)", certificates: "Certificate role", emi: "EMI role", leadfms: "Role · caller name", salesfms: "Role · caller name" };
+const ROLE_HEAD = { workshop: "Workshop role", orders: "Teams (tick any)", certificates: "Certificate role", emi: "EMI role", leadfms: "Role · caller name", salesfms: "Role · caller name", attendance: "Role (none = team member)" };
 
 // One app's tab: only this app's columns, people grouped by role, "No access" at the bottom.
 export default function AppTab({ app, users, needle, showInactive, busyId, highlightId, save, removeFrom, bulkRemove, openAdd, copyFromLead, giveEveryone, notify }) {
@@ -88,6 +88,16 @@ export default function AppTab({ app, users, needle, showInactive, busyId, highl
             <input className="acc-name-in" key={u._id + ":" + (u[fms.name] || "")} defaultValue={u[fms.name] || ""} placeholder="Caller name" title="Leads are assigned to this name (blank = their account name)" disabled={busy}
               onBlur={(e) => { const v = e.target.value.trim(); if (v !== (u[fms.name] || "")) save(u, { [fms.name]: v }, `${u.name}: caller name saved`); }} />
           </div>
+        );
+      case "attendance":
+        return (
+          <div className="acc-chips">{ATT_ROLES.map((r) => {
+            const on = (u.attendanceRoles || []).includes(r);
+            return (
+              <button key={r} type="button" className={"role-toggle " + (on ? "role-admin" : "role-member")} disabled={busy} title={`${ATT_HINT[r]}. Click to ${on ? "remove" : "add"}.`}
+                onClick={() => save(u, { attendanceRoles: on ? u.attendanceRoles.filter((x) => x !== r) : [...(u.attendanceRoles || []), r] }, `${u.name}: ${ATT_LABEL[r]} ${on ? "removed" : "added"}`)}>{on ? "✓ " : "+ "}{ATT_LABEL[r]}</button>
+            );
+          })}</div>
         );
       default: return null;
     }

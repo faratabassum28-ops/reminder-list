@@ -16,6 +16,7 @@ import EmiLogo from "../components/EmiLogo.jsx";
 import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
 import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
+import AttendanceLogo from "../components/AttendanceLogo.jsx";
 import CompanyPulse from "./CompanyPulse.jsx";
 import { canViewCompany } from "../utils/companyView.js";
 import "./hub.css";
@@ -26,7 +27,7 @@ const greeting = () => {
 };
 
 export default function Hub() {
-  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip } = useAuth();
+  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance } = useAuth();
   const navigate = useNavigate();
   const [wsStats, setWsStats] = useState(null);
   const [remStats, setRemStats] = useState(null);
@@ -34,6 +35,7 @@ export default function Hub() {
   const [hsCount, setHsCount] = useState(null);
   const [orderCount, setOrderCount] = useState(null);
   const [certSummary, setCertSummary] = useState(null);
+  const [atCount, setAtCount] = useState(null);
   const [emiPulse, setEmiPulse] = useState(null);
 
   // Light "what's waiting for you" numbers on each card. Failures are silent —
@@ -43,6 +45,7 @@ export default function Hub() {
     if (hasReminder) api.getMyPerformance?.().then(setRemStats).catch(() => {});
     if (hasTickets) api.getTicketCount().then(setTkCount).catch(() => {});
     if (hasHelpSlip) api.getHelpSlipCount().then(setHsCount).catch(() => {});
+    if (hasAttendance) api.att("/count").then(setAtCount).catch(() => {});
     if (hasOrders) ordersApi.get("/desk/counts").then(setOrderCount).catch(() => {});
     if (hasCertificates) certApi.summary().then(setCertSummary).catch(() => {});
     if (hasEmi) emiApi.get("/pulse").then(setEmiPulse).catch(() => {});
@@ -248,6 +251,26 @@ export default function Hub() {
               {isAdmin && hsCount?.open > 0 && <span className="hub-pill hub-pill-alert">{hsCount.open} open across the team</span>}
               {hsCount && !hsCount.inbox && !(isAdmin && hsCount.open > 0) && <span className="hub-pill">Nothing waiting on you</span>}
               {!hsCount && <span className="hub-pill hub-pill-quiet">Open</span>}
+            </div>
+          </button>}
+          {hasAttendance && <button type="button" className="hub-card hub-card-attendance" onClick={() => open("/attendance")}>
+            <div className="hub-card-head">
+              <AttendanceLogo size={54} />
+              <span className="hub-card-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2>Attendance</h2>
+            <p>Daily attendance, leave requests and approvals, company holidays, and the monthly salary sheet, in one place.</p>
+            <ul className="hub-card-points">
+              <li>Raise leave and see your Extra Holiday and Short Leave balance</li>
+              <li>Team Leaders approve; the Coordinator marks the daily grid</li>
+              {isAdmin && <li>Lock the month and download the salary sheet (admin)</li>}
+            </ul>
+            <div className="hub-card-foot">
+              {atCount?.pending > 0 && <span className="hub-pill hub-pill-bad">{atCount.pending} leave {atCount.pending === 1 ? "request" : "requests"} to approve</span>}
+              {atCount?.toMark > 0 && <span className="hub-pill hub-pill-alert">{atCount.toMark} still to mark today</span>}
+              {atCount?.balance?.eligible && <span className="hub-pill">Extra Holiday {atCount.balance.EH.left} · Short Leave {atCount.balance.SL.left} left</span>}
+              {atCount && !atCount.pending && !atCount.toMark && !atCount.balance?.eligible && <span className="hub-pill">Nothing waiting on you</span>}
+              {!atCount && <span className="hub-pill hub-pill-quiet">Open</span>}
             </div>
           </button>}
         </div>

@@ -2,9 +2,9 @@ import express from "express";
 import User from "../models/User.js";
 import { getSettings } from "../models/Settings.js";
 import { clearAuthCache } from "../middleware/auth.js";
-import { ALL_APPS, storedAppsOf, cleanOrdersRoles, cleanEmiRole, certRoleOf, fmsRoleOf, setDisabledApps, getDisabledApps } from "../utils/access.js";
+import { ALL_APPS, storedAppsOf, cleanOrdersRoles, cleanEmiRole, certRoleOf, fmsRoleOf, attRolesOf, setDisabledApps, getDisabledApps } from "../utils/access.js";
 
-// Overall (all nine apps) admin settings. Mounted behind requireAuth + requireAdmin in server.js, so nothing here is reachable by a
+// Overall (all ten apps) admin settings. Mounted behind requireAuth + requireAdmin in server.js, so nothing here is reachable by a
 // non-admin, whatever the frontend shows.
 const router = express.Router();
 
@@ -43,6 +43,11 @@ router.get("/overview", async (req, res) => {
     apps.reminder.roles = { Admin: apps.reminder.admins, Member: members("reminder").length };
     apps.tickets.roles = { Admin: apps.tickets.admins, Member: members("tickets").length };
     apps.helpslip.roles = { Admin: apps.helpslip.admins, Member: members("helpslip").length };
+    // Attendance: Admin / Coordinator / Team Leader / Team member (one person can be both Coordinator and Team Leader).
+    const att = members("attendance");
+    const coord = att.filter((u) => attRolesOf(u).includes("coordinator")).length;
+    const lead = att.filter((u) => attRolesOf(u).includes("leader")).length;
+    apps.attendance.roles = { Admin: apps.attendance.admins, Coordinator: coord, "Team Leader": lead, "Team member": att.filter((u) => !attRolesOf(u).length).length };
     const themes = { dark: 0, light: 0, notAsked: 0 };
     for (const u of active) themes[u.theme === "dark" ? "dark" : u.theme === "light" ? "light" : "notAsked"] += 1;
     res.json({ totalPeople: users.length, activePeople: active.length, apps, themes });

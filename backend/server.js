@@ -31,6 +31,7 @@ import certificates from "./certificates/index.js";
 import emi from "./emi/index.js";
 import leadfms from "./leadfms/index.js";
 import salesfms from "./salesfms/index.js";
+import attendance from "./attendance/index.js";
 import { syncOrdersTeam } from "./utils/ordersTeam.js";
 import { syncEmiTeam } from "./utils/emiTeam.js";
 import { runTicketReminders, inReminderWindow } from "./utils/ticketReminders.js";
@@ -248,6 +249,9 @@ app.use("/api/lead-fms/intake", leadfms.publicRouter);
 app.use("/api/sales-fms/intake", salesfms.publicRouter);
 app.use("/api/lead-fms", requireAuth, requireApp("leadfms"), leadfms.router);
 app.use("/api/sales-fms", requireAuth, requireApp("salesfms"), salesfms.router);
+// Attendance — the 10th app, living in ./attendance (replaces the Attendance Sheet tab). Uses the hub's login; data in att_* collections of the hub's own
+// database. Hub admins are the Attendance Admin; "Coordinator" / "Team Leader" are picked per person on the Users page; everyone else is a team member.
+app.use("/api/attendance", requireAuth, requireApp("attendance"), attendance.router);
 
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/reminder_list";
@@ -350,6 +354,8 @@ mongoose
     // revenue dashboard refresh). LEADFMS_SYNC=0 / SALESFMS_SYNC=0 switch them off (e.g. on a second instance).
     if (process.env.LEADFMS_SYNC !== "0") leadfms.start();
     if (process.env.SALESFMS_SYNC !== "0") salesfms.start();
+    // Attendance: seed the department list + starter Work Timelines (only when there are none yet).
+    attendance.start();
   })
   .catch((err) => {
     console.error("MongoDB connection error:", err.message);

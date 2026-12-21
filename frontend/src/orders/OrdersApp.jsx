@@ -278,7 +278,7 @@ function WorkspaceMenu({ showCompare, compact = false }) {
 }
 
 function Shell({ user }) {
-  const { logout, hasReminder, hasWorkshop, hasTickets, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip } = useAuth();
+  const { logout, hasReminder, hasWorkshop, hasTickets, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // Sidebar: full list or a 60px icon rail. On the desk pages it starts as the rail (more room for the queues); elsewhere it starts full.
@@ -307,7 +307,7 @@ function Shell({ user }) {
   const guard = (key, el) => (ok(key) ? el : <Navigate to={O} replace />);
   const wh = isWholesale();
   const nav = (wh ? WH_NAV : NAV).filter(([, , key]) => ok(key)).map(([to, label, key, kind]) => [key === "desk" ? deskHome(user) : O + to, label, key, kind]);
-  const switchApp = hasReminder || hasWorkshop || hasTickets || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasHelpSlip;
+  const switchApp = hasReminder || hasWorkshop || hasTickets || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasHelpSlip || hasAttendance;
   const roleText = isAdmin(user) ? "Admin" : rolesOf(user).map((r) => ROLE_LABEL[r].replace(" team", "")).join(" + ");
   const toApps = (e) => { e.preventDefault(); sessionStorage.removeItem("hubChosen"); navigate("/hub"); };
 

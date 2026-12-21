@@ -159,6 +159,8 @@ export async function downloadFile(path, filename) {
 }
 
 export const api = {
+  // Attendance (10th app): one thin helper, the screens live in ../attendance and pass their own paths.
+  att: (path, options) => request(`/attendance${path}`, options),
   // ============================================================
   // AUTH
   // ============================================================

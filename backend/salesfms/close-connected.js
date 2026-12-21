@@ -5,25 +5,32 @@
 //
 //   npm run close:salesfms -- --dry     only COUNT what would be closed (nothing is written)
 //   npm run close:salesfms              close them
+//   npm run close:salesfms -- --dry --also=WON   also treat these statuses (comma separated) as closing, whatever Settings says
 //
 // Safe to re-run: steps that are already closed or called are left alone.
 import "dotenv/config";
 import mongoose from "mongoose";
 import { Lead } from "./models/Lead.js";
 import { db } from "./db.js";
+import { getCfg, ALWAYS_CLOSE, ENROLLED } from "./utils/leadService.js";
 
 const dry = process.argv.includes("--dry");
 const SETS = ["fus", "d1Fus", "d2Fus", "d3Fus"];
-const CLOSING = new Set(["Already enrolled", "Connected", "Not interested", "Wrong number"]); // "Connected" = the old name of Already enrolled
+// the statuses that close a lead = the built-in ones + whatever is ticked in Settings -> Automations -> "Auto-close" (e.g. WON). Read at run time, so it follows the setting.
 
 await mongoose.connect(process.env.MONGO_URI || "mongodb://127.0.0.1:27017/lead_fms", { serverSelectionTimeoutMS: 10_000 });
+
+const cfg = await getCfg();
+const extra = (process.argv.find((a) => a.startsWith("--also=")) || "").slice(7).split(",").map((x) => x.trim()).filter(Boolean); // e.g. --also=WON  (adds statuses on top of Settings)
+const CLOSING = new Set([ENROLLED, "Connected", ...ALWAYS_CLOSE, ...(cfg.closeStatuses || []), ...extra].map((x) => String(x).trim().toLowerCase())); // "Connected" = the old name of Already enrolled
+console.log("Closing statuses:", [...CLOSING].join(", "));
 
 let leads = 0, steps = 0, ops = [];
 for await (const l of Lead.find({}, SETS.join(" ")).lean().cursor()) {
   const $set = {};
   for (const set of SETS) {
     const arr = l[set] || [];
-    const first = arr.findIndex((f) => f.actual && CLOSING.has(f.status)); // the first closing call in this track
+    const first = arr.findIndex((f) => f.actual && CLOSING.has(String(f.status || "").trim().toLowerCase())); // the first closing call in this track
     if (first < 0) continue;
     arr.forEach((f, i) => {
       if (i > first && !f.actual && !f.skipped) { $set[`${set}.${i}.skipped`] = true; steps++; }

@@ -1,8 +1,8 @@
 // Which apps a user may open. Admins always get every app; legacy accounts with no `apps` value keep the
 // first three so nothing breaks for existing people. Order Analytics ("orders"), Certificate Studio
-// ("certificates"), EMI Manager ("emi"), Lead FMS ("leadfms"), Sales FMS ("salesfms") and Help Slip ("helpslip") are NEVER implied: a non-admin only has them
+// ("certificates"), EMI Manager ("emi"), Lead FMS ("leadfms"), Sales FMS ("salesfms"), Help Slip ("helpslip") and Attendance ("attendance") are NEVER implied: a non-admin only has them
 // when an admin ticked them on the Users page (Order Analytics also needs a desk team).
-export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip"];
+export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance"];
 const LEGACY_APPS = ["reminder", "workshop", "tickets"];
 
 // The desk teams inside Order Analytics. Admins see everything there; everyone else needs one or both.
@@ -63,3 +63,10 @@ export const cleanEmiRole = (input) => (EMI_ROLES.includes(input) ? input : unde
 export const FMS_ROLES = ["admin", "caller"];
 export const cleanFmsRole = (input) => (FMS_ROLES.includes(input) ? input : undefined);
 export const fmsRoleOf = (user, field) => (!user ? "caller" : user.role === "admin" || user[field] === "admin" ? "admin" : "caller");
+
+// Attendance roles on top of having the app. Hub admins are the Attendance Admin. "coordinator" marks the daily attendance grid and (at launch)
+// approves every Leave Request; "leader" approves the requests of the people they are the Team Leader of. One person can hold both.
+// Everyone else who has the app is a team member (raises their own leave, sees their own calendar).
+export const ATT_ROLES = ["coordinator", "leader"];
+export const cleanAttRoles = (input) => (Array.isArray(input) ? ATT_ROLES.filter((r) => input.includes(r)) : undefined);
+export const attRolesOf = (user) => cleanAttRoles(user?.attendanceRoles) || [];
