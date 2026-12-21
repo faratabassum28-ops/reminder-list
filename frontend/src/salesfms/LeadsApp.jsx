@@ -28,6 +28,7 @@ const TeamHub = lazyRetry(() => import("./pages/TeamHub.jsx"));
 const Team = lazyRetry(() => import("./pages/Team.jsx"));
 const CloserPerformance = lazyRetry(() => import("./pages/CloserPerformance.jsx"));
 const SalesDashboard = lazyRetry(() => import("./dashboard/SalesDashboard.jsx"));
+const VslLeads = lazyRetry(() => import("./dashboard/pages/VslLeads.jsx"));
 const Settings = lazyRetry(() => import("./pages/Settings.jsx"));
 const Account = lazyRetry(() => import("../pages/Account.jsx"));
 
@@ -90,7 +91,7 @@ function Shell() {
     { section: admin ? "Command centre" : "My work" },
     ...(admin ? [{ to: "/board", label: "Daily Board", icon: "board" }] : []),
     ...(admin ? [{ to: "/hub", label: "Team Hub", icon: "hub" }] : []), // Assignments + Team Performance + Reports, one place
-    ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }] : []),
+    ...(admin ? [{ to: "/revenue", label: "Sales Dashboard", icon: "dashboard" }, { to: "/vsl-leads", label: "VSL Leads", icon: "dashboard" }] : []),
     { to: "/planner", label: "Call Planner", icon: "planner", badge: overdue, tone: "bad" },
     { to: "/tasks", label: "Today Follow-ups", icon: "tasks", badge: todayCount },
     { to: "/followups", label: "Delayed Follow-ups", icon: "followups", badge: followCount, tone: "bad" },
@@ -194,6 +195,7 @@ function Shell() {
               <Route path="assignments" element={<Navigate to={BASE + "/hub"} replace />} />
               <Route path="closers" element={<CloserPerformance />} />
               <Route path="revenue/*" element={guard(<SalesDashboard />)} />
+              <Route path="vsl-leads" element={guard(<VslLeads />)} />
               <Route path="reports" element={admin ? <Navigate to={BASE + "/hub"} replace /> : <Reports />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="tasks" element={<Tasks />} />

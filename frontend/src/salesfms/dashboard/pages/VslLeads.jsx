@@ -1,9 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api.js";
+import PageHeader from "../../../components/PageHeader.jsx";
+import "../sales-dashboard.css";
 
 const STARTS = ["Tomorrow", "Next Week", "Next Month"];
 
 export default function VslLeads() {
+  return (
+    <div className="page sd">
+      <PageHeader title="VSL Leads" subtitle="Lead call funnel from the Tarot Mastery MasterSheet." />
+      <VslList />
+    </div>
+  );
+}
+
+function VslList() {
   const [leads, setLeads] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
