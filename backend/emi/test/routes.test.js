@@ -11,6 +11,7 @@ function fake(rows) {
   const match = (d, f = {}) => Object.entries(f).every(([k, v]) => {
     const val = d[k];
     if (v && typeof v === 'object' && !(v instanceof RegExp) && v.$in) return v.$in.map(String).includes(String(val));
+    if (v && typeof v === 'object' && !(v instanceof RegExp) && v.$nin) return !v.$nin.map(String).includes(String(val));
     if (v && typeof v === 'object' && !(v instanceof RegExp) && ('$gte' in v || '$lte' in v)) return (v.$gte === undefined || val >= v.$gte) && (v.$lte === undefined || val <= v.$lte);
     if (v && typeof v === 'object' && !(v instanceof RegExp) && ('$gt' in v)) return val > v.$gt;
     if (v && typeof v === 'object' && !(v instanceof RegExp) && ('$ne' in v)) return String(val) !== String(v.$ne);
@@ -141,9 +142,10 @@ test('insights: window totals, previous window, series', async () => {
   assert.equal((await get('/insights?window=all_time')).body.prior, null);
 });
 
-test('pulse: unverified count excludes reversals', async () => {
+test('pulse: unverified count excludes reversals and reversed payments', async () => {
   const r = await get('/pulse');
   assert.equal(r.status, 200);
-  assert.equal(r.body.unverified, 1);
+  assert.equal(r.body.unverified, 0);
+  assert.deepEqual((await get('/payments?verified=0')).body, []);
   assert.equal(typeof r.body.overdue, 'number');
 });

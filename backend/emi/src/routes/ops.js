@@ -276,7 +276,9 @@ router.get('/payments', auth, h(async (req, res) => {
     .populate('allocations.instalment', 'type emi_number due_date')
     .lean();
   const reversed = new Set((await Payment.find({ reversal_of: { $in: list.map((p) => p._id) } }, 'reversal_of').lean()).map((p) => String(p.reversal_of)));
-  res.json(list.map((p) => ({
+  // a reversed payment was never received, so it no longer waits for verification
+  const shown = req.query.verified === '0' ? list.filter((p) => !reversed.has(String(p._id))) : list;
+  res.json(shown.map((p) => ({
     id: p._id, student: p.enrollment && p.enrollment.student ? p.enrollment.student.full_name : '', phone: p.enrollment && p.enrollment.student ? p.enrollment.student.phone : '', email: p.enrollment && p.enrollment.student ? p.enrollment.student.email : '',
     enrollment_id: p.enrollment && p.enrollment._id, batch: p.batch && p.batch.batch_name, amount: p.amount, payment_date: p.payment_date, mode: p.mode, transaction_ref: p.transaction_ref,
     screenshot: p.screenshot, recorded_by: p.recorded_by_name, verified: p.verified, verified_by: p.verified_by, reversal_of: p.reversal_of, reversed: reversed.has(String(p._id)),

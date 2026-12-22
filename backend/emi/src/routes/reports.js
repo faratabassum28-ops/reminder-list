@@ -142,7 +142,10 @@ router.get('/pulse', auth, h(async (req, res) => {
   const broken = S.trackerRows(rows, { filter: 'broken', today, ...maps }).length;
   const promised_today = [...maps.promised.values()].filter((d) => d === today).length;
   const unverified = canVerify(req.user)
-    ? await cache.memo(`unverified:${keyOf(ids)}`, 5 * 60 * 1000, () => Payment.countDocuments({ batch: { $in: ids }, verified: false, amount: { $gt: 0 }, reversal_of: { $exists: false } }))
+    ? await cache.memo(`unverified:${keyOf(ids)}`, 5 * 60 * 1000, async () => {
+        const reversedIds = (await Payment.distinct('reversal_of', { batch: { $in: ids }, reversal_of: { $exists: true } })).filter(Boolean);
+        return Payment.countDocuments({ _id: { $nin: reversedIds }, batch: { $in: ids }, verified: false, amount: { $gt: 0 }, reversal_of: { $exists: false } });
+      })
     : null;
   res.json({ today, overdue, due_today, broken, promised_today, unverified });
 }));
