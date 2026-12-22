@@ -11,18 +11,22 @@ export const STATUS = {
   F: "Present",
   H: "Half Day",
   SL: "Short Leave",
-  EH: "Extra Holiday",
+  EH: "Paid Leave",
   LC: "Leave – Casual",
   LE: "Leave – Emergency",
   AU: "Absent – Unapproved",
   WW: "Worked on Weekly Off",
+  CO: "Comp-Off",
 };
 export const STORED_CODES = Object.keys(STATUS);
 export const LEAVE_TYPES = ["EH", "SL", "LC", "LE"]; // what a Leave Request can be
-export const LEAVE_LABEL = { EH: "Extra Holiday", SL: "Short Leave", LC: "Casual Leave", LE: "Emergency Leave" };
+export const LEAVE_LABEL = { EH: "Paid Leave", SL: "Short Leave", LC: "Casual Leave", LE: "Emergency Leave" };
 // What the Coordinator can put on an ordinary working day / on a weekly off or holiday (spec: "What the Coordinator marks").
-export const GRID_WORKDAY_CODES = ["F", "H", "SL", "LC", "LE", "AU"];
-export const GRID_OFFDAY_CODES = ["WW"];
+// Comp-Off (CO) = a day off taken against extra work: never deducted. Short Leave on the grid can be a Morning (part "first") or Evening (part "second") slot.
+export const GRID_WORKDAY_CODES = ["F", "H", "SL", "LC", "LE", "AU", "CO"];
+export const GRID_OFFDAY_CODES = ["WW"]; // company holiday: the only mark is "worked"
+// A weekly off (e.g. Sunday): Present (stored as WW = worked on the weekly off), Casual Leave, Emergency Leave, Short Leave.
+export const GRID_WEEKLYOFF_CODES = ["WW", "LC", "LE", "SL"];
 export const EMPLOYMENT_TYPES = ["Full-time", "Part-time", "Intern", "Probation"];
 export const WORK_MODES = ["WFH", "In Office", "Hybrid"];
 
@@ -92,7 +96,7 @@ export function timelineOn(assignments, timelines, date) {
 export const isEmployed = (profile, date) => (!profile.joiningDate || date >= profile.joiningDate) && (!profile.exitDate || date <= profile.exitDate);
 export const holidayApplies = (h, profile) => !h.appliesTo?.length || h.appliesTo.includes(profile.department);
 
-// Full-time staff on a Timeline that has the allowance switched on get 1 Extra Holiday + 2 Short Leaves a month.
+// Full-time staff on a Timeline that has the allowance switched on get 1 Paid Leave + 2 Short Leaves a month.
 export const allowanceEligible = (profile, timeline) => profile.employmentType === "Full-time" && timeline?.allowanceApplies !== false;
 
 // One day of one person's row. Codes: a stored status, or derived "NA" (not employed), "WO" weekly off, "CH" company holiday,
@@ -100,13 +104,16 @@ export const allowanceEligible = (profile, timeline) => profile.employmentType =
 //   stored: the AttDay row for that date (or undefined) · holidays: the holidays on that date · timeline: the Timeline in force that day
 export function cellOn(profile, date, stored, holidays, timeline) {
   if (!isEmployed(profile, date)) return { code: "NA", derived: true };
-  if (stored) return { code: stored.status, part: stored.part || "full", fromTime: stored.fromTime || "", toTime: stored.toTime || "", leaveId: stored.leaveRequestId ? String(stored.leaveRequestId) : null, by: stored.updatedByName || "", at: stored.updatedAt || null };
+  // What the day is without any mark: a weekly off, a holiday, or an ordinary working day.
   const workingDays = timeline?.workingDays || [1, 2, 3, 4, 5, 6];
-  if (!workingDays.includes(dowOf(date))) return { code: "WO", derived: true };
   const applicable = (holidays || []).filter((h) => holidayApplies(h, profile));
-  if (applicable.some((h) => h.type !== "half")) return { code: "CH", derived: true, name: applicable.find((h) => h.type !== "half").name };
-  if (applicable.length) return { code: "HH", derived: true, name: applicable[0].name };
-  return { code: "", derived: true };
+  let base;
+  if (!workingDays.includes(dowOf(date))) base = { code: "WO", derived: true };
+  else if (applicable.some((h) => h.type !== "half")) base = { code: "CH", derived: true, name: applicable.find((h) => h.type !== "half").name };
+  else if (applicable.length) base = { code: "HH", derived: true, name: applicable[0].name };
+  else base = { code: "", derived: true };
+  if (stored) return { code: stored.status, part: stored.part || "full", fromTime: stored.fromTime || "", toTime: stored.toTime || "", leaveId: stored.leaveRequestId ? String(stored.leaveRequestId) : null, by: stored.updatedByName || "", at: stored.updatedAt || null, base: base.code };
+  return base;
 }
 
 // A person's whole month: [{ date, ...cell }]
@@ -118,7 +125,7 @@ export function monthCells(profile, ym, { assignments, timelines, daysByDate, ho
 const halfOrFull = (cell) => (cell.part === "first" || cell.part === "second" ? 0.5 : 1);
 
 export function summarize(profile, cells, { eligible, compForAll = true }) {
-  const n = { G: 0, H: 0, I: 0, J: 0, K: 0, L: 0, M: 0, N: 0, O: 0, P: 0, Q: 0 };
+  const n = { G: 0, H: 0, I: 0, J: 0, K: 0, L: 0, M: 0, N: 0, O: 0, P: 0, Q: 0, CO: 0 };
   for (const c of cells) {
     switch (c.code) {
       case "F": n.G += 1; break;
@@ -133,6 +140,7 @@ export function summarize(profile, cells, { eligible, compForAll = true }) {
       case "HH": n.O += 0.5; break;
       case "WW": n.P += 1; break;
       case "NA": n.Q += 1; break;
+      case "CO": n.CO += 1; break;
       default: break;
     }
   }
@@ -142,7 +150,8 @@ export function summarize(profile, cells, { eligible, compForAll = true }) {
   const T = eligible ? ALLOWANCE.EH : 0;
   // Exactly the Excel formulas of the export (so the page, the file and the spec agree).
   const S = n.J + n.K + n.L + n.M + 0.5 * (n.H + Math.max(0, n.I - R));
-  const U = Math.max(0, S - T - n.P);
+  // Comp days earned (worked weekly offs) are first used up by Comp-Offs taken; only what is left offsets other deductions.
+  const U = Math.max(0, S - T - Math.max(0, n.P - n.CO));
   const V = F - U - n.Q;
   return { F, ...n, R, T, S, U, V };
 }
@@ -158,7 +167,7 @@ export function pay(summary, monthlySalary) {
 export function gridTotals(profile, cells, opts) {
   const s = summarize(profile, cells, opts);
   return {
-    F: s.G + Math.min(s.I, s.R),
+    F: s.G + s.CO + Math.min(s.I, s.R), // free Short Leaves and Comp-Offs count as present
     H: s.H + Math.max(0, s.I - s.R),
     L: s.J + s.K + s.L + s.M,
     WW: s.P,
@@ -166,7 +175,7 @@ export function gridTotals(profile, cells, opts) {
 }
 
 // ---- allowance balance ----------------------------------------------------------------------------------------------
-// used = Extra Holidays / Short Leaves already on the month's grid (approved or marked by the Coordinator) + still-Pending requests.
+// used = Paid Leaves / Short Leaves already on the month's grid (approved or marked by the Coordinator) + still-Pending requests.
 export function balanceOf(eligible, used) {
   const mk = (type) => {
     const total = eligible ? ALLOWANCE[type] : 0;
@@ -214,7 +223,7 @@ export function planLeave(input, ctx) {
     if (minutes(toTime) - minutes(fromTime) > max * 60) return fail(`A Short Leave can be at most ${max} hour${max === 1 ? "" : "s"}`);
   }
 
-  // How far back a request may reach: planned leave (Extra Holiday, Casual) from today; Short / Emergency Leave from the start of this month.
+  // How far back a request may reach: planned leave (Paid Leave, Casual) from today; Short / Emergency Leave from the start of this month.
   // (Not re-checked when the approver decides: approving a request whose day has since passed is fine.)
   if (!ctx.isDecision) {
     const thisMonthStart = monthStart(monthOf(ctx.today));
@@ -241,7 +250,7 @@ export function planLeave(input, ctx) {
   if (type === "EH" || type === "SL") {
     const b = ctx.balance(monthOf(startDate));
     if (!b.eligible) return fail(`${LEAVE_LABEL[type]} is only for full-time team members`);
-    if (b[type].left < 1) return fail(type === "EH" ? "The Extra Holiday for that month is already used" : "Both Short Leaves for that month are already used");
+    if (b[type].left < 1) return fail(type === "EH" ? "The Paid Leave for that month is already used" : "Both Short Leaves for that month are already used");
   }
   return { ok: true, dates, normalized: { type, startDate, endDate, part, fromTime, toTime, reason } };
 }
@@ -249,14 +258,14 @@ export function planLeave(input, ctx) {
 // ---- Excel export columns (kept here so the file and the page can never drift apart) ---------------------------------
 export const SALARY_COLUMNS = [
   ["A", "S No"], ["B", "Name"], ["C", "Department"], ["D", "Employment Type"], ["E", "Timeline"], ["F", "Days in Month"],
-  ["G", "Present (F)"], ["H", "Half Days"], ["I", "Short Leaves"], ["J", "Extra Holiday"], ["K", "Casual Leave"], ["L", "Emergency Leave"],
+  ["G", "Present (F)"], ["H", "Half Days"], ["I", "Short Leaves"], ["J", "Paid Leave"], ["K", "Casual Leave"], ["L", "Emergency Leave"],
   ["M", "Absent – Unapproved"], ["N", "Weekly Offs"], ["O", "Company Holidays"], ["P", "Weekly Offs Worked (comp days)"], ["Q", "Not Employed Days"],
   ["R", "Free Short Leaves"], ["S", "Leave Days"], ["T", "Paid Leave Allowance"], ["U", "Deductible Days"], ["V", "Payable Days"],
-  ["W", "Monthly Salary (₹)"], ["X", "Per Day Salary (₹)"], ["Y", "Final Salary (₹)"],
+  ["W", "Monthly Salary (₹)"], ["X", "Per Day Salary (₹)"], ["Y", "Final Salary (₹)"], ["Z", "Comp-Offs Taken"],
 ];
 export const salaryFormulas = (r) => ({
   S: `J${r}+K${r}+L${r}+M${r}+0.5*(H${r}+MAX(0,I${r}-R${r}))`,
-  U: `MAX(0,S${r}-T${r}-P${r})`,
+  U: `MAX(0,S${r}-T${r}-MAX(0,P${r}-Z${r}))`,
   V: `F${r}-U${r}-Q${r}`,
   X: `IF(W${r}="","",W${r}/F${r})`,
   Y: `IF(W${r}="","",ROUND(X${r}*V${r},2))`,

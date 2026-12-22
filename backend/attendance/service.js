@@ -112,7 +112,7 @@ export async function usedAllowance(profileId, ym, { exceptLeaveId = null } = {}
 export async function busyDates(profileId, from, to, { exceptLeaveId = null } = {}) {
   const [leaves, days] = await Promise.all([
     AttLeave.find({ profileId, status: { $in: ["Pending", "Approved"] }, startDate: { $lte: to }, endDate: { $gte: from }, ...(exceptLeaveId ? { _id: { $ne: exceptLeaveId } } : {}) }, "startDate endDate").lean(),
-    AttDay.find({ profileId, date: { $gte: from, $lte: to }, status: { $in: ["EH", "SL", "LC", "LE", "AU"] } }, "date leaveRequestId").lean(),
+    AttDay.find({ profileId, date: { $gte: from, $lte: to }, status: { $in: ["EH", "SL", "LC", "LE", "AU", "CO"] } }, "date leaveRequestId").lean(),
   ]);
   const set = new Set();
   for (const l of leaves) for (const d of R.eachDate(l.startDate, l.endDate)) set.add(d);

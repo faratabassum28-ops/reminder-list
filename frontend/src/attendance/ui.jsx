@@ -9,10 +9,11 @@ export const CODES = {
   F: { label: "Present", cls: "f" },
   H: { label: "Half Day", cls: "h" },
   SL: { label: "Short Leave", cls: "sl" },
-  EH: { label: "Extra Holiday", cls: "eh" },
+  EH: { label: "Paid Leave", cls: "eh" },
   LC: { label: "Casual Leave", cls: "lc" },
   LE: { label: "Emergency Leave", cls: "le" },
   AU: { label: "Absent (unapproved)", cls: "au" },
+  CO: { label: "Comp-Off (no deduction)", cls: "co" },
   WW: { label: "Worked on weekly off", cls: "ww" },
   WO: { label: "Weekly Off", cls: "wo" },
   CH: { label: "Company Holiday", cls: "ch" },
@@ -20,19 +21,20 @@ export const CODES = {
   NA: { label: "Not employed", cls: "na" },
   "": { label: "Not marked", cls: "blank" },
 };
-export const LEGEND = ["F", "H", "SL", "EH", "LC", "LE", "AU", "WW", "WO", "CH"];
-export const LEAVE_LABEL = { EH: "Extra Holiday", SL: "Short Leave", LC: "Casual Leave", LE: "Emergency Leave" };
+export const LEGEND = ["F", "H", "SL", "EH", "LC", "LE", "AU", "CO", "WW", "WO", "CH"];
+export const LEAVE_LABEL = { EH: "Paid Leave", SL: "Short Leave", LC: "Casual Leave", LE: "Emergency Leave" };
 
 // Text shown inside a cell: LC / LE halves get a ½.
 export const cellText = (c) => {
   if (!c || c.c === "") return "";
   if (c.c === "NA") return "–";
   if ((c.c === "LC" || c.c === "LE") && c.p) return `${c.c}½`;
+  if (c.c === "SL" && c.p) return c.p === "first" ? "SL-M" : "SL-E"; // Short Leave: Morning / Evening
   return c.c;
 };
 export const cellTitle = (c) => {
   const base = CODES[c?.c ?? ""]?.label || "";
-  const part = c?.p === "first" ? " (first half)" : c?.p === "second" ? " (second half)" : "";
+  const part = c?.c === "SL" ? (c?.p === "first" ? " (morning)" : c?.p === "second" ? " (evening)" : "") : c?.p === "first" ? " (first half)" : c?.p === "second" ? " (second half)" : "";
   const time = c?.f ? ` ${c.f}–${c.t}` : "";
   const name = c?.n ? ` · ${c.n}` : "";
   return base + part + time + name;

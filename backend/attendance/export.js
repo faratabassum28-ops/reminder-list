@@ -11,6 +11,7 @@ export const exportFileName = (ym) => `Salary_${MONTH_NAMES[Number(ym.slice(5, 7
 // Short codes on sheet 2 (the grid's own codes; derived cells get WO / CH / HH, "–" before joining and after exit).
 export function gridCode(c) {
   if (c.code === "NA") return "–";
+  if (c.code === "SL") return c.part === "first" ? "SL-M" : c.part === "second" ? "SL-E" : "SL"; // Morning / Evening slot
   if (c.code === "LC" || c.code === "LE") return c.part === "first" ? `${c.code}½1` : c.part === "second" ? `${c.code}½2` : c.code;
   return c.code;
 }
@@ -51,12 +52,12 @@ export async function buildSalaryWorkbook({ month, rows, salaries = null }) {
       F: s.F, G: s.G, H: s.H, I: s.I, J: s.J, K: s.K, L: s.L, M: s.M, N: s.N, O: s.O, P: s.P, Q: s.Q, R: s.R,
       S: { formula: f.S }, T: s.T, U: { formula: f.U }, V: { formula: f.V },
       W: salary === undefined ? null : salary,
-      X: { formula: f.X }, Y: { formula: f.Y },
+      X: { formula: f.X }, Y: { formula: f.Y }, Z: s.CO,
     };
     row.eachCell({ includeEmpty: true }, (c, col) => {
       c.border = BORDER;
       c.protection = { locked: true };
-      if (col >= 6 && col <= 22) c.alignment = { horizontal: "center" };
+      if ((col >= 6 && col <= 22) || col === 26) c.alignment = { horizontal: "center" };
     });
     const w = ws.getCell(`W${n}`);
     w.fill = FILL("FFFFF176"); // yellow: the only place to type
@@ -84,7 +85,7 @@ export async function buildSalaryWorkbook({ month, rows, salaries = null }) {
   tot.border = BORDER;
 
   ws.getCell(`A${totalRow + 2}`).value = `Month: ${month}. Type each person's monthly salary in the yellow column (W); Per Day, Final Salary and the total fill in by themselves.`;
-  ws.getCell(`A${totalRow + 3}`).value = "Leave Days = Extra Holiday + Casual + Emergency + Absent + ½ × (Half Days + Short Leaves beyond the free ones). Deductible Days = Leave Days − Paid Leave Allowance − Weekly Offs Worked. Payable Days = Days in Month − Deductible − Not Employed.";
+  ws.getCell(`A${totalRow + 3}`).value = "Leave Days = Paid Leave + Casual + Emergency + Absent + ½ × (Half Days + Short Leaves beyond the free ones). Deductible Days = Leave Days − Paid Leave Allowance − (Weekly Offs Worked − Comp-Offs Taken). Comp-Offs are never deducted. Payable Days = Days in Month − Deductible − Not Employed.";
   [totalRow + 2, totalRow + 3].forEach((r) => { ws.getCell(`A${r}`).font = { italic: true, color: { argb: "FF667085" } }; });
 
   // Everything except column W is locked (no password: it is a guard against typing in the wrong cell, not a secret).
@@ -99,7 +100,7 @@ export async function buildSalaryWorkbook({ month, rows, salaries = null }) {
   g.getRow(1).values = ["S No", "Name", "Department", ...days.map((d) => Number(d.slice(8))), "F", "H", "L"];
   g.getRow(2).values = ["", "", "", ...days.map((d) => DOW[R.dowOf(d)]), "", "", ""];
   [1, 2].forEach((rn) => g.getRow(rn).eachCell((c) => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = FILL("FF2F3A56"); c.alignment = { horizontal: "center" }; c.border = BORDER; }));
-  const COLOR = { F: "FFDFF3E7", H: "FFFFF1CC", SL: "FFE3F0FF", EH: "FFE6E0FA", LC: "FFFBE0D2", LE: "FFFBD5D5", AU: "FFF6B8B8", WW: "FFCDEBFA", WO: "FFEDEFF3", CH: "FFE6E0FA", HH: "FFEFEAFB", "–": "FFF7F7F7" };
+  const COLOR = { F: "FFDFF3E7", H: "FFFFF1CC", SL: "FFE3F0FF", EH: "FFE6E0FA", LC: "FFFBE0D2", LE: "FFFBD5D5", AU: "FFF6B8B8", WW: "FFCDEBFA", CO: "FFD5F2E8", "SL-M": "FFE3F0FF", "SL-E": "FFE3F0FF", WO: "FFEDEFF3", CH: "FFE6E0FA", HH: "FFEFEAFB", "–": "FFF7F7F7" };
   rows.forEach((r, i) => {
     const row = g.getRow(i + 3);
     const t = R.gridTotals(r.profile, r.cells, r.opts);
@@ -112,7 +113,7 @@ export async function buildSalaryWorkbook({ month, rows, salaries = null }) {
     });
   });
   const legend = rows.length + 5;
-  g.getCell(`A${legend}`).value = "F present · H half day · SL short leave · EH extra holiday · LC casual · LE emergency · AU absent unapproved · WW worked on weekly off · WO weekly off · CH company holiday · HH half-day holiday · – not employed · ½1 / ½2 = first / second half";
+  g.getCell(`A${legend}`).value = "F present · H half day · SL short leave (SL-M morning / SL-E evening) · EH paid leave · CO comp-off · LC casual · LE emergency · AU absent unapproved · WW worked on weekly off · WO weekly off · CH company holiday · HH half-day holiday · – not employed · ½1 / ½2 = first / second half";
   g.getCell(`A${legend}`).font = { italic: true, color: { argb: "FF667085" } };
 
   return wb;

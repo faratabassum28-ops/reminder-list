@@ -131,11 +131,11 @@ test("comp days: interns earn them unless the switch is off", () => {
 test("Excel formula text matches the spec", () => {
   const f = R.salaryFormulas(2);
   assert.equal(f.S, "J2+K2+L2+M2+0.5*(H2+MAX(0,I2-R2))");
-  assert.equal(f.U, "MAX(0,S2-T2-P2)");
+  assert.equal(f.U, "MAX(0,S2-T2-MAX(0,P2-Z2))");
   assert.equal(f.V, "F2-U2-Q2");
   assert.equal(f.X, 'IF(W2="","",W2/F2)');
   assert.equal(f.Y, 'IF(W2="","",ROUND(X2*V2,2))');
-  assert.equal(R.SALARY_COLUMNS.length, 25);
+  assert.equal(R.SALARY_COLUMNS.length, 26);
   assert.equal(R.SALARY_COLUMNS[22][1], "Monthly Salary (₹)");
 });
 
@@ -159,7 +159,7 @@ test("Acceptance: a 2nd Extra Holiday in the same month cannot be selected", () 
   assert.equal(plan({ type: "EH", startDate: "2026-12-14" }, ctxFor(p, { used: { EH: 0 } })).ok, true);
   const r = plan({ type: "EH", startDate: "2026-12-14" }, ctxFor(p, { used: { EH: 1 } }));
   assert.equal(r.ok, false);
-  assert.match(r.error, /Extra Holiday/);
+  assert.match(r.error, /Paid Leave/);
 });
 test("Acceptance: a 3rd Short Leave in the same month cannot be selected", () => {
   const p = person();
@@ -250,4 +250,36 @@ test("dates and months", () => {
   assert.equal(R.editableMonth("2026-11", "2026-12-20"), true);
   assert.equal(R.editableMonth("2026-10", "2026-12-20"), false);
   assert.equal(R.todayIST(new Date("2026-12-20T20:00:00Z")), "2026-12-21"); // already tomorrow in India
+});
+
+// ---- Comp-Off, Short Leave slots, weekly-off marks, Paid Leave naming -------------------------------------------------------
+test("Comp-Off is never deducted and counts as present on the grid", () => {
+  const m = month(person(), { "2026-11-03": "CO", "2026-11-04": "CO" });
+  assert.equal(m.summary.CO, 2);
+  assert.equal(m.summary.U, 0);
+  assert.equal(m.totals.F, 2);
+});
+test("Comp-Offs use up the comp days earned on worked weekly offs; only the rest offsets other deductions", () => {
+  // 1 worked Sunday (WW) + 1 Comp-Off: the comp day is spent, so 2 Casual Leaves leave 1 deductible after the free Paid Leave day
+  const m = month(person(), { "2026-11-08": "WW", "2026-11-09": "CO", "2026-11-03": "LC", "2026-11-04": "LC" });
+  assert.equal(m.summary.U, 1);
+  // without the Comp-Off the worked Sunday still offsets one day
+  assert.equal(month(person(), { "2026-11-08": "WW", "2026-11-03": "LC", "2026-11-04": "LC" }).summary.U, 0);
+});
+test("Short Leave morning / evening still count as Short Leaves (2 free a month)", () => {
+  const m = month(person(), { "2026-11-03": { status: "SL", part: "first" }, "2026-11-04": { status: "SL", part: "second" }, "2026-11-05": { status: "SL", part: "first" } });
+  assert.equal(m.summary.I, 3);
+  assert.equal(m.summary.S, 0.5);
+  assert.equal(m.cells.find((c) => c.date === "2026-11-03").part, "first");
+});
+test("a mark on a weekly off keeps the weekly off as the day underneath", () => {
+  const sun = month(person(), { "2026-11-08": "LC" }).cells.find((c) => c.date === "2026-11-08");
+  assert.equal(sun.code, "LC");
+  assert.equal(sun.base, "WO");
+  assert.deepEqual(R.GRID_WEEKLYOFF_CODES, ["WW", "LC", "LE", "SL"]);
+  assert.ok(R.GRID_WORKDAY_CODES.includes("CO"));
+  assert.equal(R.STATUS.EH, "Paid Leave");
+});
+test("a Sunday Casual Leave counts as a leave day like any other", () => {
+  assert.equal(month(person({ employmentType: "Intern" }), { "2026-11-08": "LC" }).summary.U, 1);
 });

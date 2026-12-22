@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import { useToast } from "../components/Toast.jsx";
+import { Link } from "react-router-dom";
 import { useAtt, Modal, Empty, shortDate } from "./ui.jsx";
 
 const TYPES = ["Full-time", "Part-time", "Intern", "Probation"];
@@ -17,6 +18,7 @@ export default function MembersPage() {
   const [showFormer, setShowFormer] = useState(false);
   const [edit, setEdit] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [settings, setSettings] = useState(false);
 
   const load = useCallback(() => Promise.all([api.att("/members"), api.att("/timelines")]).then(([m, t]) => { setRows(m); setTimelines(t); }).catch((e) => toast(e.message, "bad")), [toast]);
@@ -27,7 +29,7 @@ export default function MembersPage() {
   return (
     <>
       <PageHeader title="Team Members" subtitle={admin ? "Who is on the team, their hours and who approves their leave." : "The people on the team (only Admin can change them)."}
-        meta={admin && <div className="at-actions"><button type="button" className="btn-ghost" onClick={() => setSettings(true)}>Departments & rules</button><button type="button" className="btn-ghost" onClick={() => setImporting(true)}>Paste from sheet</button><button type="button" onClick={() => setEdit({})}>Add person</button></div>} />
+        meta={admin && <div className="at-actions"><button type="button" className="btn-ghost" onClick={() => setSettings(true)}>Departments & rules</button><button type="button" className="btn-ghost" onClick={() => setPicking(true)}>Select from users</button><button type="button" className="btn-ghost" onClick={() => setImporting(true)}>Paste from sheet</button><button type="button" onClick={() => setEdit({})}>Add person</button></div>} />
       <div className="at-bar">
         <input type="search" placeholder="Find a person or department" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="at-check"><input type="checkbox" checked={showFormer} onChange={(e) => setShowFormer(e.target.checked)} /> Show people who left</label>
@@ -37,7 +39,7 @@ export default function MembersPage() {
       {shown.length > 0 && (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Name</th><th>Department</th><th>Type</th><th>Mode</th><th>Timeline</th><th>Approver</th><th>Joined</th><th>Login</th>{admin && <th />}</tr></thead>
+            <thead><tr><th>Name</th><th>Department</th><th>Type</th><th>Mode</th><th>Timeline</th><th>Approver</th><th>Joined</th><th>Login</th><th />{admin && <th />}</tr></thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r._id}>
@@ -47,6 +49,7 @@ export default function MembersPage() {
                   <td>{r.teamLeaderName || <span className="badge badge-neutral">None</span>}</td>
                   <td>{r.joiningDate ? shortDate(r.joiningDate) : "—"}</td>
                   <td>{r.userEmail || <span className="at-note">Not linked</span>}</td>
+                  <td>{r.active && <Link className="btn-ghost at-btn-link" to={`/attendance/leave?for=${r._id}`}>Leave</Link>}</td>
                   {admin && <td><button type="button" className="btn-ghost" onClick={() => setEdit(r)}>Edit</button></td>}
                 </tr>
               ))}
@@ -55,6 +58,7 @@ export default function MembersPage() {
         </div>
       )}
       {edit && <MemberModal m={edit} timelines={timelines} departments={me.settings.departments} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); reloadMe(); }} />}
+      {picking && <PickModal timelines={timelines} departments={me.settings.departments} onClose={() => setPicking(false)} onDone={() => { setPicking(false); load(); reloadMe(); }} />}
       {importing && <ImportModal onClose={() => setImporting(false)} onDone={() => { setImporting(false); load(); reloadMe(); }} />}
       {settings && <SettingsModal onClose={() => setSettings(false)} onSaved={() => { setSettings(false); reloadMe(); }} />}
     </>
@@ -141,22 +145,48 @@ function ImportModal({ onClose, onDone }) {
   const toast = useToast();
   const [text, setText] = useState("");
   const [prev, setPrev] = useState(null);
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const run = async (dryRun) => {
+  const seq = useRef(0);
+
+  // Preview by itself as soon as something is pasted or typed, so "Add people" turns on without a separate step.
+  const preview = useCallback(async (t) => {
+    const mine = ++seq.current;
+    setChecking(true); setErr("");
+    try {
+      const r = await api.att("/members/import", { method: "POST", body: JSON.stringify({ text: t, dryRun: true }) });
+      if (mine === seq.current) setPrev(r);
+    } catch (e) { if (mine === seq.current) { setPrev(null); setErr(e.message); } } finally { if (mine === seq.current) setChecking(false); }
+  }, []);
+  useEffect(() => {
+    if (!text.trim()) { seq.current += 1; setPrev(null); setChecking(false); setErr(""); return undefined; }
+    setPrev(null);
+    const t = setTimeout(() => preview(text), 450);
+    return () => clearTimeout(t);
+  }, [text, preview]);
+
+  const add = async () => {
     setBusy(true); setErr("");
     try {
-      const r = await api.att("/members/import", { method: "POST", body: JSON.stringify({ text, dryRun }) });
-      if (dryRun) setPrev(r); else { toast(`${r.created} people added`, "good"); onDone(); }
+      const r = await api.att("/members/import", { method: "POST", body: JSON.stringify({ text, dryRun: false }) });
+      toast(`${r.created} ${r.created === 1 ? "person" : "people"} added`, "good"); onDone();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
+  const skipped = prev ? prev.rows.filter((r) => r.status === "exists").length : 0;
+  const problems = prev ? prev.rows.filter((r) => r.status === "error").length : 0;
   return (
-    <Modal title="Paste people from the sheet" sub="Copy rows from Google Sheets. Columns: Name, Department, Timings, Type (WFH / In Office), then optionally Employment type, Joining date (2026-11-16), Email, Phone." onClose={onClose} wide>
-      <textarea className="at-paste" value={text} onChange={(e) => { setText(e.target.value); setPrev(null); }} placeholder={"Name\tDepartment\tTimings\tType\nRahul Bidlan\tCRE - Support\t9.30 – 6.30\tWFH"} />
+    <Modal title="Paste people from the sheet" sub="Copy rows from Google Sheets. Columns: Name, Department, Timings, Type (WFH / In Office), then optionally Employment type, Joining date (2026-11-16), Email, Phone. A single typed line also works, for example: Tanvi Negi - 12:30 - 09:30 WFH" onClose={onClose} wide>
+      <textarea className="at-paste" value={text} onChange={(e) => setText(e.target.value)} placeholder={"Name\tDepartment\tTimings\tType\nRahul Bidlan\tCRE - Support\t9.30 – 6.30\tWFH"} />
       {err && <p className="modal-alert">{err}</p>}
-      {prev && (
+      {checking && <p className="at-note">Checking the rows…</p>}
+      {prev && !checking && (
         <>
-          <p className="at-note"><b>{prev.willCreate}</b> will be added{prev.newTimelines.length ? `, and ${prev.newTimelines.length} new Timeline${prev.newTimelines.length === 1 ? "" : "s"} (${prev.newTimelines.join(", ")})` : ""}.</p>
+          <p className="at-note">
+            <b>{prev.willCreate}</b> will be added{prev.newTimelines.length ? `, and ${prev.newTimelines.length} new Timeline${prev.newTimelines.length === 1 ? "" : "s"} (${prev.newTimelines.join(", ")})` : ""}.
+            {skipped > 0 && <> {skipped} already in the app (skipped).</>}{problems > 0 && <> {problems} with a problem.</>}
+          </p>
+          {prev.willCreate === 0 && <p className="at-warn">Nothing to add: {skipped > 0 ? "everyone pasted is already in the app (matched by name)" : "the rows have a problem"}. "Add people" stays off until at least one new person is in the list.</p>}
           <div className="table-wrap" style={{ maxHeight: 260 }}>
             <table className="table"><thead><tr><th>Name</th><th>Department</th><th>Timeline</th><th>Type</th><th /></tr></thead>
               <tbody>{prev.rows.map((r, i) => (
@@ -168,9 +198,68 @@ function ImportModal({ onClose, onDone }) {
       )}
       <div className="modal-actions">
         <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn-ghost" disabled={busy || !text.trim()} onClick={() => run(true)}>Preview</button>
-        <button type="button" disabled={busy || !prev || !prev.willCreate} onClick={() => run(false)}>{busy ? "Adding…" : `Add ${prev?.willCreate || ""} people`}</button>
+        <button type="button" className="btn-ghost" disabled={!text.trim() || checking} onClick={() => preview(text)}>Preview</button>
+        <button type="button" disabled={busy || checking || !prev || !prev.willCreate} onClick={add}>{busy ? "Adding…" : `Add ${prev?.willCreate || ""} ${prev?.willCreate === 1 ? "person" : "people"}`.replace("  ", " ")}</button>
       </div>
+    </Modal>
+  );
+}
+
+// Tick people who already have a hub login and add them all as team members with one set of details.
+function PickModal({ timelines, departments, onClose, onDone }) {
+  const toast = useToast();
+  const [opts, setOpts] = useState(null);
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState(() => new Set());
+  const [f, setF] = useState({ department: "", employmentType: "Full-time", workMode: "WFH", timelineId: timelines[0]?._id || "", joiningDate: new Date().toISOString().slice(0, 10), teamLeaderId: "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.att("/members/logins").then(setOpts).catch((e) => setErr(e.message)); }, []);
+  const shown = (opts?.logins || []).filter((u) => !q.trim() || (u.name + " " + u.email).toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (id) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allShown = shown.length > 0 && shown.every((u) => picked.has(u._id));
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try {
+      const r = await api.att("/members/from-users", { method: "POST", body: JSON.stringify({ ...f, userIds: [...picked], teamLeaderId: f.teamLeaderId || undefined }) });
+      toast(`${r.created} added${r.skipped ? `, ${r.skipped} already on the team` : ""}`, "good"); onDone();
+    } catch (x) { setErr(x.message); setBusy(false); }
+  };
+  return (
+    <Modal title="Select team members" sub="Tick the people from your hub logins who should be on the Attendance team." onClose={onClose} wide>
+      <form onSubmit={save}>
+        <div className="at-bar">
+          <input type="search" placeholder="Find a person" value={q} onChange={(e) => setQ(e.target.value)} />
+          <label className="at-check"><input type="checkbox" checked={allShown} onChange={() => setPicked((p) => { const n = new Set(p); shown.forEach((u) => (allShown ? n.delete(u._id) : n.add(u._id))); return n; })} /> Select all shown</label>
+          <span className="at-note" style={{ margin: 0 }}>{picked.size} selected</span>
+        </div>
+        <div className="at-picklist">
+          {!opts && !err && <p className="at-note">Loading…</p>}
+          {opts && shown.length === 0 && <p className="at-note">{opts.logins.length ? "No one matches." : "Everyone with a login is already on the team."}</p>}
+          {shown.map((u) => <label key={u._id} className="at-check"><input type="checkbox" checked={picked.has(u._id)} onChange={() => toggle(u._id)} /> <b>{u.name}</b> <small className="at-note">{u.email}</small></label>)}
+        </div>
+        <div className="at-row">
+          <label className="modal-field">Department
+            <input list="at-depts2" value={f.department} onChange={(e) => set({ department: e.target.value })} placeholder="Pick or type" />
+            <datalist id="at-depts2">{departments.map((d) => <option key={d} value={d} />)}</datalist>
+          </label>
+          <label className="modal-field">Employment type<select value={f.employmentType} onChange={(e) => set({ employmentType: e.target.value })}>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
+          <label className="modal-field">Works<select value={f.workMode} onChange={(e) => set({ workMode: e.target.value })}>{MODES.map((t) => <option key={t}>{t}</option>)}</select></label>
+        </div>
+        <div className="at-row">
+          <label className="modal-field">Work Timeline<select required value={f.timelineId} onChange={(e) => set({ timelineId: e.target.value })}>{timelines.map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
+          <label className="modal-field">Joining date<input type="date" required value={f.joiningDate} onChange={(e) => set({ joiningDate: e.target.value })} /></label>
+          <label className="modal-field">Leave approver
+            <select value={f.teamLeaderId} onChange={(e) => set({ teamLeaderId: e.target.value })}>
+              <option value="">The Coordinator (default)</option>
+              {(opts?.approvers || []).map((a) => <option key={a._id} value={a._id}>{a.name}</option>)}
+            </select>
+          </label>
+        </div>
+        {err && <p className="modal-alert">{err}</p>}
+        <div className="modal-actions"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button type="submit" disabled={busy || !picked.size}>{busy ? "Adding…" : `Add ${picked.size || ""} ${picked.size === 1 ? "person" : "people"}`.replace("  ", " ")}</button></div>
+      </form>
     </Modal>
   );
 }

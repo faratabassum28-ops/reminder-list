@@ -25,7 +25,7 @@ export default function CalendarPage() {
         <div className="card card-good"><div className="card-label">Present</div><div className="card-value">{d.totals.F}</div></div>
         <div className="card card-neutral"><div className="card-label">Half days</div><div className="card-value">{d.totals.H}</div></div>
         <div className="card card-bad"><div className="card-label">Leave days</div><div className="card-value">{d.totals.L}</div></div>
-        {d.balance.eligible && <div className="card card-accent"><div className="card-label">Extra Holiday left</div><div className="card-value">{d.balance.EH.left} of {d.balance.EH.total}</div></div>}
+        {d.balance.eligible && <div className="card card-accent"><div className="card-label">Paid Leave left</div><div className="card-value">{d.balance.EH.left} of {d.balance.EH.total}</div></div>}
         {d.balance.eligible && <div className="card card-accent"><div className="card-label">Short Leaves left</div><div className="card-value">{d.balance.SL.left} of {d.balance.SL.total}</div></div>}
       </div>
       <div className="at-cal">

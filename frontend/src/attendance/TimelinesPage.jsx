@@ -65,7 +65,7 @@ function TimelineModal({ t, onClose, onSaved }) {
         <div className="modal-field">Working days
           <div className="at-days">{ORDER.map((d) => <label key={d} className="at-check"><input type="checkbox" checked={f.workingDays.includes(d)} onChange={() => toggle(d)} /> {DOW[d]}</label>)}</div>
         </div>
-        <label className="at-check" style={{ marginBottom: 6 }}><input type="checkbox" checked={f.allowanceApplies} onChange={(e) => setF({ ...f, allowanceApplies: e.target.checked })} /> Monthly allowance applies (1 Extra Holiday + 2 Short Leaves, full-time only)</label>
+        <label className="at-check" style={{ marginBottom: 6 }}><input type="checkbox" checked={f.allowanceApplies} onChange={(e) => setF({ ...f, allowanceApplies: e.target.checked })} /> Monthly allowance applies (1 Paid Leave + 2 Short Leaves, full-time only)</label>
         {err && <p className="modal-alert">{err}</p>}
         <div className="modal-actions"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button></div>
       </form>

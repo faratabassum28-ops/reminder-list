@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import { useToast } from "../components/Toast.jsx";
@@ -6,12 +7,22 @@ import { useAtt, CODES, LEGEND, MonthNav, DOW, cellText, cellTitle, dayLabel, sh
 
 // What the Coordinator can put on a day. Weekly offs and holidays can only be "worked" (WW).
 const WORKDAY = [
-  ["F", "Present", "F", "full"], ["H", "Half Day", "H", "full"], ["SL", "Short Leave", "SL", "full"],
+  ["F", "Present", "F", "full"], ["H", "Half Day", "H", "full"],
+  ["SL", "Short Leave – Morning", "SL", "first"], ["SL", "Short Leave – Evening", "SL", "second"], ["SL", "Short Leave (other time)", "SL", "full"],
+  ["CO", "Comp-Off (no deduction)", "CO", "full"],
   ["LC", "Casual Leave (full day)", "LC", "full"], ["LC", "Casual Leave, first half", "LC", "first"], ["LC", "Casual Leave, second half", "LC", "second"],
   ["LE", "Emergency Leave (full day)", "LE", "full"], ["LE", "Emergency Leave, first half", "LE", "first"], ["LE", "Emergency Leave, second half", "LE", "second"],
   ["AU", "Absent (unapproved)", "AU", "full"],
 ];
-const OFFDAY = [["WW", "Worked on this day (WW)", "WW", "full"]];
+// Company holiday: only "worked". Weekly off (e.g. Sunday): Present, Casual Leave, Emergency Leave, Short Leave.
+const OFFDAY = [["WW", "Present (worked on this holiday)", "WW", "full"]];
+const WEEKLYOFF = [
+  ["WW", "Present (worked on weekly off)", "WW", "full"],
+  ["LC", "Casual Leave (full day)", "LC", "full"], ["LC", "Casual Leave, first half", "LC", "first"], ["LC", "Casual Leave, second half", "LC", "second"],
+  ["LE", "Emergency Leave (full day)", "LE", "full"], ["LE", "Emergency Leave, first half", "LE", "first"], ["LE", "Emergency Leave, second half", "LE", "second"],
+  ["SL", "Short Leave – Morning", "SL", "first"], ["SL", "Short Leave – Evening", "SL", "second"], ["SL", "Short Leave (other time)", "SL", "full"],
+];
+const chipText = (status, part) => (status === "SL" ? (part === "first" ? "SL-M" : part === "second" ? "SL-E" : "SL") : status + (part !== "full" ? "½" : ""));
 
 export default function GridPage() {
   const { me, reloadCount } = useAtt();
@@ -22,6 +33,8 @@ export default function GridPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [pop, setPop] = useState(null); // { row, date, cell, x, y }
+  const [day, setDay] = useState(""); // "View by date": one day for everyone
+  const [dayFilter, setDayFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const popRef = useRef(null);
 
@@ -40,6 +53,7 @@ export default function GridPage() {
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key); };
   }, [pop]);
 
+  useEffect(() => { if (day && day.slice(0, 7) !== month) setMonth(day.slice(0, 7)); }, [day]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (data?.rows || []).filter((r) => !q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase())), [data, q]);
   const today = data?.today;
   const editableDate = (date) => data?.editable && date <= today;
@@ -86,6 +100,11 @@ export default function GridPage() {
           {(data?.departments || me.settings.departments).map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
         <input type="search" placeholder="Find a person" value={q} onChange={(e) => setQ(e.target.value)} />
+        <label className="at-datepick" title="Pick a date to see everyone's attendance for that day">
+          <span>View by date</span>
+          <input type="date" value={day} onChange={(e) => { setDay(e.target.value); setDayFilter(""); }} />
+          {day && <button type="button" className="btn-ghost" onClick={() => { setDay(""); setDayFilter(""); }}>Clear</button>}
+        </label>
         <span className="grow" />
         <button type="button" onClick={markAll} disabled={busy || !data?.editable || month !== me.month}>Mark all Present (today)</button>
       </div>
@@ -99,7 +118,7 @@ export default function GridPage() {
                 <tr>
                   <th className="nm">Name</th>
                   {data.days.map((d) => (
-                    <th key={d.date} className={(d.date === today ? "today " : "") + (d.holidays.length ? "hol" : "")} title={d.holidays.map((h) => h.name + (h.type === "half" ? " (half day)" : "") + (h.appliesTo.length ? ` — ${h.appliesTo.join(", ")}` : "")).join("\n") || dayLabel(d.date)}>
+                    <th key={d.date} className={(d.date === today ? "today " : "") + (d.holidays.length ? "hol " : "") + (d.date === day ? "pick" : "")} title={d.holidays.map((h) => h.name + (h.type === "half" ? " (half day)" : "") + (h.appliesTo.length ? ` — ${h.appliesTo.join(", ")}` : "")).join("\n") || dayLabel(d.date)}>
                       <b>{Number(d.date.slice(8))}</b>{DOW[d.dow].slice(0, 2)}
                     </th>
                   ))}
@@ -111,12 +130,12 @@ export default function GridPage() {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.profileId}>
-                    <td className="nm">{r.name}<small>{r.department || "—"}{r.employmentType !== "Full-time" ? ` · ${r.employmentType}` : ""}</small></td>
+                    <td className="nm"><span className="at-nmrow">{r.name}<Link className="at-leave-link" to={`/attendance/leave?for=${r.profileId}`} title={`Add leave for ${r.name}`}>Leave</Link></span><small>{r.department || "—"}{r.employmentType !== "Full-time" ? ` · ${r.employmentType}` : ""}</small></td>
                     {data.days.map((d) => {
                       const c = r.cells[d.date] || { c: "" };
                       const cls = (CODES[c.c]?.cls || "blank") + (c.c === "" && d.date <= today ? " past" : "") + (c.l ? " linked" : "");
                       return (
-                        <td key={d.date} className="cell">
+                        <td key={d.date} className={"cell" + (d.date === day ? " pick" : "")}>
                           <button type="button" className={"at-cell " + cls} title={cellTitle(c) + (c.by ? `\nMarked by ${c.by}` : "")} disabled={c.c === "NA" || !editableDate(d.date)} onClick={(e) => openCell(e, r, d.date)}>{cellText(c)}</button>
                         </td>
                       );
@@ -130,7 +149,8 @@ export default function GridPage() {
               </tbody>
             </table>
           </div>
-          <div className="at-legend">{LEGEND.map((c) => <span key={c}><i className={"at-chip " + CODES[c].cls}>{c}</i>{CODES[c].label}</span>)}<span>Striped = past day not marked yet · LC½ / LE½ = half day</span></div>
+          {day && data.month === day.slice(0, 7) && <DayPanel day={day} rows={rows} filter={dayFilter} setFilter={setDayFilter} />}
+          <div className="at-legend">{LEGEND.map((c) => <span key={c}><i className={"at-chip " + CODES[c].cls}>{c}</i>{CODES[c].label}</span>)}<span>Striped = past day not marked yet · LC½ / LE½ = half day · SL-M / SL-E = Short Leave morning / evening</span></div>
           {!data.editable && <p className="at-note">{data.locked ? "This month is locked: nothing can change until Admin unlocks it." : "This month can no longer be edited."}</p>}
         </>
       )}
@@ -139,14 +159,50 @@ export default function GridPage() {
         <div className="at-pop" ref={popRef} style={{ left: pop.x, top: pop.y }}>
           <h4>{pop.row.name}</h4>
           <p>{dayLabel(pop.date)}{pop.cell.by ? ` · last marked by ${pop.cell.by}` : ""}</p>
-          {(pop.cell.c === "WO" || pop.cell.c === "CH" || pop.cell.c === "WW" ? OFFDAY : WORKDAY).map(([status, label, , part]) => (
+          {(() => { const base = pop.cell.b || pop.cell.c; return base === "WO" ? WEEKLYOFF : base === "CH" ? OFFDAY : WORKDAY; })().map(([status, label, , part]) => (
             <button key={status + part} type="button" onClick={() => setCell(status, part)}>
-              <i className={"at-chip " + CODES[status].cls}>{status}{part !== "full" ? "½" : ""}</i>{label}
+              <i className={"at-chip " + CODES[status].cls}>{chipText(status, part)}</i>{label}
             </button>
           ))}
-          {pop.cell.c !== "" && !["WO", "CH", "HH"].includes(pop.cell.c) && <button type="button" className="clr" onClick={() => setCell("")}>{pop.cell.c === "WW" ? "Clear (back to weekly off / holiday)" : "Clear this day"}</button>}
+          {pop.cell.c !== "" && !["WO", "CH", "HH"].includes(pop.cell.c) && <button type="button" className="clr" onClick={() => setCell("")}>{pop.cell.b === "WO" || pop.cell.b === "CH" ? "Clear (back to weekly off / holiday)" : "Clear this day"}</button>}
         </div>
       )}
     </>
+  );
+}
+
+// "View by date": everyone's mark for one day, with a count per status (click a count to filter the list).
+function DayPanel({ day, rows, filter, setFilter }) {
+  const list = rows.map((r) => ({ r, c: r.cells[day] || { c: "" } }));
+  const counts = new Map();
+  for (const { c } of list) { const k = c.c === "NA" ? "NA" : c.c; counts.set(k, (counts.get(k) || 0) + 1); }
+  const order = ["F", "H", "SL", "EH", "LC", "LE", "AU", "CO", "WW", "WO", "CH", "HH", "", "NA"];
+  const shown = list.filter(({ c }) => !filter || c.c === filter);
+  return (
+    <div className="at-daypanel">
+      <h3>{dayLabel(day)}</h3>
+      <div className="at-daychips">
+        <button type="button" className={"at-daychip" + (!filter ? " on" : "")} onClick={() => setFilter("")}>Everyone <b>{list.length}</b></button>
+        {order.filter((k) => counts.has(k)).map((k) => (
+          <button key={k || "none"} type="button" className={"at-daychip" + (filter === k ? " on" : "")} onClick={() => setFilter(filter === k ? "" : k)}>
+            <i className={"at-chip " + (CODES[k]?.cls || "blank")}>{k || "–"}</i>{CODES[k]?.label || "Not marked"} <b>{counts.get(k)}</b>
+          </button>
+        ))}
+      </div>
+      <div className="table-wrap" style={{ maxHeight: 320, overflow: "auto" }}>
+        <table className="table">
+          <thead><tr><th>Name</th><th>Department</th><th>Attendance</th></tr></thead>
+          <tbody>
+            {shown.map(({ r, c }) => (
+              <tr key={r.profileId}>
+                <td><b>{r.name}</b></td><td>{r.department || "—"}</td>
+                <td><i className={"at-chip " + (CODES[c.c]?.cls || "blank")}>{cellText(c) || "–"}</i> {cellTitle(c) || "Not marked"}{c.by ? <small className="at-note"> · {c.by}</small> : null}</td>
+              </tr>
+            ))}
+            {!shown.length && <tr><td colSpan={3}>No one.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

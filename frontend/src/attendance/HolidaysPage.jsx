@@ -20,7 +20,7 @@ export default function HolidaysPage() {
   };
   return (
     <>
-      <PageHeader title="Company Holidays" subtitle="Paid days off for everyone, or for chosen departments. They never use anyone's Extra Holiday." meta={admin && <button type="button" onClick={() => setEdit({})}>Add holidays</button>} />
+      <PageHeader title="Company Holidays" subtitle="Paid days off for everyone, or for chosen departments. They never use anyone's Paid Leave." meta={admin && <button type="button" onClick={() => setEdit({})}>Add holidays</button>} />
       <div className="at-bar">
         <div className="at-monthnav">
           <button type="button" className="btn-ghost" onClick={() => setYear(String(Number(year) - 1))}>‹</button>

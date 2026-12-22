@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api.js";
 import PageHeader from "../components/PageHeader.jsx";
 import { useToast } from "../components/Toast.jsx";
+import { useSearchParams } from "react-router-dom";
 import { useAtt, LEAVE_LABEL, StatusBadge, Empty, shortDate } from "./ui.jsx";
 
 const TYPES = [
-  ["EH", "Extra Holiday", "One full day. 1 a month for full-time team members, free of deduction."],
-  ["SL", "Short Leave", "A slot of up to 2 hours. 2 a month for full-time team members, counted as present."],
+  ["EH", "Paid Leave", "One full day. 1 a month for full-time team members, no salary deduction."],
+  ["SL", "Short Leave", "A slot of up to 2 hours (morning or evening). 2 a month for full-time team members, counted as present."],
   ["LC", "Casual Leave", "Planned leave: a full day, a half day, or a range of days."],
   ["LE", "Emergency Leave", "Unplanned leave: a full day, a half day, or a range of days."],
 ];
@@ -16,7 +17,8 @@ export default function RaiseLeavePage() {
   const toast = useToast();
   const today = me.today;
   const [people, setPeople] = useState([]);
-  const [forId, setForId] = useState(me.profile?._id || "");
+  const [sp] = useSearchParams(); // /attendance/leave?for=<person> comes from the Leave button on Team Members and the Grid
+  const [forId, setForId] = useState((me.roles.canMark && sp.get("for")) || me.profile?._id || "");
   const [type, setType] = useState("LC");
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState("");
@@ -79,12 +81,13 @@ export default function RaiseLeavePage() {
       <PageHeader title="Raise Leave" subtitle="Your Team Leader is told straight away and you hear back here." />
       {bal?.hasProfile && (
         <div className="cards">
-          <div className={"card " + (bal.eligible ? "card-accent" : "")}><div className="card-label">Extra Holiday left · {bal.month}</div><div className="card-value">{bal.eligible ? `${bal.EH.left} of ${bal.EH.total}` : "–"}</div></div>
+          <div className={"card " + (bal.eligible ? "card-accent" : "")}><div className="card-label">Paid Leave left · {bal.month}</div><div className="card-value">{bal.eligible ? `${bal.EH.left} of ${bal.EH.total}` : "–"}</div></div>
           <div className={"card " + (bal.eligible ? "card-accent" : "")}><div className="card-label">Short Leaves left · {bal.month}</div><div className="card-value">{bal.eligible ? `${bal.SL.left} of ${bal.SL.total}` : "–"}</div></div>
         </div>
       )}
-      {bal?.hasProfile && !bal.eligible && <p className="at-note">The monthly Extra Holiday and Short Leaves are for full-time team members. Casual and Emergency Leave are open to everyone.</p>}
+      {bal?.hasProfile && !bal.eligible && <p className="at-note">The monthly Paid Leave and Short Leaves are for full-time team members. Casual and Emergency Leave are open to everyone.</p>}
 
+      <p className="at-note"><b>No salary deduction:</b> 1 Paid Leave and 2 Short Leaves a month (full-time team members), and any Comp-Off.</p>
       <form className="at-form" onSubmit={submit}>
         {me.roles.canMark && (
           <label className="modal-field">Leave for

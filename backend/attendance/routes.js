@@ -6,10 +6,11 @@
 //   /grid                        the Coordinator's month grid: read, set one cell, "Mark all Present"
 //   /leaves /approvals           raise / cancel a Leave Request, approve or reject it
 //   /calendar                    a team member's own month, balance card and requests
-//   /month                       Admin: month summary, Lock / Unlock, Download Salary Sheet
+//   /month                       Admin: month summary, type the monthly salaries, Lock / Unlock, Download Salary Sheet
+//   /import/attendance           Admin: paste old attendance from the sheet (grid or one-row-per-day), preview, then import
 import express from "express";
 import User from "../models/User.js";
-import { AttProfile, AttTimeline, AttAssignment, AttDay, AttLeave, AttHoliday, AttLock, AttSettings, AttNotice, getSettings } from "./models.js";
+import { AttProfile, AttTimeline, AttAssignment, AttDay, AttLeave, AttHoliday, AttLock, AttSettings, AttNotice, AttSalary, getSettings } from "./models.js";
 import * as R from "./rules.js";
 import { buildSalaryWorkbook, exportFileName } from "./export.js";
 import {
@@ -305,7 +306,17 @@ router.post("/members/import", needAdmin, wrap(async (req, res) => {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return err(res, 400, "Paste the rows first");
   if (lines.length > 300) return err(res, 400, "Paste at most 300 rows at a time");
-  const split = (l) => (l.includes("\t") ? l.split("\t") : l.split(","));
+  // Google Sheets gives tab-separated cells. Also accepted: commas, or one typed line such as "Tanvi Negi - 12:30 - 09:30 WFH".
+  const TIME_RANGE = /(\d{1,2}\s*[.:]\s*\d{2}\s*(?:am|pm)?\s*(?:-|–|—|to)\s*\d{1,2}\s*[.:]?\s*(?:\d{2})?\s*(?:am|pm)?)/i;
+  const split = (l) => {
+    if (l.includes("\t")) return l.split("\t");
+    if (l.includes(",")) return l.split(",");
+    const m = l.match(TIME_RANGE);
+    if (!m) return [l];
+    const name = l.slice(0, m.index).replace(/[\s\-–—|:]+$/, "").trim();
+    const rest = l.slice(m.index + m[0].length).replace(/^[\s\-–—|]+/, "").trim();
+    return [name, "", m[1].trim(), rest];
+  };
   let cols = DEFAULT_COLS;
   const first = split(lines[0]).map((x) => x.trim().toLowerCase());
   if (first.includes("name")) { cols = first.map((h) => HEADER_ALIAS[h] || "_"); lines.shift(); }
@@ -375,6 +386,176 @@ router.post("/members/import", needAdmin, wrap(async (req, res) => {
   res.json({ dryRun: false, rows, created });
 }));
 
+// Pick team members from the hub's existing logins (tick as many as needed), with one set of details for all of them.
+router.post("/members/from-users", needAdmin, wrap(async (req, res) => {
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.userIds) ? b.userIds : []).map(String))].filter(isId);
+  if (!ids.length) return err(res, 400, "Tick at least one person");
+  if (ids.length > 100) return err(res, 400, "Pick at most 100 people at a time");
+  if (!R.isDate(b.joiningDate)) return err(res, 400, "Enter the joining date");
+  if (!isId(b.timelineId) || !(await AttTimeline.exists({ _id: b.timelineId }))) return err(res, 400, "Pick a Work Timeline");
+  const employmentType = b.employmentType || "Full-time", workMode = b.workMode || "WFH";
+  if (!R.EMPLOYMENT_TYPES.includes(employmentType)) return err(res, 400, "Pick the employment type");
+  if (!R.WORK_MODES.includes(workMode)) return err(res, 400, "Pick WFH, In Office or Hybrid");
+  const department = clean(b.department, 80);
+  let approver = await defaultApproverId();
+  if (b.teamLeaderId) { if (!isId(b.teamLeaderId) || !(await User.exists({ _id: b.teamLeaderId }))) return err(res, 400, "That approver does not exist"); approver = b.teamLeaderId; }
+  const [users, linked] = await Promise.all([User.find({ _id: { $in: ids }, active: { $ne: false } }).select("name").lean(), AttProfile.find({ userId: { $in: ids } }, "userId").lean()]);
+  const taken = new Set(linked.map((p) => sid(p.userId)));
+  let created = 0, skipped = 0;
+  for (const u of users) {
+    if (taken.has(sid(u))) { skipped += 1; continue; }
+    const p = await AttProfile.create({ name: u.name, userId: u._id, department, employmentType, workMode, joiningDate: b.joiningDate, teamLeaderId: approver });
+    await setAssignment(p._id, b.timelineId, b.joiningDate);
+    created += 1;
+  }
+  if (department) await AttSettings.updateOne({ _id: "settings" }, { $addToSet: { departments: department } }, { upsert: true });
+  res.json({ created, skipped });
+}));
+
+// ======================================================================================================================
+// import old attendance (Admin)
+// ======================================================================================================================
+// Paste from Google Sheets, either as the sheet's grid (Name, then one column per day 1..31, the month picked on screen) or as one row
+// per day (Name, Date, Status). Dryrun first; the real import never touches a locked month, a day that came from a Leave Request,
+// or (unless asked) a day that is already marked. Weekly offs / holidays are derived, so "WO" / "CH" / "-" / blank cells are skipped.
+const IMPORT_SKIP = new Set(["", "-", "–", "—", "WO", "W/O", "OFF", "CH", "HH", "HOL", "HOLIDAY", "NA", "N/A"]);
+const IMPORT_ALIAS = {
+  F: "F", P: "F", PRESENT: "F", FULL: "F", FD: "F",
+  H: "H", HD: "H", HALF: "H", "HALF DAY": "H", HALFDAY: "H",
+  SL: "SL", "SHORT LEAVE": "SL",
+  EH: "EH", PL: "EH", "PAID LEAVE": "EH", "EXTRA HOLIDAY": "EH",
+  LC: "LC", CL: "LC", CASUAL: "LC", "CASUAL LEAVE": "LC",
+  LE: "LE", EL: "LE", EMERGENCY: "LE", "EMERGENCY LEAVE": "LE",
+  AU: "AU", A: "AU", AB: "AU", ABSENT: "AU",
+  WW: "WW", WORKED: "WW",
+  CO: "CO", "COMP OFF": "CO", "COMP-OFF": "CO", COMPOFF: "CO", "C/O": "CO",
+};
+function importCode(raw) {
+  let t = String(raw ?? "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (IMPORT_SKIP.has(t)) return { skip: true };
+  let part = "full";
+  if (/^SL[- ]?M(ORNING)?$/.test(t)) return { status: "SL", part: "first" };
+  if (/^SL[- ]?E(VENING)?$/.test(t)) return { status: "SL", part: "second" };
+  if (/(½|1\/2|\.5)$/.test(t)) { part = "first"; t = t.replace(/(½|1\/2|\.5)$/, "").trim(); }
+  const status = IMPORT_ALIAS[t];
+  if (!status) return { unknown: String(raw).trim() };
+  return { status, part: part !== "full" && (status === "LC" || status === "LE") ? part : "full" };
+}
+const importDate = (v) => {
+  const t = String(v || "").trim();
+  if (R.isDate(t)) return t;
+  const m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/); // India: day first
+  if (!m) return null;
+  const d = `${m[3]}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
+  return R.isDate(d) ? d : null;
+};
+const nameKey = (n) => String(n || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+router.post("/import/attendance", needAdmin, wrap(async (req, res) => {
+  const lines = String(req.body?.text || "").split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return err(res, 400, "Paste the rows first");
+  if (lines.length > 20000) return err(res, 400, "Paste at most 20,000 rows at a time");
+  const split = (l) => (l.includes("\t") ? l.split("\t") : l.split(",")).map((x) => x.trim());
+  const rows = lines.map(split);
+  const head = rows[0].map((x) => x.toLowerCase());
+  const entries = []; // { name, date, raw }
+  let format = "";
+
+  if (head.some((h) => h === "name") && head.some((h) => h === "date") && head.some((h) => h === "status" || h === "code")) {
+    format = "one row per day";
+    const ni = head.indexOf("name"), di = head.indexOf("date"), si = head.findIndex((h) => h === "status" || h === "code");
+    for (const r of rows.slice(1)) entries.push({ name: r[ni], date: importDate(r[di]), rawDate: r[di], raw: r[si] });
+  } else {
+    format = "sheet grid";
+    const pickedMonth = R.isMonth(req.body?.month) ? req.body.month : "";
+    const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    // "May 2026" / "June 2026" title cell -> "2026-05"
+    const titleMonth = (c) => { const m = String(c || "").trim().match(/^([a-z]{3,9})\.?[\s,-]*(\d{4})$/i); const i = m ? MON.indexOf(m[1].slice(0, 3).toLowerCase()) : -1; return i >= 0 ? `${m[2]}-${String(i + 1).padStart(2, "0")}` : ""; };
+    // a header row has the day numbers 1, 2, 3 ... in order
+    const dayHeader = (r) => { const idx = []; r.forEach((c, i) => { if (/^\d{1,2}$/.test(c) && +c >= 1 && +c <= 31) idx.push(i); }); return idx.length >= 5 && +r[idx[0]] === 1 && +r[idx[1]] === 2 && +r[idx[2]] === 3 ? idx : null; };
+    const hasHeader = rows.some(dayHeader);
+    if (hasHeader) {
+      // The sheet's one long tab: a block per month (title row "May 2026", then a header row with the days, then the people). Handles one block or many.
+      let cur = pickedMonth, dayCols = [], dayNums = [], nameCol = 0;
+      for (const r of rows) {
+        const tm = r.map(titleMonth).find(Boolean);
+        const dh = dayHeader(r);
+        if (dh) {
+          dayCols = dh; dayNums = dh.map((i) => +r[i]);
+          const named = r.findIndex((c) => /^name$/i.test(c));
+          nameCol = named >= 0 ? named : Math.max(0, r.findIndex((c, i) => i < dh[0] && c && !/^(s\.?\s*no\.?|sr\.?\s*no\.?|sl\.?\s*no\.?|sno|#)$/i.test(c)));
+          continue;
+        }
+        if (tm) { cur = tm; continue; }
+        if (!dayCols.length) continue;
+        const name = r[nameCol];
+        if (!name || /^(name|mon|tue|wed|thu|fri|sat|sun)/i.test(name) || titleMonth(name)) continue;
+        if (!cur) return err(res, 400, "Pick the month (the paste has no month titles like \"May 2026\")");
+        const dim = R.daysInMonth(cur);
+        dayCols.forEach((ci, i) => { if (dayNums[i] <= dim) entries.push({ name, date: `${cur}-${String(dayNums[i]).padStart(2, "0")}`, raw: r[ci] ?? "" }); });
+      }
+    } else { // no header line at all: Name, then day 1, 2, 3 ... for the month picked
+      if (!pickedMonth) return err(res, 400, "Pick the month this grid is for");
+      const dim = R.daysInMonth(pickedMonth);
+      let width = 0; for (const r of rows) width = Math.max(width, r.length);
+      for (const r of rows) {
+        const name = r[0];
+        if (!name || /^(mon|tue|wed|thu|fri|sat|sun)/i.test(name)) continue;
+        for (let day = 1; day <= Math.min(dim, width - 1); day++) entries.push({ name, date: `${pickedMonth}-${String(day).padStart(2, "0")}`, raw: r[day] ?? "" });
+      }
+    }
+  }
+
+  const today = R.todayIST();
+  const profiles = await AttProfile.find({}, "name joiningDate exitDate").lean();
+  const byName = new Map(profiles.map((p) => [nameKey(p.name), p]));
+  const unmatched = new Set(), unknown = new Map(), badDates = new Set();
+  const plan = new Map(); // "profileId|date" -> { profile, date, status, part }
+  const stat = { cells: 0, notEmployed: 0, future: 0 };
+  for (const e of entries) {
+    if (!nameKey(e.name)) continue;
+    const c = importCode(e.raw);
+    if (c.skip) continue;
+    if (c.unknown) { unknown.set(c.unknown, (unknown.get(c.unknown) || 0) + 1); continue; }
+    if (!e.date) { badDates.add(e.rawDate || ""); continue; }
+    const p = byName.get(nameKey(e.name));
+    if (!p) { unmatched.add(String(e.name).trim()); continue; }
+    stat.cells += 1;
+    if (e.date > today) { stat.future += 1; continue; }
+    if (!R.isEmployed(p, e.date)) { stat.notEmployed += 1; continue; }
+    plan.set(`${sid(p)}|${e.date}`, { profileId: p._id, date: e.date, status: c.status, part: c.part });
+  }
+  const months = [...new Set([...plan.values()].map((x) => R.monthOf(x.date)))].sort();
+  const locked = [...(await lockedSet(months))].sort();
+  const replace = !!req.body?.replace;
+  const dates = [...plan.values()].map((x) => x.date).sort();
+  const existing = dates.length ? await AttDay.find({ profileId: { $in: [...new Set([...plan.values()].map((x) => String(x.profileId)))] }, date: { $gte: dates[0], $lte: dates[dates.length - 1] } }, "profileId date leaveRequestId").lean() : [];
+  const exMap = new Map(existing.map((d) => [`${sid(d.profileId)}|${d.date}`, d]));
+  let skippedExisting = 0, skippedLinked = 0;
+  const todo = [];
+  for (const [k, v] of plan) {
+    const ex = exMap.get(k);
+    if (ex?.leaveRequestId) { skippedLinked += 1; continue; }
+    if (ex && !replace) { skippedExisting += 1; continue; }
+    todo.push(v);
+  }
+  const summary = {
+    format, months, people: new Set(todo.map((x) => String(x.profileId))).size, cells: stat.cells, willWrite: todo.length, skippedExisting, skippedLinked,
+    skippedNotEmployed: stat.notEmployed, skippedFuture: stat.future, lockedMonths: locked,
+    unmatched: [...unmatched].slice(0, 40), unmatchedCount: unmatched.size,
+    unknown: [...unknown].slice(0, 20).map(([value, count]) => ({ value, count })), badDates: [...badDates].slice(0, 5),
+  };
+  if (req.body?.dryRun !== false) return res.json({ dryRun: true, ...summary });
+  if (locked.length) return err(res, 409, `${locked.join(", ")} ${locked.length === 1 ? "is" : "are"} locked. Unlock ${locked.length === 1 ? "it" : "them"} first.`);
+  for (let i = 0; i < todo.length; i += 500) {
+    await AttDay.bulkWrite(todo.slice(i, i + 500).map((x) => ({
+      updateOne: { filter: { profileId: x.profileId, date: x.date }, update: { $set: { status: x.status, part: x.part, fromTime: "", toTime: "", leaveRequestId: null, updatedBy: req.user._id, updatedByName: `${req.user.name} (import)` } }, upsert: true },
+    })));
+  }
+  res.json({ dryRun: false, ...summary, written: todo.length });
+}));
+
 // ======================================================================================================================
 // grid
 // ======================================================================================================================
@@ -386,6 +567,7 @@ const cellOut = (c) => {
   if (c.by) o.by = c.by;
   if (c.at) o.at = c.at;
   if (c.name) o.n = c.name;
+  if (c.base && c.base !== c.code) o.b = c.base; // the day underneath a mark: WO weekly off, CH holiday, HH half-day holiday
   return o;
 };
 
@@ -443,11 +625,11 @@ router.put("/grid/cell", needMark, wrap(async (req, res) => {
   if (status === "") {
     await AttDay.deleteOne({ profileId, date });
   } else {
-    const offDay = base.code === "WO" || base.code === "CH";
-    const allowed = offDay ? R.GRID_OFFDAY_CODES : R.GRID_WORKDAY_CODES;
-    if (!allowed.includes(status)) return err(res, 400, offDay ? "On a weekly off or holiday the only mark is WW (worked)" : `"${status}" can't be marked here`);
+    const allowed = base.code === "WO" ? R.GRID_WEEKLYOFF_CODES : base.code === "CH" ? R.GRID_OFFDAY_CODES : R.GRID_WORKDAY_CODES;
+    if (!allowed.includes(status)) return err(res, 400, base.code === "WO" ? "On a weekly off you can mark Present, Casual Leave, Emergency Leave or Short Leave" : base.code === "CH" ? "On a company holiday the only mark is Present (worked)" : `"${status}" can't be marked here`);
+    // LC / LE can be a half day; Short Leave can be a Morning ("first") or Evening ("second") slot.
     let part = String(req.body?.part || "full");
-    if (!["full", "first", "second"].includes(part) || !(status === "LC" || status === "LE")) part = "full";
+    if (!["full", "first", "second"].includes(part) || !(status === "LC" || status === "LE" || status === "SL")) part = "full";
     let fromTime = "", toTime = "";
     if (status === "SL" && (req.body?.fromTime || req.body?.toTime)) {
       fromTime = String(req.body.fromTime || ""); toTime = String(req.body.toTime || "");
@@ -675,20 +857,53 @@ async function monthRows(ym) {
   return profiles.map((profile) => ({ profile, ...personMonth(profile, data, settings) }));
 }
 
+const salaryMap = async (ym) => new Map((await AttSalary.find({ month: ym }).lean()).map((x) => [sid(x.profileId), x.amount]));
+
 router.get("/month", needAdmin, wrap(async (req, res) => {
   const ym = monthParam(req);
   const today = R.todayIST();
-  const [rows, lock] = await Promise.all([monthRows(ym), lockOf(ym)]);
+  const [rows, lock, salaries] = await Promise.all([monthRows(ym), lockOf(ym), salaryMap(ym)]);
   const out = rows.map(({ profile, summary: s, cells, eligible }) => ({
     profileId: sid(profile), name: profile.name, department: profile.department || "", employmentType: profile.employmentType, allowance: eligible,
+    compOff: s.CO, salary: salaries.has(sid(profile)) ? salaries.get(sid(profile)) : null, ...R.pay(s, salaries.has(sid(profile)) ? salaries.get(sid(profile)) : null),
     present: s.G, half: s.H, short: s.I, extra: s.J, casual: s.K, emergency: s.L, absent: s.M, weeklyOff: s.N, holidays: s.O, worked: s.P, notEmployed: s.Q,
     leaveDays: s.S, deductible: s.U, payable: s.V, daysInMonth: s.F,
     unmarked: cells.filter((c) => c.code === "" && c.date <= today).length,
   }));
   res.json({
     month: ym, today, locked: !!lock, lock: lock ? { by: lock.lockedByName, at: lock.lockedAt } : null, canLock: ym <= R.monthOf(today),
-    people: out.length, unmarked: out.reduce((n, r) => n + r.unmarked, 0), rows: out,
+    people: out.length, unmarked: out.reduce((n, r) => n + r.unmarked, 0), totalSalary: Math.round(out.reduce((n, r) => n + (r.final || 0), 0) * 100) / 100, rows: out,
   });
+}));
+
+// Type a person's monthly salary during Month Close (works on a locked month too: the salary comes after the lock). Empty clears it.
+router.put("/month/salary", needAdmin, wrap(async (req, res) => {
+  const { month, profileId } = req.body || {};
+  if (!R.isMonth(month)) return err(res, 400, "Pick a month");
+  if (!isId(profileId)) return err(res, 400, "Pick a person");
+  const profile = await AttProfile.findById(profileId).lean();
+  if (!profile) return err(res, 404, "Person not found");
+  const raw = req.body?.salary;
+  let amount = null;
+  if (raw !== "" && raw !== null && raw !== undefined) {
+    amount = Number(raw);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 10000000) return err(res, 400, "Type the monthly salary as a number, for example 27000");
+    amount = Math.round(amount * 100) / 100;
+  }
+  if (amount === null) await AttSalary.deleteOne({ month, profileId });
+  else await AttSalary.updateOne({ month, profileId }, { $set: { amount, updatedByName: req.user.name } }, { upsert: true });
+  const pm = personMonth(profile, await monthData([profile], month), await getSettings());
+  res.json({ ok: true, salary: amount, ...R.pay(pm.summary, amount) });
+}));
+// "Copy last month's salaries": fills only the people who have no salary typed for this month yet.
+router.post("/month/salary/copy", needAdmin, wrap(async (req, res) => {
+  const ym = req.body?.month;
+  if (!R.isMonth(ym)) return err(res, 400, "Pick a month");
+  const [prev, have, profiles] = await Promise.all([AttSalary.find({ month: R.addMonths(ym, -1) }).lean(), salaryMap(ym), AttProfile.find(overlapFilter(ym), "_id").lean()]);
+  const inMonth = new Set(profiles.map(sid));
+  const ops = prev.filter((x) => inMonth.has(sid(x.profileId)) && !have.has(sid(x.profileId))).map((x) => ({ updateOne: { filter: { month: ym, profileId: x.profileId }, update: { $set: { amount: x.amount, updatedByName: req.user.name } }, upsert: true } }));
+  if (ops.length) await AttSalary.bulkWrite(ops);
+  res.json({ ok: true, copied: ops.length });
 }));
 router.post("/month/lock", needAdmin, wrap(async (req, res) => {
   const ym = req.body?.month;
@@ -704,7 +919,7 @@ router.post("/month/unlock", needAdmin, wrap(async (req, res) => {
 }));
 router.get("/month/export", needAdmin, wrap(async (req, res) => {
   const ym = monthParam(req);
-  const wb = await buildSalaryWorkbook({ month: ym, rows: await monthRows(ym) });
+  const wb = await buildSalaryWorkbook({ month: ym, rows: await monthRows(ym), salaries: await salaryMap(ym) }); // typed salaries are pre-filled in the yellow column
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.setHeader("Content-Disposition", `attachment; filename="${exportFileName(ym)}"`);
   res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");

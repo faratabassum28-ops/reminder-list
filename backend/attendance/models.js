@@ -48,7 +48,7 @@ const daySchema = new Schema(
   {
     profileId: { ...ref("AttProfile"), required: true },
     date: { type: String, required: true },
-    status: { type: String, enum: ["F", "H", "SL", "EH", "LC", "LE", "AU", "WW"], required: true },
+    status: { type: String, enum: ["F", "H", "SL", "EH", "LC", "LE", "AU", "WW", "CO"], required: true },
     part: { type: String, enum: ["full", "first", "second"], default: "full" },
     fromTime: { type: String, default: "" },
     toTime: { type: String, default: "" },
@@ -115,6 +115,13 @@ const settingsSchema = new Schema(
 );
 
 // In-app notifications only (spec): the approver on a new request, the team member on the decision.
+// The monthly salary the Admin types in during Month Close (one number per person per month).
+const salarySchema = new Schema(
+  { month: { type: String, required: true }, profileId: { ...ref("AttProfile"), required: true }, amount: { type: Number, required: true, min: 0 }, updatedByName: { type: String, default: "" } },
+  { timestamps: true, collection: "att_salaries" }
+);
+salarySchema.index({ month: 1, profileId: 1 }, { unique: true });
+
 const noticeSchema = new Schema(
   {
     userId: { ...ref("User"), required: true },
@@ -137,6 +144,7 @@ export const AttHoliday = m("AttHoliday", holidaySchema);
 export const AttLock = m("AttLock", lockSchema);
 export const AttSettings = m("AttSettings", settingsSchema);
 export const AttNotice = m("AttNotice", noticeSchema);
+export const AttSalary = m("AttSalary", salarySchema);
 
 export const STARTER_DEPARTMENTS = ["CRE - Support", "CSE - Support", "Sales", "Admin", "Accounts", "Social Media", "Content", "Video", "DM - Intern", "MSSP", "Technical Support", "Mentors & Advisors"];
 // From the "Starter Timelines" table of the spec. "Set Days" is the template for people who work chosen days only.
