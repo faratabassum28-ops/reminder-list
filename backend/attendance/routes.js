@@ -490,7 +490,7 @@ router.post("/import/attendance", needAdmin, wrap(async (req, res) => {
         if (tm) { cur = tm; continue; }
         if (!dayCols.length) continue;
         const name = r[nameCol];
-        if (!name || /^(name|mon|tue|wed|thu|fri|sat|sun)/i.test(name) || titleMonth(name)) continue;
+        if (!name || /^(name|(mon|tue|wed|thu|fri|sat|sun)(day|sday|nesday|rsday|urday)?\.?)$/i.test(name) || titleMonth(name)) continue;
         if (!cur) return err(res, 400, "Pick the month (the paste has no month titles like \"May 2026\")");
         const dim = R.daysInMonth(cur);
         dayCols.forEach((ci, i) => { if (dayNums[i] <= dim) entries.push({ name, date: `${cur}-${String(dayNums[i]).padStart(2, "0")}`, raw: r[ci] ?? "" }); });
@@ -501,7 +501,7 @@ router.post("/import/attendance", needAdmin, wrap(async (req, res) => {
       let width = 0; for (const r of rows) width = Math.max(width, r.length);
       for (const r of rows) {
         const name = r[0];
-        if (!name || /^(mon|tue|wed|thu|fri|sat|sun)/i.test(name)) continue;
+        if (!name || /^(mon|tue|wed|thu|fri|sat|sun)(day|sday|nesday|rsday|urday)?\.?$/i.test(name)) continue;
         for (let day = 1; day <= Math.min(dim, width - 1); day++) entries.push({ name, date: `${pickedMonth}-${String(day).padStart(2, "0")}`, raw: r[day] ?? "" });
       }
     }
@@ -524,7 +524,7 @@ router.post("/import/attendance", needAdmin, wrap(async (req, res) => {
     stat.cells += 1;
     if (e.date > today) { stat.future += 1; continue; }
     if (!R.isEmployed(p, e.date)) { stat.notEmployed += 1; continue; }
-    plan.set(`${sid(p)}|${e.date}`, { profileId: p._id, date: e.date, status: c.status, part: c.part });
+    plan.set(`${sid(p)}|${e.date}`, { profileId: p._id, date: e.date, status: c.status === "F" && R.dowOf(e.date) === 0 ? "WW" : c.status, part: c.part }); // Present on a Sunday = worked on the weekly off
   }
   const months = [...new Set([...plan.values()].map((x) => R.monthOf(x.date)))].sort();
   const locked = [...(await lockedSet(months))].sort();
