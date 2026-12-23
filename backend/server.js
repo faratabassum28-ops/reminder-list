@@ -33,6 +33,7 @@ import leadfms from "./leadfms/index.js";
 import salesfms from "./salesfms/index.js";
 import attendance from "./attendance/index.js";
 import * as quizcert from "./quizcert/index.js";
+import razorpaySlackRoutes from "./routes/razorpaySlack.js";
 import { syncOrdersTeam } from "./utils/ordersTeam.js";
 import { syncEmiTeam } from "./utils/emiTeam.js";
 import { runTicketReminders, inReminderWindow } from "./utils/ticketReminders.js";
@@ -150,7 +151,7 @@ app.use("/api/slack", slackRoutes);
 // Proof screenshots arrive as (client-resized) data URLs, so allow more than the 100kb default.
 // The raw body is kept for the Shopify webhook only: its signature is computed over the exact bytes.
 // The same goes for the Razorpay payment webhooks of Lead FMS / Sales FMS (/api/lead-fms/intake, /api/sales-fms/intake).
-const RAW_BODY_PATHS = ["/api/orders/webhook/shopify", "/api/orders-atwaa/webhook/shopify", "/api/orders-wholesale/webhook/shopify", "/api/lead-fms/intake", "/api/sales-fms/intake"];
+const RAW_BODY_PATHS = ["/api/orders/webhook/shopify", "/api/orders-atwaa/webhook/shopify", "/api/orders-wholesale/webhook/shopify", "/api/lead-fms/intake", "/api/sales-fms/intake", "/api/razorpay-slack"];
 const keepRaw = (req, res, buf) => { if (RAW_BODY_PATHS.some((p) => req.originalUrl.startsWith(p))) req.rawBody = buf; };
 const jsonBody = express.json({ limit: "3mb", verify: keepRaw });
 // Lead FMS / Sales FMS post big lists (bulk assign / delete, pasted attendance), so they get the roomier limit they always had.
@@ -168,6 +169,7 @@ app.use((req, res, next) => {
 app.use(compression({ threshold: 1024 }));
 
 app.use("/api/auth", authRoutes);
+app.use("/api/razorpay-slack", razorpaySlackRoutes); // Razorpay payments -> Slack, checked by signature
 app.use("/api/quiz-certificates/intake", quizcert.publicRouter); // secret-protected, called by the Google Sheet
 app.use("/api/quiz-certificates", requireAuth, requireApp("certificates"), requireCertAdmin, quizcert.router);
 app.get("/api/health", (req, res) => res.json({ ok: true }));
