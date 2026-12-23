@@ -20,7 +20,7 @@ export const slackText = (body) => {
   const amount = m.currency === "INR" ? `Rs.${m.amount}` : `${m.currency} ${m.amount}`;
   const line = (label, value) => `*${label}:* ${clean(value) || "-"}`;
   return [
-    `You received a new payment of ${amount} (${m.paymentId})`, ".", "*Customer:*",
+    `You received a new payment of ${amount} (${m.paymentId})`, ".",
     line("Name", m.nameGuess ? "" : m.name),
     line("Phone", p.contact || m.phone),
     line("Email", m.email),
