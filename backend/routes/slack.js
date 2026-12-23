@@ -178,8 +178,8 @@ async function handleLeaveAction(payload) {
 
   const l = out.leave;
   const profile = out.profile || (await AttProfile.findById(l.profileId).lean());
-  const why = l.decisionNote ? `\nReason: ${esc(l.decisionNote)}` : "";
-  const text = `*${l.status}* · leave request from *${esc(profile?.name)}*\n${esc(leaveText(l))}\nBy ${esc(l.decidedByName || "-")}${why}`;
+  const why = l.decisionNote ? `\nRejection reason: ${esc(l.decisionNote)}` : "";
+  const text = `*${l.status}* · leave request from *${esc(profile?.name)}*\n${esc(leaveText(l))}${l.reason ? `\nReason: ${esc(l.reason)}` : ""}\nBy ${esc(l.decidedByName || "-")}${why}`;
   await respondToInteraction(responseUrl, { replace_original: true, text, blocks: [{ type: "section", text: { type: "mrkdwn", text } }] });
 }
 

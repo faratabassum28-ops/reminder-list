@@ -774,7 +774,7 @@ router.post("/leaves", wrap(async (req, res) => {
   const approverIds = await leaveApproverIds(approverId, profile.userId);
   for (const id of approverIds) await notify(id, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
   if (onBehalf) await notify(profile.userId, `${R.LEAVE_LABEL[n.type]} raised for you`, `${leaveText(leave)} (by ${req.user.name}), waiting for approval`, "/attendance/calendar");
-  void postLeaveSlack({ leaveId: sid(leave), name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
+  void postLeaveSlack({ leaveId: sid(leave), name: profile.name, text: leaveText(leave), reason: n.reason, approverIds }); // not awaited: Slack never delays or fails the request
   res.status(201).json((await shapeLeaves([leave]))[0]);
 }));
 

@@ -1,6 +1,6 @@
 // Leave requests -> their own Slack channel (SLACK_ATTENDANCE_WEBHOOK_URL).
 // No fallback to another webhook: if it isn't set, nothing is posted.
-// The reason is left out on purpose (it can be personal); approvers read it in the app.
+// The leave reason is shown in the message, so everyone in that channel can read it.
 import Doer from "../models/Doer.js";
 import User from "../models/User.js";
 import { mention } from "./slack.js";
@@ -34,14 +34,14 @@ export const leaveBlocks = (summary, leaveId) => [
   ] },
 ];
 
-export async function postLeaveSlack({ leaveId, name, text, approverIds }) {
+export async function postLeaveSlack({ leaveId, name, text, reason, approverIds }) {
   const url = process.env.SLACK_ATTENDANCE_WEBHOOK_URL;
   if (!url) return;
   try {
     const users = await User.find({ _id: { $in: approverIds } }).select("name email").lean();
     const doers = await Doer.find({ email: { $in: users.map((u) => u.email) } }).select("email slackId").lean();
     const pings = users.map((u) => mention({ name: u.name, slackId: doers.find((d) => d.email === u.email)?.slackId })).join(" ");
-    const summary = `*New leave request* from *${esc(name)}*\n${esc(text)}\nApprovers: ${pings || "-"}`;
+    const summary = `*New leave request* from *${esc(name)}*\n${esc(text)}${reason ? `\nReason: ${esc(reason)}` : ""}\nApprovers: ${pings || "-"}`;
     // Buttons only once Slack clicks can be verified; until then the message points to the website.
     const buttons = !!process.env.SLACK_ATTENDANCE_SIGNING_SECRET && !!leaveId;
     const r = await fetch(url, {
