@@ -40,15 +40,17 @@ function getTransporter() {
 
 const NETWORK_CODES = new Set(["ETIMEDOUT", "ECONNECTION", "ESOCKET", "ECONNREFUSED", "ENOTFOUND", "EDNS"]);
 
-export async function sendMail({ to, subject, text, html, attachments }) {
+export async function sendMail({ to, subject, text, html, attachments, fromName, replyTo }) {
   const t = getTransporter();
   if (!t) {
     console.log(`[mailer] SMTP not configured (set SMTP_USER/SMTP_PASS) — would have emailed ${to}: "${subject}"`);
     return false;
   }
-  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  let from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  // fromName changes only the display name; the address stays the configured one.
+  if (fromName) from = { name: fromName, address: (from.match(/<([^>]+)>/)?.[1] || from).trim() };
   try {
-    await t.sendMail({ from, to, subject, text, ...(html ? { html } : {}), ...(attachments ? { attachments } : {}) });
+    await t.sendMail({ from, to, subject, text, ...(replyTo ? { replyTo } : {}), ...(html ? { html } : {}), ...(attachments ? { attachments } : {}) });
     return true;
   } catch (err) {
     if (NETWORK_CODES.has(err.code)) {

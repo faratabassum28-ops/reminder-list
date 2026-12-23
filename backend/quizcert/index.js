@@ -46,13 +46,27 @@ async function makePdf(name) {
   return Buffer.from(await pdf.save());
 }
 
-const mailCertificate = async (email, name, subject = "Your Tarot Mastery Certificate") => {
-  const ok = await sendMail({
-    to: email, subject,
-    text: `Dear ${name},\n\nCongratulations on passing the quiz. Your certificate is attached.`,
+const CERT_FROM_NAME = "Mehakleen - MySoulSchool";
+const CERT_REPLY_TO = "support@mysoulschool.in";
+const CERT_SUBJECT = "Tarot Mastery Certificate 🎉";
+const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+const sendCertificate = async (email, name, { subject = CERT_SUBJECT, line = "Congratulations on passing the quiz. Your certificate is attached." } = {}) =>
+  sendMail({
+    to: email, subject, fromName: CERT_FROM_NAME, replyTo: CERT_REPLY_TO,
+    text: `Dear ${name}!\n\n${line}`,
+    html: `<div style="max-width:600px;margin:0 auto;font-family:Arial,Helvetica,sans-serif">
+  <div style="padding:36px 16px;text-align:center;font-size:22px;color:#E86D2B"><b>mysoul</b>school</div>
+  <div style="padding:24px 16px">
+    <h2 style="margin:0 0 16px;font-size:22px">Dear ${escapeHtml(name)}!</h2>
+    <p style="margin:0;font-size:16px;line-height:1.5">${line}</p>
+  </div>
+</div>`,
     attachments: [{ filename: "Tarot Mastery Certificate.pdf", content: await makePdf(name) }],
   });
-  if (!ok) throw new Error("Email is not set up on the server");
+
+const mailCertificate = async (email, name) => {
+  if (!(await sendCertificate(email, name))) throw new Error("Email is not set up on the server");
 };
 
 async function send(id) {
@@ -123,11 +137,7 @@ router.post("/test", wrap(async (req, res) => {
   const email = String(req.body.email || "").trim();
   const name = String(req.body.name || "").trim().slice(0, 80);
   if (!name || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)) return res.status(400).json({ error: "Enter a name and one valid email" });
-  const ok = await sendMail({
-    to: email, subject: "TEST: Your Tarot Mastery Certificate",
-    text: `Dear ${name},\n\nThis is a test certificate.`,
-    attachments: [{ filename: "Tarot Mastery Certificate.pdf", content: await makePdf(name) }],
-  });
+  const ok = await sendCertificate(email, name, { subject: `TEST: ${CERT_SUBJECT}`, line: "This is a test certificate." });
   if (!ok) return res.status(400).json({ error: "Email is not set up on the server" });
   res.json({ ok: true });
 }));
