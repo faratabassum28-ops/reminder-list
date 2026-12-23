@@ -10,6 +10,7 @@
 //   /import/attendance           Admin: paste old attendance from the sheet (grid or one-row-per-day), preview, then import
 import express from "express";
 import User from "../models/User.js";
+import { leaveApproverIds, postLeaveSlack } from "../utils/leaveSlack.js";
 import { AttProfile, AttTimeline, AttAssignment, AttDay, AttLeave, AttHoliday, AttLock, AttSettings, AttNotice, AttSalary, getSettings } from "./models.js";
 import * as R from "./rules.js";
 import { buildSalaryWorkbook, exportFileName } from "./export.js";
@@ -739,7 +740,9 @@ router.post("/leaves", wrap(async (req, res) => {
     await applyLeaveDays(leave, plan.dates, req.user);
     await notify(profile.userId, `${R.LEAVE_LABEL[n.type]} added for you`, `${leaveText(leave)} (added by ${req.user.name})`, "/attendance/calendar");
   } else {
-    await notify(approverId, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
+    const approverIds = await leaveApproverIds(approverId, req.user._id);
+    for (const id of approverIds) await notify(id, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
+    void postLeaveSlack({ name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
   }
   res.status(201).json((await shapeLeaves([leave]))[0]);
 }));
