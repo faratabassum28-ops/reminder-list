@@ -62,7 +62,7 @@ export default function RaiseLeavePage() {
     try {
       const body = { type, startDate: start, endDate: single ? "" : end || start, part: isHalfable ? half : "full", reason, ...(type === "SL" ? { fromTime: from, toTime: to } : {}), ...(onBehalf ? { profileId: forId } : {}) };
       await api.att("/leaves", { method: "POST", body: JSON.stringify(body) });
-      toast(onBehalf ? "Leave added and approved" : "Sent for approval", "good");
+      toast("Sent for approval", "good");
       setReason(""); setEnd(""); setHalf("full");
       await loadMine();
       reloadCount();
@@ -95,7 +95,7 @@ export default function RaiseLeavePage() {
               {me.profile && <option value={me.profile._id}>Me ({me.profile.name})</option>}
               {people.filter((p) => p._id !== me.profile?._id).map((p) => <option key={p._id} value={p._id}>{p.name}{p.department ? ` · ${p.department}` : ""}</option>)}
             </select>
-            {onBehalf && <span className="at-note" style={{ margin: 0 }}>Added on their behalf, so it is approved straight away.</span>}
+            {onBehalf && <span className="at-note" style={{ margin: 0 }}>You are raising this for them. It still needs approval.</span>}
           </label>
         )}
         <div className="modal-field" style={{ marginBottom: 0 }}>Type of leave</div>
@@ -125,12 +125,12 @@ export default function RaiseLeavePage() {
             <div className="at-seg">{[["full", "Full day"], ["first", "First half"], ["second", "Second half"]].map(([k, l]) => <button key={k} type="button" className={half === k ? "on" : ""} onClick={() => setHalf(k)}>{l}</button>)}</div>
           </div>
         )}
-        <label className="modal-field">Reason{onBehalf ? " (optional)" : ""}
-          <textarea rows={3} maxLength={500} required={!onBehalf} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="A line is enough" />
+        <label className="modal-field">Reason
+          <textarea rows={3} maxLength={500} required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="A line is enough" />
         </label>
         {error && <p className="modal-alert">{error}</p>}
         <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-          <button type="submit" disabled={busy}>{busy ? "Sending…" : onBehalf ? "Add leave" : "Send for approval"}</button>
+          <button type="submit" disabled={busy}>{busy ? "Sending…" : "Send for approval"}</button>
         </div>
       </form>
 

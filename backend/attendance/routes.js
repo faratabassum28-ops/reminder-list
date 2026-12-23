@@ -67,7 +67,7 @@ router.get("/count", wrap(async (req, res) => {
   const today = R.todayIST(), ym = R.monthOf(today);
   const out = { pending: 0, unread: 0, toMark: null, balance: null };
   out.unread = await AttNotice.countDocuments({ userId: req.user._id, read: false });
-  if (w.coordinator || w.leader || w.admin) out.pending = await AttLeave.countDocuments({ status: "Pending", ...approvalScope(req, { pending: true }) });
+  if (w.coordinator || w.leader || w.admin) out.pending = await AttLeave.countDocuments({ status: "Pending", ...(await approvalScope(req, { pending: true })) });
   const mine = await myProfile(req);
   if (mine) {
     const data = await monthData([mine], ym);
@@ -683,9 +683,11 @@ async function shapeLeaves(list) {
 
 // Whose requests the signed-in person may see and decide: everyone's at launch if Coordinator, else the people they lead.
 // With { pending: true } (waiting requests) your own request is never included: nobody approves their own leave.
-function approvalScope(req, { pending = false } = {}) {
+async function approvalScope(req, { pending = false } = {}) {
   const w = who(req);
-  const notMine = pending ? { createdBy: { $ne: req.user._id } } : {};
+  // "Your own" goes by whose leave it is, not by who typed it in.
+  const mine = pending ? await myProfile(req) : null;
+  const notMine = mine ? { profileId: { $ne: mine._id } } : {};
   if (w.coordinator) return notMine;
   const or = [{ approverId: req.user._id }];
   // Admin steps in so a request is never stuck: nobody was named as approver, or the named approver is the person asking.
@@ -728,25 +730,22 @@ router.post("/leaves", wrap(async (req, res) => {
   const start = R.isDate(b.startDate) ? b.startDate : today;
   const end = R.isDate(b.endDate) && b.endDate >= start ? b.endDate : start;
   if (R.dayDiff(start, end) > 30) return err(res, 400, "A request can cover at most 31 days");
-  const ctx = await leaveContext(profile, start, end, { today, onBehalf });
+  const ctx = await leaveContext(profile, start, end, { today });
   const plan = R.planLeave(b, ctx);
   if (!plan.ok) return err(res, 400, plan.error);
 
-  const approverId = profile.teamLeaderId || (await defaultApproverId());
+  let approverId = profile.teamLeaderId || (await defaultApproverId());
+  if (approverId && profile.userId && sid(approverId) === sid(profile.userId)) approverId = null; // nobody approves their own leave: Admin steps in
   const n = plan.normalized;
   const leave = await AttLeave.create({
-    profileId: profile._id, ...n, status: onBehalf ? "Approved" : "Pending", approverId,
+    profileId: profile._id, ...n, status: "Pending", approverId,
     createdBy: req.user._id, createdByName: req.user.name,
-    ...(onBehalf ? { decidedBy: req.user._id, decidedByName: req.user.name, decidedAt: new Date(), decisionNote: "Added by " + req.user.name } : {}),
   });
-  if (onBehalf) {
-    await applyLeaveDays(leave, plan.dates, req.user);
-    await notify(profile.userId, `${R.LEAVE_LABEL[n.type]} added for you`, `${leaveText(leave)} (added by ${req.user.name})`, "/attendance/calendar");
-  } else {
-    const approverIds = await leaveApproverIds(approverId, req.user._id);
-    for (const id of approverIds) await notify(id, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
-    void postLeaveSlack({ name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
-  }
+  // One process for every leave, whoever raised it: it waits for approval, approvers are told and Slack gets the message.
+  const approverIds = await leaveApproverIds(approverId, profile.userId);
+  for (const id of approverIds) await notify(id, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
+  if (onBehalf) await notify(profile.userId, `${R.LEAVE_LABEL[n.type]} raised for you`, `${leaveText(leave)} (by ${req.user.name}), waiting for approval`, "/attendance/calendar");
+  void postLeaveSlack({ name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
   res.status(201).json((await shapeLeaves([leave]))[0]);
 }));
 
@@ -779,7 +778,7 @@ router.get("/approvals", wrap(async (req, res) => {
   const w = who(req);
   if (!(w.coordinator || w.leader || w.admin)) return err(res, 403, "Not a Team Leader");
   const decided = req.query.status === "decided";
-  const q = { ...approvalScope(req, { pending: !decided }), status: decided ? { $in: ["Approved", "Rejected", "Cancelled"] } : "Pending" };
+  const q = { ...(await approvalScope(req, { pending: !decided })), status: decided ? { $in: ["Approved", "Rejected", "Cancelled"] } : "Pending" };
   const list = await AttLeave.find(q).sort(decided ? { updatedAt: -1 } : { startDate: 1, createdAt: 1 }).limit(decided ? 80 : 200).lean();
   const out = await shapeLeaves(list);
   // Show what the allowance looks like for Extra Holiday / Short Leave so the approver can see context.
@@ -808,7 +807,7 @@ router.post("/leaves/:id/decide", wrap(async (req, res) => {
   if (decision === "reject" && !note) return err(res, 400, "Give a one-line reason for rejecting");
   const l = await AttLeave.findById(req.params.id);
   if (!l) return err(res, 404, "Not found");
-  const scope = approvalScope(req, { pending: true });
+  const scope = await approvalScope(req, { pending: true });
   const allowed = await AttLeave.exists({ _id: l._id, ...scope });
   if (!allowed) return err(res, 403, "This request is not yours to decide");
   if (l.status !== "Pending") return err(res, 409, `This request is already ${l.status.toLowerCase()}`);
