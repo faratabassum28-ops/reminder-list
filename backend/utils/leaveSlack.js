@@ -4,13 +4,19 @@
 import Doer from "../models/Doer.js";
 import User from "../models/User.js";
 import { mention } from "./slack.js";
+import { getSettings } from "../attendance/models.js";
 
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Everyone who can decide this request: the named approver + every Coordinator, never the requester.
-// If that leaves nobody, the Admins.
+// Everyone who can decide this request, never the requester. If approvers are picked in Approval Settings: exactly those.
+// Otherwise the named approver + every Coordinator, and if that leaves nobody, the Admins.
 export async function leaveApproverIds(approverId, requesterId) {
   const ids = (list) => [...new Set(list.filter(Boolean).map(String))].filter((id) => id !== String(requesterId || ""));
+  const { approverIds: chosen } = await getSettings();
+  if (chosen.length) {
+    const active = await User.find({ _id: { $in: chosen }, active: { $ne: false } }).select("_id").lean();
+    return ids(active.map((u) => u._id));
+  }
   const coords = await User.find({ attendanceRoles: "coordinator", active: { $ne: false } }).select("_id").lean();
   const found = ids([approverId, ...coords.map((u) => u._id)]);
   if (found.length) return found;

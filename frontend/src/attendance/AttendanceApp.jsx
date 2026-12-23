@@ -19,6 +19,7 @@ const ApprovalsPage = lazyRetry(() => import("./ApprovalsPage.jsx"));
 const HolidaysPage = lazyRetry(() => import("./HolidaysPage.jsx"));
 const MembersPage = lazyRetry(() => import("./MembersPage.jsx"));
 const TimelinesPage = lazyRetry(() => import("./TimelinesPage.jsx"));
+const ApprovalSettingsPage = lazyRetry(() => import("./ApprovalSettingsPage.jsx"));
 const MonthClosePage = lazyRetry(() => import("./MonthClosePage.jsx"));
 const NoticesPage = lazyRetry(() => import("./NoticesPage.jsx"));
 const Account = lazyRetry(() => import("../pages/Account.jsx"));
@@ -64,7 +65,7 @@ export default function AttendanceApp() {
     ...(r.canApprove ? [{ to: "/attendance/approvals", label: "Approvals", icon: "check", badge: count.pending }] : []),
     { to: "/attendance/holidays", label: "Holidays", icon: "star" },
     ...(r.canMark ? [{ to: "/attendance/members", label: "Team Members", icon: "people" }] : []),
-    ...(r.admin ? [{ to: "/attendance/timelines", label: "Work Timelines", icon: "clock" }, { to: "/attendance/month", label: "Month Close", icon: "lock" }] : []),
+    ...(r.admin ? [{ to: "/attendance/timelines", label: "Work Timelines", icon: "clock" }, { to: "/attendance/month", label: "Month Close", icon: "lock" }, { to: "/attendance/approval-settings", label: "Approval Settings", icon: "check" }] : []),
     { to: "/attendance/notices", label: "Notifications", icon: "bell", badge: count.unread },
   ];
   const home = r.canMark ? "grid" : "calendar";
@@ -145,6 +146,7 @@ export default function AttendanceApp() {
                 <Route path="calendar" element={<CalendarPage />} />
                 <Route path="leave" element={<RaiseLeavePage />} />
                 <Route path="approvals" element={r.canApprove ? <ApprovalsPage onChanged={loadCount} /> : <Navigate to="/attendance" replace />} />
+                <Route path="approval-settings" element={r.admin ? <ApprovalSettingsPage /> : <Navigate to="/attendance" replace />} />
                 <Route path="holidays" element={<HolidaysPage />} />
                 <Route path="members" element={r.canMark ? <MembersPage /> : <Navigate to="/attendance" replace />} />
                 <Route path="timelines" element={r.admin ? <TimelinesPage /> : <Navigate to="/attendance" replace />} />

@@ -9,6 +9,7 @@
 //   /month                       Admin: month summary, type the monthly salaries, Lock / Unlock, Download Salary Sheet
 //   /import/attendance           Admin: paste old attendance from the sheet (grid or one-row-per-day), preview, then import
 import express from "express";
+import { storedAppsOf } from "../utils/access.js";
 import User from "../models/User.js";
 import { leaveApproverIds, postLeaveSlack } from "../utils/leaveSlack.js";
 import { AttProfile, AttTimeline, AttAssignment, AttDay, AttLeave, AttHoliday, AttLock, AttSettings, AttNotice, AttSalary, getSettings } from "./models.js";
@@ -54,7 +55,7 @@ router.get("/me", wrap(async (req, res) => {
   const today = R.todayIST();
   res.json({
     today, month: R.monthOf(today),
-    roles: { admin: w.admin, coordinator: w.coordinator, leader: w.leader, canMark: w.canMark, canApprove: w.coordinator || w.leader || w.admin },
+    roles: { admin: w.admin, coordinator: w.coordinator, leader: w.leader, canMark: w.canMark, canApprove: await canApprove(req, settings) },
     profile: profile ? (await shapeMembers([profile]))[0] : null,
     settings: { departments: settings.departments, shortLeaveMaxHours: settings.shortLeaveMaxHours, compForAll: settings.compForAll },
     unread,
@@ -67,7 +68,7 @@ router.get("/count", wrap(async (req, res) => {
   const today = R.todayIST(), ym = R.monthOf(today);
   const out = { pending: 0, unread: 0, toMark: null, balance: null };
   out.unread = await AttNotice.countDocuments({ userId: req.user._id, read: false });
-  if (w.coordinator || w.leader || w.admin) out.pending = await AttLeave.countDocuments({ status: "Pending", ...(await approvalScope(req, { pending: true })) });
+  if (await canApprove(req)) out.pending = await AttLeave.countDocuments({ status: "Pending", ...(await approvalScope(req, { pending: true })) });
   const mine = await myProfile(req);
   if (mine) {
     const data = await monthData([mine], ym);
@@ -114,6 +115,23 @@ router.put("/settings", needAdmin, wrap(async (req, res) => {
   if (b.compForAll !== undefined) set.compForAll = !!b.compForAll;
   await AttSettings.updateOne({ _id: "settings" }, { $set: set }, { upsert: true });
   res.json(await getSettings());
+}));
+
+// ---- who may approve leave (Admin) ----
+const canOpenAttendance = (u) => storedAppsOf(u).includes("attendance");
+const activeUsers = () => User.find({ active: { $ne: false } }).select("name email role apps").sort({ name: 1 }).lean();
+router.get("/approvers", needAdmin, wrap(async (req, res) => {
+  const people = (await activeUsers()).filter(canOpenAttendance).map((u) => ({ _id: sid(u), name: u.name, email: u.email }));
+  const { approverIds } = await getSettings();
+  res.json({ people, chosen: approverIds.filter((id) => people.some((p) => p._id === id)) });
+}));
+router.put("/approvers", needAdmin, wrap(async (req, res) => {
+  const allowed = new Set((await activeUsers()).filter(canOpenAttendance).map(sid));
+  const chosen = [...new Set((Array.isArray(req.body?.approverIds) ? req.body.approverIds : []).map(String))];
+  if (chosen.some((id) => !allowed.has(id))) return err(res, 400, "Pick people who are active and have the Attendance app");
+  if (chosen.length === 1) return err(res, 400, "Pick at least two approvers, so their own leave can be decided too");
+  await AttSettings.updateOne({ _id: "settings" }, { $set: { approverIds: chosen } }, { upsert: true });
+  res.json({ chosen });
 }));
 
 // ---- timelines ----
@@ -683,11 +701,21 @@ async function shapeLeaves(list) {
 
 // Whose requests the signed-in person may see and decide: everyone's at launch if Coordinator, else the people they lead.
 // With { pending: true } (waiting requests) your own request is never included: nobody approves their own leave.
+async function canApprove(req, settings) {
+  const { approverIds } = settings || (await getSettings());
+  if (approverIds.length) return approverIds.includes(String(req.user._id));
+  const w = who(req);
+  return w.coordinator || w.leader || w.admin;
+}
+
 async function approvalScope(req, { pending = false } = {}) {
   const w = who(req);
   // "Your own" goes by whose leave it is, not by who typed it in.
   const mine = pending ? await myProfile(req) : null;
   const notMine = mine ? { profileId: { $ne: mine._id } } : {};
+  // Approvers picked in Approval Settings replace every other rule: they decide all requests, nobody else does.
+  const { approverIds } = await getSettings();
+  if (approverIds.length) return approverIds.includes(String(req.user._id)) ? notMine : { _id: null };
   if (w.coordinator) return notMine;
   const or = [{ approverId: req.user._id }];
   // Admin steps in so a request is never stuck: nobody was named as approver, or the named approver is the person asking.
@@ -734,7 +762,8 @@ router.post("/leaves", wrap(async (req, res) => {
   const plan = R.planLeave(b, ctx);
   if (!plan.ok) return err(res, 400, plan.error);
 
-  let approverId = profile.teamLeaderId || (await defaultApproverId());
+  // With approvers picked in Approval Settings, no single person is named on the request.
+  let approverId = (await getSettings()).approverIds.length ? null : profile.teamLeaderId || (await defaultApproverId());
   if (approverId && profile.userId && sid(approverId) === sid(profile.userId)) approverId = null; // nobody approves their own leave: Admin steps in
   const n = plan.normalized;
   const leave = await AttLeave.create({
@@ -769,14 +798,13 @@ router.post("/leaves/:id/cancel", wrap(async (req, res) => {
   l.status = "Cancelled";
   l.cancelledAt = new Date();
   await l.save();
-  if (owner && l.approverId) await notify(l.approverId, `${profile.name} cancelled a leave`, leaveText(l), "/attendance/approvals");
+  if (owner) for (const id of await leaveApproverIds(l.approverId, profile.userId)) await notify(id, `${profile.name} cancelled a leave`, leaveText(l), "/attendance/approvals");
   if (!owner && profile?.userId) await notify(profile.userId, `Your ${R.LEAVE_LABEL[l.type]} was cancelled`, `${leaveText(l)} (by ${req.user.name})`, "/attendance/calendar");
   res.json({ ...(await shapeLeaves([l]))[0], wasApproved });
 }));
 
 router.get("/approvals", wrap(async (req, res) => {
-  const w = who(req);
-  if (!(w.coordinator || w.leader || w.admin)) return err(res, 403, "Not a Team Leader");
+  if (!(await canApprove(req))) return err(res, 403, "You are not a leave approver");
   const decided = req.query.status === "decided";
   const q = { ...(await approvalScope(req, { pending: !decided })), status: decided ? { $in: ["Approved", "Rejected", "Cancelled"] } : "Pending" };
   const list = await AttLeave.find(q).sort(decided ? { updatedAt: -1 } : { startDate: 1, createdAt: 1 }).limit(decided ? 80 : 200).lean();

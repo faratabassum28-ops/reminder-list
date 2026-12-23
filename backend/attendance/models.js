@@ -110,6 +110,7 @@ const settingsSchema = new Schema(
     departments: { type: [String], default: [] },
     shortLeaveMaxHours: { type: Number, default: 2, min: 0.5, max: 8 },
     compForAll: { type: Boolean, default: true },
+    approverIds: { type: [Schema.Types.ObjectId], ref: "User", default: [] }, // empty = the default approval rules
   },
   { collection: "att_settings" }
 );
@@ -165,5 +166,5 @@ export async function ensureDefaults() {
 }
 export async function getSettings() {
   const s = await AttSettings.findById("settings").lean();
-  return { departments: s?.departments || STARTER_DEPARTMENTS, shortLeaveMaxHours: s?.shortLeaveMaxHours ?? 2, compForAll: s?.compForAll ?? true };
+  return { departments: s?.departments || STARTER_DEPARTMENTS, shortLeaveMaxHours: s?.shortLeaveMaxHours ?? 2, compForAll: s?.compForAll ?? true, approverIds: (s?.approverIds || []).map(String) };
 }
