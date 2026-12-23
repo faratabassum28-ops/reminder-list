@@ -202,6 +202,8 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   if (f.status === "Connected" || cfg.closeStatuses.includes(f.status)) later.forEach((x) => { if (!x.actual) x.skipped = true; });
   else {
     later.forEach((x) => { x.skipped = false; });
+    // attendee call saved with a chosen call-back time -> the next follow-up is due at that time
+    if (set !== "fus" && nx && !nx.actual && f.callbackAt && ["Call Later", "Callback"].includes(f.status)) nx.planned = f.callbackAt;
   }
   l.markModified(set);
   await l.save();

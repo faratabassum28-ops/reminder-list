@@ -47,7 +47,7 @@ function TaskCard({ x, cb, calm, delayed, now, cfg, openLead, setModal }) {
   const nameBtn = <button type="button" className="ld-namebtn" onClick={() => openLead(l)} title="Click to open this lead's details and history"><b>{l.name}</b><OpenIco /></button>;
 
   if (calm) {
-    const tag = cb ? "Callback · " + clock(f.callbackAt) : delayed ? "From " + shortDate(dueOf(f)) : s === "over" ? "Ready to call" : hasWindow(f) ? "Retreat · by " + fmt(f.dueBy) : "Today · " + clock(f.planned);
+    const tag = cb ? "Callback · " + clock(f.callbackAt) : delayed ? "From " + shortDate(dueOf(f)) : s === "over" ? "Ready to call" : hasWindow(f) ? "Retreat · by " + fmt(f.dueBy) : new Date(f.planned) > new Date().setHours(23, 59, 59, 999) ? "Due " + fmt(f.planned) : "Today · " + clock(f.planned);
     return (
       <div className="ld-task ld-task-calm">
         <div className="ld-task-head">
@@ -107,7 +107,10 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
   const calm = !admin, eod = endOfToday().getTime(), sod = new Date().setHours(0, 0, 0, 0);
 
   // everything actionable up to the end of today for this person, oldest first — recomputed only when the data changes
-  const due = useMemo(() => tasksOf(leads, who, cfg).filter((t) => new Date(t.f.planned) <= eod).sort(byPlanned), [leads, who, cfg, eod]);
+  const due = useMemo(() => tasksOf(leads, who, cfg)
+    // due by today — plus an attendee's next follow-up as soon as the call before it was DNP / Call Later / Callback
+    .filter((t) => new Date(t.f.planned) <= eod || (t.set !== "fus" && t.i > 0 && ["DNP", "Call Later", "Callback"].includes(t.l[t.set][t.i - 1].status)))
+    .sort(byPlanned), [leads, who, cfg, eod]);
   // "Today": planned for today. "Delayed": planned on an earlier day. Attendee calls have their own page.
   const poolAll = useMemo(
     () => (attendees ? due.filter((t) => t.set !== "fus") : due.filter((t) => t.set === "fus" && (delayed ? !isDueToday(t) : isDueToday(t)))),
