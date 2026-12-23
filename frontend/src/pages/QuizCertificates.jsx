@@ -64,7 +64,7 @@ export default function QuizCertificates() {
 
   return (
     <div className="qc">
-      <PageHeader title="Quiz Certificates" subtitle={`Students scoring more than ${data.passMark} get a certificate by email.`} />
+      <PageHeader title="Quiz Certificates" subtitle={`Students scoring at least ${data.passMark} get a certificate by email.`} />
 
       <div className="qc-card">
         <label className="qc-switch">
@@ -109,7 +109,7 @@ export default function QuizCertificates() {
                     </td>
                   )}
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    {isResults && data.enabled && ["held", "failed"].includes(r.status) && (
+                    {isResults && data.enabled && ["held", "failed"].includes(r.status) && r.score >= data.passMark && (
                       <button type="button" onClick={(e) => { e.stopPropagation(); act(`/${r._id}/send`, { method: "POST" }); }}>Send</button>
                     )}{" "}
                     {r.answers?.length > 0 && <button type="button" className="btn-ghost">View answers</button>}
