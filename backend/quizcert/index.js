@@ -55,7 +55,7 @@ const sendCertificate = async (email, name, { subject = CERT_SUBJECT, line = "Co
   sendMail({
     to: email, subject, fromName: CERT_FROM_NAME, replyTo: CERT_REPLY_TO,
     text: `Dear ${name}!\n\n${line}`,
-    html: `<div style="max-width:600px;margin:0 auto;font-family:Arial,Helvetica,sans-serif">
+    html: `<div style="max-width:600px;margin:0 auto;text-align:center;font-family:Arial,Helvetica,sans-serif">
   <div style="padding:36px 16px;text-align:center;font-size:22px;color:#E86D2B"><b>mysoul</b>school</div>
   <div style="padding:24px 16px">
     <h2 style="margin:0 0 16px;font-size:22px">Dear ${escapeHtml(name)}!</h2>
