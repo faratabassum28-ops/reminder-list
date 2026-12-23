@@ -283,3 +283,16 @@ test("a mark on a weekly off keeps the weekly off as the day underneath", () => 
 test("a Sunday Casual Leave counts as a leave day like any other", () => {
   assert.equal(month(person({ employmentType: "Intern" }), { "2026-11-08": "LC" }).summary.U, 1);
 });
+
+test("attendance score: only marked working days, free Short Leaves first, paid leave and comp-off left out", () => {
+  const { cells } = month(person(), {
+    "2026-11-02": "F", "2026-11-03": "H", "2026-11-04": "SL", "2026-11-05": "SL", "2026-11-06": "SL",
+    "2026-11-07": "EH", "2026-11-09": "CO", "2026-11-10": "AU", "2026-11-11": { status: "LC", part: "first" }, "2026-11-12": "LE",
+    "2026-11-15": "WW", // Sunday: not a working day
+  });
+  const s = R.attendanceScore(cells, { eligible: true, from: "2026-11-01", to: "2026-11-16", today: "2026-11-16" });
+  // due: F H SL SL SL AU LC LE = 8 · present: 1 + .5 + 1 + 1 + .5 + 0 + .5 + 0 · unmarked: 13th and 14th (today, the 16th, is not late yet)
+  assert.deepEqual(s, { due: 8, present: 4.5, unmarked: 2 });
+  // a Short Leave earlier in the month still uses up a free one when only a later week is scored
+  assert.equal(R.attendanceScore(cells, { eligible: true, from: "2026-11-06", to: "2026-11-06", today: "2026-11-16" }).present, 0.5);
+});

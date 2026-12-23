@@ -67,7 +67,7 @@ router.get("/count", wrap(async (req, res) => {
   const today = R.todayIST(), ym = R.monthOf(today);
   const out = { pending: 0, unread: 0, toMark: null, balance: null };
   out.unread = await AttNotice.countDocuments({ userId: req.user._id, read: false });
-  if (w.coordinator || w.leader || w.admin) out.pending = await AttLeave.countDocuments({ status: "Pending", ...approvalScope(req) });
+  if (w.coordinator || w.leader || w.admin) out.pending = await AttLeave.countDocuments({ status: "Pending", ...approvalScope(req, { pending: true }) });
   const mine = await myProfile(req);
   if (mine) {
     const data = await monthData([mine], ym);
@@ -682,12 +682,15 @@ async function shapeLeaves(list) {
 }
 
 // Whose requests the signed-in person may see and decide: everyone's at launch if Coordinator, else the people they lead.
-function approvalScope(req) {
+// With { pending: true } (waiting requests) your own request is never included: nobody approves their own leave.
+function approvalScope(req, { pending = false } = {}) {
   const w = who(req);
-  if (w.coordinator) return {};
+  const notMine = pending ? { createdBy: { $ne: req.user._id } } : {};
+  if (w.coordinator) return notMine;
   const or = [{ approverId: req.user._id }];
-  if (w.admin) or.push({ approverId: null }); // nobody was named as approver: Admin steps in so a request is never stuck
-  return { $or: or };
+  // Admin steps in so a request is never stuck: nobody was named as approver, or the named approver is the person asking.
+  if (w.admin) or.push({ approverId: null }, { $expr: { $eq: ["$approverId", "$createdBy"] } });
+  return { ...notMine, $or: or };
 }
 
 router.get("/leaves/mine", wrap(async (req, res) => {
@@ -776,7 +779,7 @@ router.get("/approvals", wrap(async (req, res) => {
   const w = who(req);
   if (!(w.coordinator || w.leader || w.admin)) return err(res, 403, "Not a Team Leader");
   const decided = req.query.status === "decided";
-  const q = { ...approvalScope(req), status: decided ? { $in: ["Approved", "Rejected", "Cancelled"] } : "Pending" };
+  const q = { ...approvalScope(req, { pending: !decided }), status: decided ? { $in: ["Approved", "Rejected", "Cancelled"] } : "Pending" };
   const list = await AttLeave.find(q).sort(decided ? { updatedAt: -1 } : { startDate: 1, createdAt: 1 }).limit(decided ? 80 : 200).lean();
   const out = await shapeLeaves(list);
   // Show what the allowance looks like for Extra Holiday / Short Leave so the approver can see context.
@@ -805,7 +808,7 @@ router.post("/leaves/:id/decide", wrap(async (req, res) => {
   if (decision === "reject" && !note) return err(res, 400, "Give a one-line reason for rejecting");
   const l = await AttLeave.findById(req.params.id);
   if (!l) return err(res, 404, "Not found");
-  const scope = approvalScope(req);
+  const scope = approvalScope(req, { pending: true });
   const allowed = await AttLeave.exists({ _id: l._id, ...scope });
   if (!allowed) return err(res, 403, "This request is not yours to decide");
   if (l.status !== "Pending") return err(res, 409, `This request is already ${l.status.toLowerCase()}`);

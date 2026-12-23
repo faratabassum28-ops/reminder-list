@@ -7,12 +7,16 @@
 //     Help Tickets                   tickets resolved by their planned time (late = half a point, still open and overdue = none)
 //     Order Analytics                the task scorecard of Order Analytics > Team Performance
 //     EMI Manager                    calls made against the daily call target (+ answered calls and promises kept)
+//     Attendance                     days present / marked working days (see attendanceScore in ../attendance/rules.js)
 //     Lead FMS / Sales FMS           follow-up calls done on time (late = half a point), as in their Team Performance
 // The company score is the plain average of the apps that have a score, so a big app cannot drown a small one.
 import TaskInstance from "../models/TaskInstance.js";
 import WorkshopTask from "../models/WorkshopTask.js";
 import Ticket from "../models/Ticket.js";
 import Doer from "../models/Doer.js";
+import { AttProfile, getSettings } from "../attendance/models.js";
+import { monthData, personMonth, overlapFilter } from "../attendance/service.js";
+import { attendanceScore, monthOf, addMonths, todayIST } from "../attendance/rules.js";
 import { withTrackingFloor } from "./trackingStart.js";
 import { memo } from "./cache.js";
 import { getDisabledApps } from "./access.js";
@@ -151,6 +155,29 @@ const fmsApp = (perf, what) => async (r) => {
   };
 };
 
+async function attendance(r) {
+  const settings = await getSettings(), today = todayIST();
+  const by = new Map();
+  for (let ym = monthOf(r.from); ym <= monthOf(r.to); ym = addMonths(ym, 1)) {
+    const profiles = await AttProfile.find(overlapFilter(ym)).lean();
+    const data = await monthData(profiles, ym);
+    for (const p of profiles) {
+      const m = personMonth(p, data, settings);
+      const s = attendanceScore(m.cells, { eligible: m.eligible, from: r.from, to: r.to, today });
+      const x = by.get(String(p._id)) || { name: p.name, due: 0, present: 0, unmarked: 0 };
+      x.due += s.due; x.present += s.present; x.unmarked += s.unmarked;
+      by.set(String(p._id), x);
+    }
+  }
+  const t = [...by.values()].reduce((a, x) => ({ due: a.due + x.due, present: a.present + x.present, unmarked: a.unmarked + x.unmarked }), { due: 0, present: 0, unmarked: 0 });
+  const people = sortPeople([...by.values()].filter((x) => x.due > 0).map((x) => person(x.name, pct(x.present, x.due), x.due, `${x.present} of ${x.due} days present`)));
+  return {
+    score: pct(t.present, t.due), due: t.due, people,
+    metrics: [{ label: "Days marked", value: t.due }, { label: "Present", value: t.present, tone: "good" }, { label: "Absent / leave", value: t.due - t.present, tone: t.due > t.present ? "warn" : "" }, { label: "Not marked", value: t.unmarked, tone: t.unmarked ? "bad" : "" }],
+    summary: t.due ? `${t.present} of ${t.due} marked working days present` : "No attendance was marked",
+  };
+}
+
 const emptyApp = () => ({ score: null, due: 0, people: [], metrics: [], summary: "Nothing was due in this period" });
 
 // id, name, hub link, colour (the hub card colour), how to compute it (and whether it needs the previous period as a second run)
@@ -158,7 +185,8 @@ const APPS = [
   { id: "reminder", name: "Reminder List", to: "/", tone: "#6d4fc0", run: reminder, twoRuns: true },
   { id: "workshop", name: "Workshop PMS", to: "/workshops/dashboard", tone: "#e0912b", run: workshop, twoRuns: true },
   { id: "tickets", name: "Help Tickets", to: "/tickets/raised", tone: "#0e9aa7", run: tickets, twoRuns: true },
-  { id: "orders", name: "Order Analytics", to: "/orders/team-performance", tone: "#1d8a63", run: orders },
+  { id: "orders", name: "MySoulOrders", to: "/orders/team-performance", tone: "#1d8a63", run: orders },
+  { id: "attendance", name: "Attendance Sheet", to: "/attendance", tone: "#c2557a", run: attendance, twoRuns: true },
   { id: "emi", name: "EMI Manager", to: "/emi/performance", tone: "#4a6fd6", run: emiApp },
   { id: "leadfms", name: "Lead FMS", to: "/lead-fms/performance", tone: "#5b5fe0", run: fmsApp(leadPerformance, "follow-up") },
   { id: "salesfms", name: "Sales FMS", to: "/sales-fms/performance", tone: "#0d9488", run: fmsApp(salesPerformance, "sales follow-up") },

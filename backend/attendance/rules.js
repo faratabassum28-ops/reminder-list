@@ -174,6 +174,32 @@ export function gridTotals(profile, cells, opts) {
   };
 }
 
+// ---- attendance score (company Team Performance) --------------------------------------------------------------------
+// One person's cells for a WHOLE month, counted between `from` and `to`. Only marked working days are scored.
+// Present and free Short Leaves = 1, Half Day and extra Short Leaves = 0.5, a half-day Casual / Emergency leave = 0.5,
+// a full one and Absent = 0. Paid Leave and Comp-Off are left out. Unmarked days before today are only counted as `unmarked`.
+export function attendanceScore(cells, { eligible, from, to, today }) {
+  let due = 0, present = 0, unmarked = 0, shortLeaves = 0;
+  const free = eligible ? ALLOWANCE.SL : 0;
+  for (const c of cells) {
+    if (c.code === "SL") shortLeaves += 1; // counted from the start of the month, so the free ones are the first ones
+    if (c.date < from || c.date > to) continue;
+    const base = c.derived ? c.code : c.base;
+    if (base === "WO" || base === "CH" || base === "NA") continue;
+    if (c.derived) { if (c.date < today) unmarked += 1; continue; } // "" or half-day holiday with no mark
+    if (c.code === "EH" || c.code === "CO") continue;
+    const weight = base === "HH" ? 0.5 : 1;
+    let got = 0;
+    if (c.code === "F" || c.code === "WW") got = 1;
+    else if (c.code === "H") got = 0.5;
+    else if (c.code === "SL") got = shortLeaves <= free ? 1 : 0.5;
+    else if ((c.code === "LC" || c.code === "LE") && c.part !== "full") got = 0.5;
+    due += weight;
+    present += got * weight;
+  }
+  return { due, present, unmarked };
+}
+
 // ---- allowance balance ----------------------------------------------------------------------------------------------
 // used = Paid Leaves / Short Leaves already on the month's grid (approved or marked by the Coordinator) + still-Pending requests.
 export function balanceOf(eligible, used) {
