@@ -4,6 +4,11 @@ import { URLSearchParams } from "url";
 import Ticket from "../models/Ticket.js";
 import HelpSlip from "../models/HelpSlip.js";
 import Doer from "../models/Doer.js";
+import User from "../models/User.js";
+import { decideLeave } from "../attendance/routes.js";
+import { leaveText } from "../attendance/service.js";
+import { AttProfile } from "../attendance/models.js";
+import { hasApp } from "../utils/access.js";
 import { resolveSlackId, respondToInteraction, buildUpdatedMessage, buildClosedNote } from "../utils/slack.js";
 import { runTicketReminders, inReminderWindow } from "../utils/ticketReminders.js";
 import { buildUpdatedSlipMessage } from "../utils/slipSlack.js";
@@ -20,9 +25,9 @@ const safeEqual = (a, b) => {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
-function verifySlack(req) {
-  const secret = process.env.SLACK_SIGNING_SECRET;
-  if (!secret) return { ok: false, status: 503, error: "SLACK_SIGNING_SECRET is not set on the server" };
+function verifySlack(req, secretName = "SLACK_SIGNING_SECRET") {
+  const secret = process.env[secretName];
+  if (!secret) return { ok: false, status: 503, error: `${secretName} is not set on the server` };
   const ts = req.headers["x-slack-request-timestamp"];
   const sig = req.headers["x-slack-signature"];
   if (!ts || !sig || !Buffer.isBuffer(req.body)) return { ok: false, status: 401, error: "Missing Slack signature" };
@@ -150,6 +155,46 @@ async function handleSlipAction(payload) {
     }),
   });
 }
+
+// Leave buttons (Attendance Bot, its own Slack app and signing secret).
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function handleLeaveAction(payload) {
+  const responseUrl = payload.response_url;
+  const action = (payload.actions || [])[0];
+  const decision = action?.action_id === "att_approve" ? "approve" : action?.action_id === "att_reject" ? "reject" : null;
+  if (!decision || !responseUrl) return;
+  const say = (text) => respondToInteraction(responseUrl, ephemeral(text));
+
+  const doer = await doerForSlackUser(payload.user?.id);
+  const user = doer?.email ? await User.findOne({ email: String(doer.email).toLowerCase() }) : null;
+  if (!user || user.active === false || !hasApp(user, "attendance")) {
+    return say("I can't match you to an Attendance login. Ask an admin to add your Slack ID in the Doer List, under your login email.");
+  }
+
+  const note = String(payload.state?.values?.reason?.note?.value || "").trim().slice(0, 300);
+  const out = await decideLeave(user, action.value, decision, decision === "reject" ? note : "");
+  if (out.error && !(out.code === 409 && out.leave)) return say(out.error);
+
+  const l = out.leave;
+  const profile = out.profile || (await AttProfile.findById(l.profileId).lean());
+  const why = l.decisionNote ? `\nReason: ${esc(l.decisionNote)}` : "";
+  const text = `*${l.status}* · leave request from *${esc(profile?.name)}*\n${esc(leaveText(l))}\nBy ${esc(l.decidedByName || "-")}${why}`;
+  await respondToInteraction(responseUrl, { replace_original: true, text, blocks: [{ type: "section", text: { type: "mrkdwn", text } }] });
+}
+
+router.post("/attendance", (req, res) => {
+  const v = verifySlack(req, "SLACK_ATTENDANCE_SIGNING_SECRET");
+  if (!v.ok) return res.status(v.status).json({ error: v.error });
+  let payload;
+  try {
+    payload = JSON.parse(new URLSearchParams(req.body.toString("utf8")).get("payload") || "");
+  } catch {
+    return res.status(400).json({ error: "Bad payload" });
+  }
+  res.status(200).end(); // within Slack's 3 seconds; the work happens after
+  if (payload.type === "block_actions") handleLeaveAction(payload).catch((err) => console.error("[slack/attendance]", err));
+});
 
 // Slack posts button clicks here (Interactivity -> Request URL).
 router.post("/interactions", (req, res) => {

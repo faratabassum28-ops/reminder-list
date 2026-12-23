@@ -24,17 +24,30 @@ export async function leaveApproverIds(approverId, requesterId) {
   return ids(admins.map((u) => u._id));
 }
 
-export async function postLeaveSlack({ name, text, approverIds }) {
+// Approve / Reject buttons with an optional reason box. Clicks arrive at /api/slack/attendance.
+export const leaveBlocks = (summary, leaveId) => [
+  { type: "section", text: { type: "mrkdwn", text: summary } },
+  { type: "input", block_id: "reason", optional: true, label: { type: "plain_text", text: "Reason (only if rejecting)" }, element: { type: "plain_text_input", action_id: "note", max_length: 300 } },
+  { type: "actions", elements: [
+    { type: "button", action_id: "att_approve", style: "primary", text: { type: "plain_text", text: "Approve" }, value: leaveId },
+    { type: "button", action_id: "att_reject", style: "danger", text: { type: "plain_text", text: "Reject" }, value: leaveId },
+  ] },
+];
+
+export async function postLeaveSlack({ leaveId, name, text, approverIds }) {
   const url = process.env.SLACK_ATTENDANCE_WEBHOOK_URL;
   if (!url) return;
   try {
     const users = await User.find({ _id: { $in: approverIds } }).select("name email").lean();
     const doers = await Doer.find({ email: { $in: users.map((u) => u.email) } }).select("email slackId").lean();
     const pings = users.map((u) => mention({ name: u.name, slackId: doers.find((d) => d.email === u.email)?.slackId })).join(" ");
+    const summary = `*New leave request* from *${esc(name)}*\n${esc(text)}\nApprovers: ${pings || "-"}`;
+    // Buttons only once Slack clicks can be verified; until then the message points to the website.
+    const buttons = !!process.env.SLACK_ATTENDANCE_SIGNING_SECRET && !!leaveId;
     const r = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: `*New leave request* from *${esc(name)}*\n${esc(text)}\nApprovers: ${pings || "-"}\nApprove or reject it in Attendance > Approvals.` }),
+      body: JSON.stringify(buttons ? { text: summary, blocks: leaveBlocks(summary, leaveId) } : { text: `${summary}\nApprove or reject it in Attendance > Approvals.` }),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) throw new Error(`Slack replied ${r.status}`);

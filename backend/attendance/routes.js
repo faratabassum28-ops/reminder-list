@@ -774,7 +774,7 @@ router.post("/leaves", wrap(async (req, res) => {
   const approverIds = await leaveApproverIds(approverId, profile.userId);
   for (const id of approverIds) await notify(id, `${profile.name} asked for leave`, `${leaveText(leave)}${n.reason ? ` · "${n.reason}"` : ""}`, "/attendance/approvals");
   if (onBehalf) await notify(profile.userId, `${R.LEAVE_LABEL[n.type]} raised for you`, `${leaveText(leave)} (by ${req.user.name}), waiting for approval`, "/attendance/calendar");
-  void postLeaveSlack({ name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
+  void postLeaveSlack({ leaveId: sid(leave), name: profile.name, text: leaveText(leave), approverIds }); // not awaited: Slack never delays or fails the request
   res.status(201).json((await shapeLeaves([leave]))[0]);
 }));
 
@@ -827,32 +827,39 @@ router.get("/approvals", wrap(async (req, res) => {
   res.json(out);
 }));
 
-router.post("/leaves/:id/decide", wrap(async (req, res) => {
-  if (!isId(req.params.id)) return err(res, 404, "Not found");
-  const decision = req.body?.decision;
-  if (!["approve", "reject"].includes(decision)) return err(res, 400, "Approve or reject");
-  const note = clean(req.body?.note, 300);
-  if (decision === "reject" && !note) return err(res, 400, "Give a one-line reason for rejecting");
-  const l = await AttLeave.findById(req.params.id);
-  if (!l) return err(res, 404, "Not found");
-  const scope = await approvalScope(req, { pending: true });
+// One decision, used by the website and by the Slack buttons, so the same rules apply to both.
+export async function decideLeave(user, id, decision, note) {
+  if (!isId(id)) return { code: 404, error: "Not found" };
+  const l = await AttLeave.findById(id);
+  if (!l) return { code: 404, error: "Not found" };
+  const scope = await approvalScope({ user }, { pending: true });
   const allowed = await AttLeave.exists({ _id: l._id, ...scope });
-  if (!allowed) return err(res, 403, "This request is not yours to decide");
-  if (l.status !== "Pending") return err(res, 409, `This request is already ${l.status.toLowerCase()}`);
+  if (!allowed) return { code: 403, error: "This request is not yours to decide" };
+  if (l.status !== "Pending") return { code: 409, error: `This request is already ${l.status.toLowerCase()}`, leave: l };
   const profile = await AttProfile.findById(l.profileId);
-  if (!profile) return err(res, 404, "Person not found");
+  if (!profile) return { code: 404, error: "Person not found" };
 
   if (decision === "approve") {
     const ctx = await leaveContext(profile, l.startDate, l.endDate, { today: R.todayIST(), isDecision: true, exceptLeaveId: l._id });
     const plan = R.planLeave({ type: l.type, startDate: l.startDate, endDate: l.endDate, part: l.part, fromTime: l.fromTime, toTime: l.toTime, reason: l.reason || "-" }, ctx);
-    if (!plan.ok) return err(res, 409, `Can't approve: ${plan.error}`);
-    await applyLeaveDays(l, plan.dates, req.user);
+    if (!plan.ok) return { code: 409, error: `Can't approve: ${plan.error}` };
+    await applyLeaveDays(l, plan.dates, user);
   }
   l.status = decision === "approve" ? "Approved" : "Rejected";
-  l.decidedBy = req.user._id; l.decidedByName = req.user.name; l.decidedAt = new Date(); l.decisionNote = note;
+  l.decidedBy = user._id; l.decidedByName = user.name; l.decidedAt = new Date(); l.decisionNote = note;
   await l.save();
   await notify(profile.userId, `Your ${R.LEAVE_LABEL[l.type]} was ${l.status.toLowerCase()}`, `${leaveText(l)}${note ? ` · ${note}` : ""}`, "/attendance/calendar");
-  res.json((await shapeLeaves([l]))[0]);
+  return { leave: l, profile };
+}
+
+router.post("/leaves/:id/decide", wrap(async (req, res) => {
+  const decision = req.body?.decision;
+  if (!["approve", "reject"].includes(decision)) return err(res, 400, "Approve or reject");
+  const note = clean(req.body?.note, 300);
+  if (decision === "reject" && !note) return err(res, 400, "Give a one-line reason for rejecting");
+  const out = await decideLeave(req.user, req.params.id, decision, note);
+  if (out.error) return err(res, out.code, out.error);
+  res.json((await shapeLeaves([out.leave]))[0]);
 }));
 
 // ======================================================================================================================
