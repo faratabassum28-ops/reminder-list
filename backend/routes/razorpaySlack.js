@@ -2,6 +2,7 @@
 // Public route: the X-Razorpay-Signature check is what proves the request is Razorpay's.
 import express from "express";
 import crypto from "node:crypto";
+import { parseEvent } from "../leadfms/utils/razorpay.js"; // finds the name etc. wherever Razorpay put it
 
 const router = express.Router();
 const seen = new Set(); // payment ids already posted, so a re-delivery isn't posted twice (cleared on restart)
@@ -14,13 +15,17 @@ const validSignature = (raw, given, secret) => {
 };
 const clean = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export const slackText = (p) => {
-  const amount = p.currency === "INR" ? `Rs.${p.amount / 100}` : `${p.currency} ${p.amount / 100}`;
-  const email = /@razorpay\.com$/i.test(p.email || "") ? "" : p.email;
+export const slackText = (body) => {
+  const m = parseEvent(body), p = body.payload.payment.entity;
+  const amount = m.currency === "INR" ? `Rs.${m.amount}` : `${m.currency} ${m.amount}`;
+  const line = (label, value) => `*${label}:* ${clean(value) || "-"}`;
   return [
-    `You received a new payment of ${amount} (${p.id})`, ".", "*Customer:*",
-    `*Phone:* ${clean(p.contact) || "-"}`,
-    ...(email ? [`*Email:* ${clean(email)}`] : []),
+    `You received a new payment of ${amount} (${m.paymentId})`, ".", "*Customer:*",
+    line("Name", m.nameGuess ? "" : m.name),
+    line("Phone", p.contact || m.phone),
+    line("Email", m.email),
+    line("Paid for", m.workshop),
+    line("Payment method", m.method),
   ].join("\n");
 };
 
@@ -38,7 +43,7 @@ router.post("/", async (req, res) => {
     const r = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: slackText(p) }),
+      body: JSON.stringify({ text: slackText(req.body) }),
       signal: AbortSignal.timeout(4000),
     });
     if (!r.ok) throw new Error(`Slack replied ${r.status}`);
