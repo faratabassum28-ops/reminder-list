@@ -2,7 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const cfg = require('../src/config');
-const models = require('../src/models');
+
+// Stand-in models, put in place BEFORE the sender is loaded: the real ones open a connection to the database in .env,
+// which this test must never touch (and which would keep the test from ever exiting).
+const models = { ShipwayShipment: {}, ShopifyOrder: {}, MetaCapiLog: {}, Setting: {} };
+const modelsPath = require.resolve('../src/models');
+require.cache[modelsPath] = { id: modelsPath, filename: modelsPath, loaded: true, exports: models };
 const S = require('../src/services/metaCapiSync');
 
 const chain = (rows) => ({ select() { return this; }, sort() { return this; }, lean: async () => rows });
