@@ -1282,7 +1282,7 @@ async function adoptShiprocketManifests({ orderIds } = {}) {
         const courier = st.courier || awb.courier || 'Courier';
         let doc = fresh;
         if (!awb.awb && st.awb) doc = { ...fresh, dq: { ...fresh.dq, awb: { awb: st.awb, courier, source: 'provider', at: new Date(), byName: 'Auto', byId: 'system' } } };
-        const t = DP.manifestAssigned(doc, { manifestId: groupRef(courier, st.pickupDate), courier, url: st.url }, SYSTEM);
+        const t = DP.manifestAssigned(doc, { manifestId: st.manifestId ? `SR-${st.manifestId}` : groupRef(courier, st.pickupDate), courier, url: st.url }, SYSTEM);
         t.set.dq.awb = (doc.dq && doc.dq.awb && doc.dq.awb.source === 'manual') ? doc.dq.awb : { ...(doc.dq.awb || {}), awb: st.awb || awb.awb, courier, source: (doc.dq.awb && doc.dq.awb.source) || 'provider' };
         t.set.dq.shipCheck = null;
         await applyTransition(fresh, t, { assign: false });

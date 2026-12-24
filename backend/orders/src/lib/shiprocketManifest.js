@@ -58,6 +58,17 @@ function manifestSeen(status) {
   return 'no';
 }
 
+// What the order record itself says. Shiprocket can report manifest_generated / manifest_id on the order while "print manifest" returns an empty link.
+// -> { generated, id }. A cancelled, returned or lost shipment never counts.
+function manifestOnOrder(order, status) {
+  const o = order || {};
+  const all = [o, ...[].concat(o.shipments || [])].filter(Boolean);
+  const dead = /cancel|rto|return(ed)? to origin|\blost\b|destroyed|pickup (error|exception|failed)/i.test(clean(status));
+  const hit = all.find((x) => x.manifest_generated === true || x.manifest_generated === 1 || clean(x.manifest_generated) === '1');
+  if (dead || !hit) return { generated: false, id: '' };
+  return { generated: true, id: clean(hit.manifest_id || all.map((x) => x.manifest_id).find(Boolean)) };
+}
+
 // Shiprocket's reply to "print manifest": { manifest_url } when one exists, an error text when it does not.
 function parsePrintReply(reply) {
   const d = (reply && reply.data && typeof reply.data === 'object') ? reply.data : {};
@@ -78,4 +89,4 @@ function pickupDay(raw, now) {
 // The reference that groups Shiprocket orders at Order handover: one pickup day + one courier = one manifest, the way Shiprocket groups them.
 const groupRef = (courier, pickupDate, now = new Date()) => `SR-${pickupDay(pickupDate, now)}-${slug(courier)}`;
 
-module.exports = { parseShiprocketManifest, refFrom, manifestSeen, parsePrintReply, groupRef };
+module.exports = { parseShiprocketManifest, refFrom, manifestOnOrder, manifestSeen, parsePrintReply, groupRef };

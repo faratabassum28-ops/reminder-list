@@ -192,7 +192,9 @@ async function shiprocketManifestState(orderId, { awb = '' } = {}) {
   const status = `${clean(o.status)} ${clean(shaped.current_status)}`.trim();
   const out = { found: true, manifested: false, status: clean(o.status) || clean(shaped.current_status), awb: shaped.awbno, courier: shaped.carrier || '', pickupDate: shaped.pickup_date || '', url: '' };
   const seen = SM.manifestSeen(status);
-  if (seen === 'yes') out.manifested = true;
+  const own = SM.manifestOnOrder(o, status);
+  if (own.generated) { out.manifested = true; out.manifestId = own.id; }
+  else if (seen === 'yes') out.manifested = true;
   else if (seen === 'check' && process.env.SHIPROCKET_MANIFEST_PRINT_CHECK !== '0' && o.id && typeof rocket.printManifest === 'function') {
     try { const pr = SM.parsePrintReply(await rocket.printManifest({ orderIds: [o.id] })); if (pr.exists) { out.manifested = true; out.url = pr.url; } }
     catch (e) { if (e.code === 'auth') throw e; /* could not ask: not manifested for now, the next check asks again */ }
