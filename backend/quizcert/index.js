@@ -121,6 +121,13 @@ publicRouter.post("/", async (req, res) => {
     const answers = (Array.isArray(req.body.answers) ? req.body.answers : []).slice(0, 200)
       .map((x) => ({ q: String(x?.q || "").slice(0, 500), a: String(x?.a || "").slice(0, 2000) }));
     const old = await Result.findOne({ email });
+    // Name correction (the sheet script's fixNames): change only the name. A certificate already sent goes back to "held"
+    // so an admin can send it again. Nothing is ever sent by this request.
+    if (req.body.fix === true) {
+      if (!old || old.name === name || old.status === "sending") return res.json({ changed: false });
+      await Result.updateOne({ _id: old._id }, { name, ...(old.status === "sent" ? { status: "held" } : {}) });
+      return res.json({ changed: true });
+    }
     // Keep the answers even when the status below does not change (already sent).
     if (old && answers.length) await Result.updateOne({ _id: old._id }, { answers });
     if (old && ["sent", "sending"].includes(old.status)) return res.json({ status: old.status });
