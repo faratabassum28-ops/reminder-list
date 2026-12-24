@@ -12,6 +12,7 @@ const { loadUnified, sourceNote } = require('../services/unifiedOrders');
 const shopify = require('../services/shopifySync');
 const shopifyAuth = require('../services/shopifyAuth');
 const shipway = require('../services/shipwaySync');
+const metaCapi = require('../services/metaCapiSync');
 const rocket = require('../services/shiprocketClient');
 const { GROUPS: SHIPWAY_GROUPS } = require('../lib/shipwayMap');
 const { parseCsv, assertLooksLikeOrderSheet } = require('../services/sources');
@@ -92,6 +93,11 @@ router.post('/shopify/sync', shopWrap(async (req, res) => {
   shopify.run({ full: req.query.full === '1' }).catch((e) => console.warn('[shopify] sync failed:', e.message)); // runs in the background; progress shows in /shopify/status
   res.status(202).json({ started: true });
 }));
+
+// ---------- Meta Conversions API (delivered orders) ----------
+router.get('/meta/status', wrap(async (req, res) => res.json(await metaCapi.status())));
+router.post('/meta/test', wrap(async (req, res) => res.json(await metaCapi.test(req.body && req.body.code))));
+router.post('/meta/send', wrap(async (req, res) => res.json(await metaCapi.run())));
 
 // ---------- Shipway (dispatch and tracking status) ----------
 const shipWrap = (fn) => wrap(async (req, res) => {

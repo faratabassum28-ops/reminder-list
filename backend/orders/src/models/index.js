@@ -58,7 +58,7 @@ const ShopifyOrder = conn.model('ShopifyOrder', (() => { const sc = new Schema({
   marketing: {
     utmSource: String, utmMedium: String, utmCampaign: String, utmTerm: String, utmContent: String, sourceGroup: String,
     landingPath: String, landingProduct: String, checkoutPayment: String, additionalCharge: Number,
-    device: String, inApp: String, hasUtm: Boolean,
+    device: String, inApp: String, hasUtm: Boolean, fbclid: String,
     extra: [{ _id: false, key: String, value: String }],
   },
   attrsV: Number, // version of the marketing mapping this document was written with
@@ -80,6 +80,12 @@ const ShipwayShipment = conn.model('ShipwayShipment', new Schema({
   history: [{ _id: false, code: String, status: String, at: Date }], // changes seen by this app (Shipway's reply carries only the latest status)
   checkedAt: Date, changedAt: Date, error: String,
 }, { minimize: false }));
+
+// Delivered orders Meta has accepted (Conversions API), so each one is sent once. No personal details are kept here.
+const MetaCapiLog = conn.model('MetaCapiLog', new Schema({
+  orderId: { type: Number, unique: true },
+  eventName: String, eventTime: Date, value: Number, sentAt: Date,
+}));
 
 const syncRunSchema = new Schema({
   at: { type: Date, default: Date.now },
@@ -315,4 +321,4 @@ const WholesaleCustomer = conn.model('WholesaleCustomer', new Schema({
   firstSeenAt: Date, updatedAt: Date,
 }, { minimize: false }));
 
-module.exports = { WholesaleOrder, WholesaleCustomer, deskBus, ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };
+module.exports = { MetaCapiLog, WholesaleOrder, WholesaleCustomer, deskBus, ShipCase, DeskOrder, DeskShot, DispatchProof, StaffUser, OrderFlow, FlowEvent, FlowProof, Snapshot, ShopifyDate, ShopifyOrder, ShipwayShipment, Order, SyncRun, Setting };

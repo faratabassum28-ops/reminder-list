@@ -64,6 +64,16 @@ module.exports = {
     // When the desk auto-cancels an order (no answer after 6 follow-ups), cancel it in Shiprocket too. Set SHIPROCKET_CANCEL_ON_AUTO_CANCEL=0 to turn it off.
     cancelOnAutoCancel: env.SHIPROCKET_CANCEL_ON_AUTO_CANCEL !== '0',
   },
+  // Meta Conversions API: delivered orders are sent to Meta so ads can be optimised on them. OFF until META_CAPI_ENABLED=1.
+  meta: {
+    enabled: env.META_CAPI_ENABLED === '1',
+    pixelId: (env.META_PIXEL_ID || '').trim(), // Events Manager > your dataset (pixel) ID
+    accessToken: (env.META_CAPI_ACCESS_TOKEN || '').trim(),
+    eventName: (env.META_CAPI_EVENT_NAME || 'OrderDelivered').trim(), // not "Purchase": the website pixel already uses that at checkout
+    testCode: (env.META_CAPI_TEST_CODE || '').trim(), // used by the Test button only, never by the automatic run
+    apiVersion: (env.META_API_VERSION || 'v26.0').trim(),
+    syncIntervalMin: Math.max(5, Number(env.META_CAPI_INTERVAL_MIN) || 30),
+  },
   // Confirm Queue / Dispatch Desk. Proof video is built into the data model but off until switched on (FLOW_VIDEO_ENABLED=1).
   flow: { videoEnabled: env.FLOW_VIDEO_ENABLED === '1' },
   // Public address of the hub's backend, which now serves Order Analytics too (used for the Shopify redirect URL). Render sets RENDER_EXTERNAL_URL by itself.

@@ -104,6 +104,7 @@ function start() {
   // Wholesale orders do not come from Shopify: no Shopify pull there. Tracking (Shipway / Shiprocket) and the desk timers run as everywhere else.
   if (!WHOLESALE) require('./src/services/shopifySync').start();
   require('./src/services/shipwaySync').start();
+  if (!WHOLESALE) require('./src/services/metaCapiSync').start(); // delivered orders -> Meta (off unless META_CAPI_ENABLED=1)
   require('./src/services/deskService').start();
   require('./src/services/caseService').start();
 }

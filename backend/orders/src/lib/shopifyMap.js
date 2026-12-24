@@ -1,6 +1,6 @@
 // Turns one Shopify GraphQL order node into the flat document we store. Pure: no network, no database.
 const OK = require('./orderKey');
-const ATTRS_V = 3; // bump when the mapped fields change (2: fulfillment tracking numbers added, 3: partial-payment replacement orders "#1300-C"): the next Shopify sync then reloads every order once
+const ATTRS_V = 4; // bump when the mapped fields change (2: fulfillment tracking numbers added, 3: partial-payment replacement orders "#1300-C", 4: Meta click id): the next Shopify sync then reloads every order once
 const money = (set) => {
   const v = set && set.shopMoney && set.shopMoney.amount;
   return v === undefined || v === null || v === '' ? null : Number(v);
@@ -72,6 +72,10 @@ function normalizeMarketing(list) {
     device, inApp,
     extra,
   };
+  if (land.params.fbclid) { // Meta's click id, used to match delivered orders back to the ad click (case matters: read it from the raw address)
+    const m = clean(a.landing_page_url).match(/[?&]fbclid=([^&#]+)/i);
+    out.fbclid = m ? m[1] : land.params.fbclid;
+  }
   out.hasUtm = !!(out.utmSource || out.utmMedium || out.utmCampaign || out.utmContent);
   return out;
 }

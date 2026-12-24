@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, useApi } from '../api.js';
+import { getBrand } from '../brand.js';
 import { Loading } from '../components.jsx';
 import { DeskSettingsCard, TeamCard } from './TeamAdmin.jsx';
 
@@ -133,6 +134,54 @@ function ShopifyCard() {
                 {result.sample && <> Newest order {result.sample.name}: {result.sample.items} items, customer name {result.sample.hasCustomerName ? 'yes' : 'no'}, email {result.sample.hasEmail ? 'yes' : 'no'}, address {result.sample.hasAddress ? 'yes' : 'no'}.</>}
                 {!result.allOrdersScope && <> Without the read_all_orders permission, Shopify only returns orders from the last 60 days.</>}
                 {result.problems.length > 0 && <ul className="log">{result.problems.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+              </div>
+            )}
+          </>
+        )}
+        {msg && <div className={`banner ${msg.ok ? '' : 'err'}`}>{msg.text}</div>}
+      </Loading>
+    </div>
+  );
+}
+
+const SKIP_TEXT = { no_shopify_order: 'not found in Shopify', test_order: 'test order', no_delivery_time: 'courier gave no delivery time', too_old: 'delivered more than 7 days ago', no_phone_or_email: 'no phone or email' };
+
+function MetaCard() {
+  const { data, error, loading, reload } = useApi('/meta/status');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [code, setCode] = useState('');
+  const act = async (name, fn) => {
+    setBusy(name); setMsg(null);
+    try { setMsg(await fn()); reload(); } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(''); }
+  };
+  const test = () => act('test', async () => { const r = await api.post('/meta/test', { code }); return { ok: true, text: `Meta received ${r.received} of ${r.tried} test events. Check Events Manager, Test events.` }; });
+  const send = () => {
+    if (!window.confirm(`Send ${data.waiting} delivered order(s) to Meta now? This cannot be undone.`)) return;
+    act('send', async () => { const r = await api.post('/meta/send'); return { ok: !r.failed, text: `Sent ${r.sent}${r.failed ? `, ${r.failed} refused (${r.error})` : ''}.` }; });
+  };
+  const skipped = data ? Object.entries(data.skipped) : [];
+  return (
+    <div className="card">
+      <h2>Meta Conversions API (delivered orders)</h2>
+      <Loading error={error} loading={loading}>
+        {data && !data.configured && (
+          <div className="banner err"><b>Not connected yet.</b> On the server, add <code>META_PIXEL_ID</code> and <code>META_CAPI_ACCESS_TOKEN</code>, then redeploy.</div>
+        )}
+        {data && (
+          <>
+            <p className="muted">
+              Event <code>{data.eventName}</code> · automatic sending is <b>{data.enabled ? `on, every ${data.intervalMin} min` : 'off'}</b> · {data.totalSent} sent so far · {data.waiting} waiting
+              {data.waiting > 0 && <> ({data.match.ph || 0} with phone, {data.match.em || 0} with email, {data.match.fbc || 0} with an ad click id)</>}
+              {data.last && <> · last run {when(data.last.at)}</>}
+            </p>
+            {skipped.length > 0 && <p className="muted">Not sendable: {skipped.map(([k, n]) => `${n} ${SKIP_TEXT[k] || k}`).join(', ')}.</p>}
+            {data.last && !data.last.ok && <div className="banner err">Last run had a problem: {data.last.error}</div>}
+            {data.configured && (
+              <div className="filters">
+                <input type="text" value={code} placeholder="Test code, e.g. TEST12345" onChange={(e) => setCode(e.target.value)} />
+                <button className="btn ghost" disabled={!!busy} onClick={test}>{busy === 'test' ? 'Testing…' : 'Send test events'}</button>
+                <button className="btn" disabled={!!busy || !data.waiting} onClick={send}>{busy === 'send' ? 'Sending…' : 'Send now'}</button>
               </div>
             )}
           </>
@@ -373,6 +422,7 @@ export default function Settings() {
           <ShopifyCard />
           <ShipwayCard />
           <ShiprocketCard />
+          {getBrand().id !== 'wholesale' && <MetaCard />}
           <SyncCard key={v} />
         </div>
         <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
