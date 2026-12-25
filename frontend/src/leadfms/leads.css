@@ -476,3 +476,9 @@
 .leadfms-scope .ld-mini { border-collapse: collapse; font-size: 13px; width: 160px; }
 .leadfms-scope .ld-mini th, .leadfms-scope .ld-mini td { border: 1px solid var(--line-strong); padding: 3px 10px; text-align: left; }
 .leadfms-scope .ld-mini th { background: var(--panel); }
+
+/* delete selected leads */
+.leadfms-scope .ld-btn-danger, .leadfms-scope .ld-btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; color: #fff; }
+.leadfms-scope .ld-btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+.leadfms-scope .ld-del { max-width: 440px; }
+.leadfms-scope .ld-del h3 { margin: 0 0 6px; font-family: var(--display); }

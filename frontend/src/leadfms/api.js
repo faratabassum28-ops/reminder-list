@@ -28,6 +28,7 @@ export const api = {
   ldLeads: () => request("/leads"),
   ldAddLead: (data) => request("/leads", { method: "POST", body: JSON.stringify(data) }),
   ldBulkAssign: (ids, assignedTo) => request("/leads/bulk-assign", { method: "POST", body: JSON.stringify({ ids, assignedTo }) }),
+  ldBulkDelete: (ids) => request("/leads/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) }),
   ldPatchLead: (id, data) => request(`/leads/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   ldSaveFollowUp: (id, n, data) => request(`/leads/${id}/fu/${n}`, { method: "PATCH", body: JSON.stringify(data) }),
   ldSync: () => request("/sync", { method: "POST" }),

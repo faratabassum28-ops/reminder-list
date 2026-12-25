@@ -1,7 +1,8 @@
 import cron from "node-cron";
 import { Team } from "../team.js";
 import { isTmrWorkshop } from "./aisensy.js";
-import { Lead, LeadActivity, LeadConfig, LeadImportLog, LeadSnapshot } from "../models/Lead.js";
+import { LeadDeleted, Lead, LeadActivity, LeadConfig, LeadImportLog, LeadSnapshot } from "../models/Lead.js";
+import { isDeletedRow } from "./deleted.js";
 
 // A caller is matched to leads by their caller name ("Assigned To" in the sheet); falls back to the account name.
 export const leadCallerName = (user) => ((user && (user.leadName || user.name)) || "").trim();
@@ -537,6 +538,8 @@ export async function syncIntake(by = null) {
     // oldest row first, so a person who registered twice in one batch gets their registrations in the right order
     const data = rows.slice(hi + 1).map((r) => ({ r, phone: cell(r, ix.phone).replace(/\D/g, ""), rowTs: pdate(cell(r, ix.ts)) })).filter((x) => x.phone).sort((a, b) => (+a.rowTs || 0) - (+b.rowTs || 0));
     await backfillEmailKeys();
+    const deleted = new Map(); // phone (last 10 digits) -> leads an admin deleted
+    for (const m of await LeadDeleted.find().select("phone10 ts all at").lean()) deleted.set(m.phone10, [...(deleted.get(m.phone10) || []), m]);
     // one query for every existing lead instead of one per row — matched by phone AND by email.
     // One person can have SEVERAL leads (one per registration), so these maps hold lists.
     const tens = [...new Set(data.map((x) => x.phone.slice(-10)))];
@@ -565,6 +568,7 @@ export async function syncIntake(by = null) {
     const regTs = (l) => +(l.sheetSeenTs || l.ts || 0);
     for (const { r, phone, rowTs } of data) {
      try { // one bad row must never stop the other leads from arriving
+      if (isDeletedRow(deleted.get(phone.slice(-10)), rowTs)) continue;
       const f = { name: cell(r, ix.name), email: cell(r, ix.email), utwDate: cell(r, ix.utw), level: cell(r, ix.lvl), profession: cell(r, ix.pro), city: cell(r, ix.city), workshop: canonWs(cell(r, ix.ws)), waLink: cell(r, ix.link) };
       const sentCell = cell(r, ix.sent); // "Sent …": a message (e.g. from Pabbly) already went out for this row — never send it again
       const sheetAsg = cell(r, ix.asg), ten = phone.slice(-10), mail = normEmail(f.email);

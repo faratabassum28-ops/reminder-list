@@ -94,6 +94,14 @@ LeadSchema.pre("save", function () {
 
 export const Lead = db().model("Lead", LeadSchema, "leads");
 
+// Leads an admin deleted (wrong entry, test, duplicate). The Google Sheet still has their rows, so the import reads this and
+// does not bring them back. all = no other registration of this number was left: every row up to `at` is ignored.
+export const LeadDeleted = db().model(
+  "Deleted",
+  new Schema({ phone10: { type: String, index: true }, ts: Date, all: Boolean, at: Date, by: String, name: String }),
+  "deleted"
+);
+
 // One row per Razorpay payment (payment.captured and payment_link.paid for the same payment merge into one row).
 export const LeadPayment = db().model(
   "Payment",

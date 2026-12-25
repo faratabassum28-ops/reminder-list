@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import User from "../../models/User.js";
 import { Team } from "../team.js";
 import { cleanFmsRole } from "../../utils/access.js";
-import { Lead, LeadActivity, LeadSnapshot, getLeadsVersion } from "../models/Lead.js";
+import { LeadDeleted, Lead, LeadActivity, LeadSnapshot, getLeadsVersion } from "../models/Lead.js";
 import { memo } from "../../utils/cache.js";
 import { clearAuthCache } from "../../middleware/auth.js";
 import * as S from "../utils/leadService.js";
@@ -136,6 +136,26 @@ router.post("/leads", adminOnly, wrap(async (req, res) => {
   const lead = await Lead.create({ key, phone, name: b.name.trim(), email: b.email, city: b.city, profession: b.profession, level: b.level, workshop: S.cleanWorkshop(b.workshop), ts, assignedTo: owner, assignedBy: owner ? (b.assignedTo ? "manual" : "auto") : undefined, assignedAt: owner ? ts : undefined, locked: !!b.assignedTo, source: "manual", fus: S.planNew(ts, c), trail: story });
   await A.save();
   res.json(S.plain(lead));
+}));
+
+// Delete the selected leads (admin): wrong entries, test entries, duplicates. Their follow-ups and call history go with them.
+// Their sheet rows are left as they are; LeadDeleted stops the import from bringing them back.
+router.post("/leads/bulk-delete", adminOnly, wrap(async (req, res) => {
+  const ids = [...new Set((req.body?.ids || []).map(String))].filter((i) => mongoose.isValidObjectId(i));
+  if (!ids.length) throw fail("Select at least one lead");
+  if (ids.length > 2000) throw fail("Select at most 2000 leads at a time");
+  const doomed = await Lead.find({ _id: { $in: ids } }).select("phone10 name key ts sheetSeenTs").lean();
+  if (!doomed.length) throw fail("Those leads no longer exist");
+  const found = doomed.map((l) => l._id);
+  const kept = new Set((await Lead.find({ _id: { $nin: found }, phone10: { $in: doomed.map((l) => l.phone10) } }).select("phone10").lean()).map((l) => l.phone10));
+  const at = new Date(), by = req.user.name;
+  // remembered BEFORE deleting, so an import running right now or right after cannot re-create them
+  await LeadDeleted.insertMany(doomed.filter((l) => l.phone10).flatMap((l) =>
+    [...new Set([l.sheetSeenTs, l.ts].filter(Boolean).map(Number))].concat(l.sheetSeenTs || l.ts ? [] : [0])
+      .map((t) => ({ phone10: l.phone10, ts: t ? new Date(t) : undefined, all: !kept.has(l.phone10), at, by, name: l.name }))));
+  await Lead.deleteMany({ _id: { $in: found } });
+  await LeadActivity.deleteMany({ key: { $in: doomed.map((l) => l.key).filter(Boolean) } }); // their call history (and report counts) go too
+  res.json({ ok: 1, count: doomed.length });
 }));
 
 router.post("/leads/bulk-assign", adminOnly, wrap(async (req, res) => {
