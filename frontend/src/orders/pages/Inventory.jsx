@@ -7,6 +7,7 @@ import { fmtWhen, isAdmin, useAutoRefresh } from '../flowUi.js';
 import { int } from '../format.js';
 import { can, useStaff } from '../staff.jsx';
 import { scoped } from '../brand.js';
+import StockCount from './StockCount.jsx';
 import { Empty, OrderDrawer, useDebounced, usePager } from './desk/shared.jsx';
 import { CourierPage, RtoCheckSheet, RTO_RESULT_TONE, Stat } from './courier/courierUi.jsx';
 
@@ -34,7 +35,7 @@ const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/
 const KEY = 'inventoryFilters';
 const saved = () => { try { return JSON.parse(localStorage.getItem(scoped(KEY))) || {}; } catch { return {}; } };
 const PAGE = 50;
-const TABS = [['overview', 'Overview'], ['products', 'Products'], ['returns', 'Returns (RTO)'], ['orders', 'Orders'], ['awb', 'AWB check']];
+const TABS = [['stock', 'Warehouse & Office'], ['overview', 'Overview'], ['products', 'Products'], ['returns', 'Returns (RTO)'], ['orders', 'Orders'], ['awb', 'AWB check']];
 const pct = (v) => (v == null ? '—' : `${v}%`);
 const shortDay = (ymd) => new Date(`${ymd}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const HEALTH = { ok: ['In stock', 'good'], low: ['Running low', 'warn'], out: ['Out of stock', 'bad'], oversold: ['More sent than the count', 'bad'] };
@@ -76,7 +77,7 @@ export default function InventoryPage() {
   const [win, setWin] = useState(PRESETS.some(([k]) => k === s0.win) || s0.win === 'custom' ? s0.win : 'all_time');
   const [from, setFrom] = useState(s0.from || ''); const [to, setTo] = useState(s0.to || '');
   const [by, setBy] = useState(s0.by === 'variant' ? 'variant' : 'product');
-  const [tab, setTab] = useState(TABS.some(([k]) => k === s0.tab) ? s0.tab : 'overview');
+  const [tab, setTab] = useState(TABS.some(([k]) => k === s0.tab) ? s0.tab : 'stock');
   const [pq, setPq] = useState(''); const [hf, setHf] = useState('all'); // product search + stock-health filter
   useEffect(() => { try { localStorage.setItem(scoped(KEY), JSON.stringify({ win, from, to, by, tab })); } catch { /* fine */ } }, [win, from, to, by, tab]);
   const custom = win === 'custom'; const ready = !custom || (from && to && from <= to);
@@ -132,7 +133,7 @@ export default function InventoryPage() {
       title="Inventory"
       sub="Every product from its opening count: on the way, delivered, coming back, and the condition of returns. Only orders with an AWB count as having left."
     >
-      <div className="inv-filterbar">
+      {tab !== 'stock' && <div className="inv-filterbar">
         <div className="tp-presets" role="tablist" aria-label="Time period (by order date)">
           {PRESETS.map(([k, l]) => <button key={k} role="tab" aria-selected={win === k} className={win === k ? 'on' : ''} onClick={() => setWin(k)}>{l}</button>)}
         </div>
@@ -144,7 +145,7 @@ export default function InventoryPage() {
           <button role="tab" aria-selected={by === 'product'} className={by === 'product' ? 'on' : ''} onClick={() => { setBy('product'); setProd(null); }}>By product</button>
           <button role="tab" aria-selected={by === 'variant'} className={by === 'variant' ? 'on' : ''} onClick={() => { setBy('variant'); setProd(null); }} title="Split a product by its variants (size, language ...)">By variant</button>
         </div>
-      </div>
+      </div>}
       {!ready && <div className="banner inv-pad">Pick both a “From” and a “To” date.</div>}
 
       <nav className="inv-tabs" role="tablist" aria-label="Inventory sections">
@@ -154,6 +155,8 @@ export default function InventoryPage() {
           </button>))}
         {prod && <button className="inv-prodpill" onClick={() => setProd(null)} title="Clear the product filter">Product: {productName ? productName.name : '…'} ✕</button>}
       </nav>
+
+      {tab === 'stock' && <StockCount admin={admin} canMove={can(user, 'packing')} show={show} />}
 
       {/* ───────── OVERVIEW ───────── */}
       {tab === 'overview' && (

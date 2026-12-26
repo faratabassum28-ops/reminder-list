@@ -61,6 +61,11 @@ router.get('/inventory/orders', need('confirmation', 'packing'), wrap(async (req
 router.get('/inventory/awb', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().lookup(req.query.q, req.query))));
 router.put('/inventory/config', adminOnly, wrap(async (req, res) => res.json(await inventory().saveConfig(req.body || {}))));
 router.post('/inventory/:orderId/check', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await inventory().check(who(req), orderIdOf(req), { result: req.body && req.body.result, note: req.body && req.body.note }))));
+// Warehouse + office stock: opening count, automatic deduction of dispatched orders, low-stock list
+const stock = () => require('../services/stockCountService');
+router.get('/stock', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await stock().report())));
+router.post('/stock/start', adminOnly, wrap(async (req, res) => res.json(await stock().start(who(req), req.body || {}))));
+router.post('/stock/move', need('packing'), wrap(async (req, res) => res.json(await stock().move(who(req), req.body || {}))));
 router.get('/rto', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().rtoList(req.query))));
 router.post('/rto/:orderId/received', need('confirmation', 'packing'), wrap(async (req, res) => res.json(await cases().rtoMark(who(req), orderIdOf(req), { received: !(req.body && req.body.received === false), note: req.body && req.body.note, result: req.body && req.body.result }))));
 router.get('/weight', need('packing'), wrap(async (req, res) => res.json(await cases().weightBoard(req.query))));
