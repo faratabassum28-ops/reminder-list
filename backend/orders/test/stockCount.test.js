@@ -35,10 +35,34 @@ test('fulfilled after the start comes off; before the start does not', () => {
   assert.deepEqual([waiting.office, waiting.today, waiting.waiting], [6, 1, 1]);
 });
 
+test('AWB created is deducted and red; green once in transit; back when the AWB is cancelled', () => {
+  const awb = order(1, { shipLive: true, shippedAt: later, awbAt: later });
+  const c = S.newCount({ opening: opening() }, 'A', START);
+  const at = (o, courier, hours = 1) => S.summarise(c, [o], { courier: new Map(courier ? [[1, courier]] : []), now: new Date(later.getTime() + hours * 3600000) });
+  const row = (r) => r.rows.find((x) => x.key === 'aries');
+  assert.deepEqual([row(at(awb)).office, row(at(awb)).red, row(at(awb)).green], [5, 1, 0]);
+  assert.deepEqual([row(at(awb, 'transit')).red, row(at(awb, 'transit')).green], [0, 1]);
+  assert.equal(at(awb, undefined, 47).stuck, 0);
+  assert.equal(at(awb, undefined, 49).stuck, 1);
+  assert.equal(row(at(order(1, { shipLive: false, shippedAt: later }))).office, 6);
+  assert.equal(row(at(awb, 'cancelled')).office, 6);
+});
+
+test('free items: no stock shown until counted, then deducted from that moment', () => {
+  const c = S.newCount({ opening: opening() }, 'A', START);
+  const sold = order(1, { shipLive: true, shippedAt: later, items: [{ title: 'Raw Selenite Charging Plate – Natural', quantity: 1 }] });
+  const row = () => S.summarise(c, [sold], { now: later }).rows.find((x) => x.key === 'selenite_plate');
+  assert.deepEqual([row().counted, row().total, row().dispatched], [false, null, 1]);
+  Object.assign(c.opening, S.newOpening({ opening: { selenite_plate: { warehouse: 10, office: 5 } } }, c, new Date('2026-12-28T12:00:00Z')));
+  assert.deepEqual([row().total, row().dispatched], [15, 0]);
+  assert.equal(S.matchItem('5 Mukhi Rudraksha Bracelet'), null);
+  assert.equal(S.matchItem('5 Mukhi Rudraksha Pendant - Certified'), 'rudraksha_pendant');
+});
+
 test('cancelled: restocked only if it never left', () => {
   const never = run([order(1, { cancelledAt: later, shipLive: false })]);
   assert.deepEqual([never.office, never.expected], [6, 0]);
-  const gone = run([order(2, { cancelledAt: later, shipLive: true, shippedAt: later, items: [{ title: 'Aries Zodiac Bracelet', quantity: 0, orderedQuantity: 1 }] })]);
+  const gone = run([order(2, { cancelledAt: later, shipLive: true, shippedAt: later, tags: ['In Transit'], items: [{ title: 'Aries Zodiac Bracelet', quantity: 0, orderedQuantity: 1 }] })]);
   assert.deepEqual([gone.office, gone.expected], [5, 1]);
 });
 

@@ -97,9 +97,12 @@ function normalizeTracking(fulfillments) {
 // When the order was first fulfilled, and whether a fulfilment is still in force (not cancelled).
 function normalizeShipping(list) {
   const all = (list || []).filter((f) => f && f.createdAt);
+  const live = all.filter((f) => !['CANCELLED', 'ERROR', 'FAILURE'].includes(f.status));
   return {
     shippedAt: all.length ? new Date(Math.min(...all.map((f) => Date.parse(f.createdAt)))) : null,
-    shipLive: all.some((f) => !['CANCELLED', 'ERROR', 'FAILURE'].includes(f.status)),
+    awbAt: live.length ? new Date(Math.max(...live.map((f) => Date.parse(f.createdAt)))) : null, // the AWB in force now
+    shipLive: live.length > 0,
+    shipMoved: live.some((f) => ['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'ATTEMPTED_DELIVERY', 'DELIVERED'].includes(f.displayStatus)),
   };
 }
 

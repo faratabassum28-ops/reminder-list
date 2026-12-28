@@ -105,6 +105,7 @@ function start() {
   if (!WHOLESALE) require('./src/services/shopifySync').start();
   require('./src/services/shipwaySync').start();
   if (!WHOLESALE) require('./src/services/metaCapiSync').start(); // delivered orders -> Meta (off unless META_CAPI_ENABLED=1)
+  if (!WHOLESALE) require('./src/services/stockCountService').start(); // daily alert for parcels stuck before pickup
   require('./src/services/deskService').start();
   require('./src/services/caseService').start();
 }

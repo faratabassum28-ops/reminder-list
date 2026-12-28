@@ -54,7 +54,7 @@ const ShopifyOrder = conn.model('ShopifyOrder', (() => { const sc = new Schema({
   address: { name: String, line1: String, line2: String, city: String, state: String, zip: String, country: String, phone: String },
   items: [{ _id: false, title: String, variantTitle: String, sku: String, quantity: Number, orderedQuantity: Number, price: Number }],
   itemsSummary: String,
-  shippedAt: Date, shipLive: Boolean, // first fulfilment in Shopify, and whether one is still in force (inventory)
+  shippedAt: Date, awbAt: Date, shipLive: Boolean, shipMoved: Boolean, // first fulfilment in Shopify, and whether one is still in force (inventory)
   tracking: [{ _id: false, number: String, company: String, url: String }], // AWB(s) Shopify holds for the order (fulfillment tracking info)
   marketing: {
     utmSource: String, utmMedium: String, utmCampaign: String, utmTerm: String, utmContent: String, sourceGroup: String,

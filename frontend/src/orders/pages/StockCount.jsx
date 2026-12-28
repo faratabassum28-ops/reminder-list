@@ -6,11 +6,15 @@ import { int } from '../format.js';
 
 const TYPES = [
   ['transfer', 'Moved from warehouse to office'],
-  ['received_warehouse', 'New stock received at warehouse'],
-  ['received_office', 'New stock received at office'],
+  ['transfer_back', 'Moved from office to warehouse'],
   ['correct_warehouse', 'Correct the warehouse count (+ or −)'],
   ['correct_office', 'Correct the office count (+ or −)'],
 ];
+const NEW_TYPES = [
+  ['received_warehouse', 'New stock received at warehouse'],
+  ['received_office', 'New stock received at office'],
+];
+const ALL_TYPES = [...NEW_TYPES, ...TYPES];
 
 function downloadLow(rows, lowBelow) {
   const csv = [['Item', 'Warehouse', 'Office', 'Total', `Short of ${lowBelow}`], ...rows.map((r) => [r.name, r.warehouse, r.office, r.total, lowBelow - r.total])].map((r) => r.join(',')).join('\n');
@@ -43,27 +47,67 @@ function Opening({ items, admin, onStart }) {
   );
 }
 
-function MoveForm({ items, onSave }) {
-  const [f, setF] = useState({ type: 'transfer', key: items[0].key, qty: '', note: '' });
+// One form for several items: type a quantity against each item that moved.
+function StockForm({ title, types, items, onSave, onClose }) {
+  const [type, setType] = useState(types[0][0]);
+  const [qty, setQty] = useState({});
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const save = async () => { setBusy(true); try { if (await onSave(f)) setF({ ...f, qty: '', note: '' }); } finally { setBusy(false); } };
+  const lines = Object.entries(qty).filter(([, q]) => q !== '' && Number(q) !== 0).map(([key, q]) => ({ key, qty: q }));
+  const save = async () => { setBusy(true); try { if (await onSave({ type, note, lines })) onClose(); } finally { setBusy(false); } };
+  return (
+    <>
+      <div className="drawer-bg" onClick={onClose} />
+      <aside className="drawer" role="dialog" aria-label={title}>
+        <div className="inv-head"><h2>{title}</h2><button className="btn ghost" onClick={onClose}>Close</button></div>
+        {types.length > 0 && <div className="filters"><select value={type} onChange={(e) => setType(e.target.value)} aria-label="What happened">{types.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>}
+        <table className="sd-table"><thead><tr><th>Item</th><th className="num">Quantity</th></tr></thead>
+          <tbody>{items.map((i) => <tr key={i.key}><td><b>{i.name}</b></td><td className="num"><input className="inv-num" type="number" value={qty[i.key] ?? ''} onChange={(e) => setQty({ ...qty, [i.key]: e.target.value })} aria-label={`${i.name} quantity`} /></td></tr>)}</tbody></table>
+        <div className="filters"><input type="text" placeholder={type.startsWith('correct') ? 'Reason (required)' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" /></div>
+        <button className="btn big good" disabled={busy || !lines.length} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </aside>
+    </>
+  );
+}
+
+// Free items need their own physical count once; deductions start from that moment.
+function FreeOpening({ rows, onSave }) {
+  const [v, setV] = useState({});
+  const set = (key, place, value) => setV((s) => ({ ...s, [key]: { warehouse: '', office: '', ...s[key], [place]: value } }));
+  const ready = Object.fromEntries(Object.entries(v).filter(([, o]) => o.warehouse !== '' && o.office !== ''));
+  return (
+    <div>
+      <p>Count these now to start tracking their stock.</p>
+      {rows.map((r) => <div className="filters" key={r.key}><b>{r.name}</b>
+        {['warehouse', 'office'].map((p) => <input key={p} className="inv-num" type="number" min="0" placeholder={p} value={v[r.key]?.[p] ?? ''} onChange={(e) => set(r.key, p, e.target.value)} aria-label={`${r.name} ${p}`} />)}</div>)}
+      <button className="btn good" disabled={!Object.keys(ready).length} onClick={() => onSave(ready)}>Save opening stock</button>
+    </div>
+  );
+}
+
+const Dot = ({ row }) => (row.red > 0 ? <span title={`${row.red} not in transit`}>🔴 </span> : row.green > 0 ? <span title="All in transit">🟢 </span> : null);
+const num = (v) => (v === null || v === undefined ? '—' : int(v));
+
+function StockTable({ title, rows }) {
   return (
     <section className="card inv-card">
-      <div className="inv-head"><h2>Record a stock movement</h2></div>
-      <div className="filters">
-        <select value={f.type} onChange={set('type')} aria-label="What happened">{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <select value={f.key} onChange={set('key')} aria-label="Item">{items.map((i) => <option key={i.key} value={i.key}>{i.name}</option>)}</select>
-        <input className="inv-num" type="number" placeholder="Qty" value={f.qty} onChange={set('qty')} aria-label="Quantity" />
-        <input type="text" placeholder={f.type.startsWith('correct') ? 'Reason (required)' : 'Note (optional)'} value={f.note} onChange={set('note')} aria-label="Note" />
-        <button className="btn good" disabled={busy || !f.qty} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
-      </div>
+      <div className="inv-head"><h2>{title}</h2><span className="muted">🔴 AWB created, not in transit · 🟢 in transit</span></div>
+      <div className="tablewrap"><table className="sd-table">
+        <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Office</th><th className="num">Total</th><th className="num">Today's orders</th><th className="num">Waiting to ship</th><th className="num">Left after shipping</th><th className="num">Sent</th><th className="num">🔴</th><th className="num">🟢</th><th className="num">Expected RTO</th><th className="num">RTO received</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.key}><td><Dot row={r} /><b>{r.name}</b>{r.low && <span className="cs-tag bad">Reorder</span>}</td>
+            <td className="num">{num(r.warehouse)}</td>
+            <td className="num">{num(r.office)}{r.office < 0 && <div className="inv-bad">Record the transfer from warehouse</div>}</td>
+            <td className="num"><b>{num(r.total)}</b></td><td className="num">{int(r.today)}</td><td className="num">{int(r.waiting)}</td><td className="num">{num(r.left)}</td>
+            <td className="num">{int(r.dispatched)}</td><td className="num">{int(r.red)}</td><td className="num">{int(r.green)}</td><td className="num">{int(r.expected)}</td><td className="num">{int(r.returned)}</td></tr>))}</tbody>
+      </table></div>
     </section>
   );
 }
 
 export default function StockCount({ admin, canMove, show }) {
   const rep = useApi('/desk/stock');
+  const [form, setForm] = useState(null); // 'new' | 'update'
   useAutoRefresh(() => rep.reload(), 60);
   const d = rep.data;
   const post = async (path, body, done) => {
@@ -75,6 +119,13 @@ export default function StockCount({ admin, canMove, show }) {
       {d && !d.started && <Opening items={d.items} admin={admin} onStart={(opening) => post('/desk/stock/start', { opening }, 'Stock count started.')} />}
       {d && d.started && (
         <>
+          {(canMove || admin) && (
+            <div className="filters" style={{ justifyContent: 'flex-end', margin: '10px 28px' }}>
+              <button className="btn ghost" onClick={() => setForm('new')}>+ New Inventory</button>
+              <button className="btn good" onClick={() => setForm('update')}>+ Inventory Update</button>
+            </div>)}
+          {form && <StockForm title={form === 'new' ? 'New Inventory Form' : 'Inventory Update Form'} types={form === 'new' ? NEW_TYPES : TYPES}
+            items={d.items.filter((i) => d.rows.find((r) => r.key === i.key)?.counted)} onClose={() => setForm(null)} onSave={(body) => post('/desk/stock/move', body, 'Saved.')} />}
           <p className="muted">From Shopify · counting since {fmtWhen(d.startedAt)} · {int(d.todayOrders)} orders received today · {int(d.dispatchedOrders)} orders sent since the count started{d.unsure > 0 ? ` · ${int(d.unsure)} older orders are tagged as sent but have no fulfilment, check these by hand` : ''}</p>
           {!d.ready && <p className="inv-bad">Still reading recent orders from Shopify. Refresh in a few minutes before using these numbers.</p>}
 
@@ -88,19 +139,20 @@ export default function StockCount({ admin, canMove, show }) {
               </table></div>)}
           </section>
 
-          <section className="card inv-card">
-            <div className="inv-head"><h2>Stock now</h2></div>
-            <div className="tablewrap"><table className="sd-table">
-              <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Office</th><th className="num">Total</th><th className="num">Today's orders</th><th className="num">Waiting to ship</th><th className="num">Left after shipping</th><th className="num">Sent</th><th className="num">Expected RTO</th><th className="num">RTO received</th></tr></thead>
-              <tbody>{d.rows.map((r) => (
-                <tr key={r.key}><td><b>{r.name}</b>{r.low && <span className="cs-tag bad">Reorder</span>}</td>
-                  <td className="num">{int(r.warehouse)}</td>
-                  <td className="num">{int(r.office)}{r.office < 0 && <div className="inv-bad">Record the transfer from warehouse</div>}</td>
-                  <td className="num"><b>{int(r.total)}</b></td><td className="num">{int(r.today)}</td><td className="num">{int(r.waiting)}</td><td className="num">{int(r.free)}</td>
-                  <td className="num">{int(r.dispatched)}</td><td className="num">{int(r.expected)}</td><td className="num">{int(r.returned)}</td></tr>))}</tbody>
-            </table></div>
-            {d.notTracked.length > 0 && <p className="muted">Sent but not in this list: {d.notTracked.slice(0, 5).map((x) => `${x.title} (${x.qty})`).join(', ')}</p>}
-          </section>
+          <StockTable title="Stock now" rows={d.rows.filter((r) => !r.free)} />
+          {d.notTracked.length > 0 && <p className="muted">Sent but not in these lists: {d.notTracked.slice(0, 5).map((x) => `${x.title} (${x.qty})`).join(', ')}</p>}
+          <StockTable title="Free items" rows={d.rows.filter((r) => r.free)} />
+          {(canMove || admin) && d.rows.some((r) => r.free && !r.counted) && (
+            <section className="card inv-card"><FreeOpening rows={d.rows.filter((r) => r.free && !r.counted)} onSave={(opening) => post('/desk/stock/opening', { opening }, 'Opening stock saved.')} /></section>)}
+
+          {d.notInTransit.length > 0 && (
+            <section className="card inv-card">
+              <div className="inv-head"><h2>🔴 Not in transit</h2><span className="muted">{d.notInTransit.length} orders · {d.stuck} over {d.stuckHours} hours{d.alertsOn ? ' · daily Slack alert is on' : ' · daily Slack alert is not set up'}</span></div>
+              <div className="tablewrap"><table className="sd-table">
+                <thead><tr><th>Order</th><th>Items</th><th className="num">Hours</th><th>Why</th></tr></thead>
+                <tbody>{d.notInTransit.slice(0, 200).map((n) => <tr key={n.name}><td>🔴 <b>{n.name}</b></td><td>{n.items}</td><td className="num">{n.stuck ? <span className="inv-bad">{int(n.hours)} (over {d.stuckHours}h)</span> : int(n.hours)}</td><td>{n.why}</td></tr>)}</tbody>
+              </table></div>
+            </section>)}
 
           {d.expectedOrders.length > 0 && (
             <section className="card inv-card">
@@ -120,14 +172,12 @@ export default function StockCount({ admin, canMove, show }) {
               </table></div>
             </section>)}
 
-          {(canMove || admin) && <MoveForm items={d.items} onSave={(body) => post('/desk/stock/move', body, 'Saved.')} />}
-
           {d.moves.length > 0 && (
             <section className="card inv-card">
               <div className="inv-head"><h2>Recent movements</h2></div>
               <div className="tablewrap"><table className="sd-table">
                 <thead><tr><th>When</th><th>Who</th><th>What</th><th>Item</th><th className="num">Qty</th><th>Note</th></tr></thead>
-                <tbody>{d.moves.map((m, i) => <tr key={i}><td>{fmtWhen(m.at)}</td><td>{m.by}</td><td>{(TYPES.find((t) => t[0] === m.type) || [])[1]}</td><td>{(d.items.find((x) => x.key === m.key) || {}).name}</td><td className="num">{int(m.qty)}</td><td>{m.note}</td></tr>)}</tbody>
+                <tbody>{d.moves.map((m, i) => <tr key={i}><td>{fmtWhen(m.at)}</td><td>{m.by}</td><td>{(ALL_TYPES.find((t) => t[0] === m.type) || [])[1]}</td><td>{(d.items.find((x) => x.key === m.key) || {}).name}</td><td className="num">{int(m.qty)}</td><td>{m.note}</td></tr>)}</tbody>
               </table></div>
             </section>)}
         </>)}
