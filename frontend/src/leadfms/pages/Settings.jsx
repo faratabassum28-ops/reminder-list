@@ -536,7 +536,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
       </div>
       <div className="ld-subhead">Day 2 call connected → Day 3 is live <span className="ld-small">(template ut_utw_day3_live_ft)</span></div>
       <p className="ld-small" style={{ marginTop: 0 }}>
-        When a caller saves a <b>Day 2 attendee call</b> as <b>Connected</b>, the lead gets “Day 3 has started — join now”. Once per lead.
+        When a caller saves a <b>Day 2 attendee call</b> as <b>Connected</b>, the lead gets the Day 3 reminder (before the start time) or “Day 3 has started — join now” (inside the live window). Once per lead per Day 3 date.
         The template says Day 3 <b>has started</b>, so it only goes out <b>on the Day 3 date, inside the live window below</b> — otherwise it is skipped and the reason is logged.
       </p>
       {!!d2Problems.length && <div className="ld-callout bad">⚠ Day 3 message not ready (as last saved):<ul style={{ margin: "6px 0 0 18px" }}>{d2Problems.map((p) => <li key={p}>{p}</li>)}</ul></div>}

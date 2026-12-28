@@ -237,7 +237,7 @@ router.patch("/leads/:id/fu/:n", wrap(async (req, res) => {
   // Day 1 attendee call saved as Connected -> WhatsApp the "Day 2 invitation + replay" message (once per lead, Day 2 only — see waService)
   const sendDay1 = set === "d1Fus" && b.status === "Connected" && W.d1Cfg({ aisensy: ai }).enabled && !l.waD1At;
   // Day 2 attendee call saved as Connected -> WhatsApp the "Day 3 is live" message (once per lead, Day 3 live window only — see waService)
-  const sendDay2 = set === "d2Fus" && b.status === "Connected" && W.d2Cfg({ aisensy: ai }).enabled && !l.waD2At;
+  const sendDay2 = set === "d2Fus" && b.status === "Connected" && W.d2Cfg({ aisensy: ai }).enabled && !W.day2Sent(l, W.d2Cfg({ aisensy: ai }));
   res.json(S.plain(l));
   if (detailsChanged) S.pushSoon(); // write to the Google Sheet in the background — never slows the caller down
   if (sendWelcome) W.welcomeSoon(l._id, { callerName: req.lu.leadAdmin ? l.assignedTo || S.leadCallerName(req.lu) : S.leadCallerName(req.lu), by: req.user.name });
