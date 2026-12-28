@@ -25,7 +25,7 @@ function Opening({ items, admin, onStart }) {
   if (!admin) return <div className="card inv-card">The stock count has not been started yet. Ask an admin to start it.</div>;
   const set = (key, place, value) => setV((s) => ({ ...s, [key]: { ...s[key], [place]: value } }));
   const start = async () => {
-    if (!window.confirm('Start the stock count with these numbers? Only orders handed over to the courier AFTER this moment will be deducted. Finish any pending handover that is already out of these numbers first.')) return;
+    if (!window.confirm('Start the stock count with these numbers? Only orders fulfilled in Shopify AFTER this moment will be deducted.')) return;
     setBusy(true); try { await onStart(v); } finally { setBusy(false); }
   };
   return (
@@ -75,7 +75,8 @@ export default function StockCount({ admin, canMove, show }) {
       {d && !d.started && <Opening items={d.items} admin={admin} onStart={(opening) => post('/desk/stock/start', { opening }, 'Stock count started.')} />}
       {d && d.started && (
         <>
-          <p className="muted">Counting since {fmtWhen(d.startedAt)} · {int(d.dispatchedOrders)} orders dispatched since then{d.unknownOrders > 0 ? ` · ${int(d.unknownOrders)} of them have no product details, check these by hand` : ''}</p>
+          <p className="muted">From Shopify · counting since {fmtWhen(d.startedAt)} · {int(d.todayOrders)} orders received today · {int(d.dispatchedOrders)} orders sent since the count started{d.unsure > 0 ? ` · ${int(d.unsure)} older orders are tagged as sent but have no fulfilment, check these by hand` : ''}</p>
+          {!d.ready && <p className="inv-bad">Still reading recent orders from Shopify. Refresh in a few minutes before using these numbers.</p>}
 
           <section className="card inv-card">
             <div className="inv-head"><h2>Reorder list: total below {d.lowBelow}</h2><span className="muted">{d.low.length} items</span>
@@ -90,15 +91,34 @@ export default function StockCount({ admin, canMove, show }) {
           <section className="card inv-card">
             <div className="inv-head"><h2>Stock now</h2></div>
             <div className="tablewrap"><table className="sd-table">
-              <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Office</th><th className="num">Total</th><th className="num">Dispatched</th><th className="num">Returned fine</th></tr></thead>
+              <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Office</th><th className="num">Total</th><th className="num">Today's orders</th><th className="num">Waiting to ship</th><th className="num">Left after shipping</th><th className="num">Sent</th><th className="num">Expected RTO</th><th className="num">RTO received</th></tr></thead>
               <tbody>{d.rows.map((r) => (
                 <tr key={r.key}><td><b>{r.name}</b>{r.low && <span className="cs-tag bad">Reorder</span>}</td>
                   <td className="num">{int(r.warehouse)}</td>
                   <td className="num">{int(r.office)}{r.office < 0 && <div className="inv-bad">Record the transfer from warehouse</div>}</td>
-                  <td className="num"><b>{int(r.total)}</b></td><td className="num">{int(r.dispatched)}</td><td className="num">{int(r.returned)}</td></tr>))}</tbody>
+                  <td className="num"><b>{int(r.total)}</b></td><td className="num">{int(r.today)}</td><td className="num">{int(r.waiting)}</td><td className="num">{int(r.free)}</td>
+                  <td className="num">{int(r.dispatched)}</td><td className="num">{int(r.expected)}</td><td className="num">{int(r.returned)}</td></tr>))}</tbody>
             </table></div>
-            {d.notTracked.length > 0 && <p className="muted">Dispatched but not in this list: {d.notTracked.slice(0, 5).map((x) => `${x.title} (${x.qty})`).join(', ')}</p>}
+            {d.notTracked.length > 0 && <p className="muted">Sent but not in this list: {d.notTracked.slice(0, 5).map((x) => `${x.title} (${x.qty})`).join(', ')}</p>}
           </section>
+
+          {d.expectedOrders.length > 0 && (
+            <section className="card inv-card">
+              <div className="inv-head"><h2>Expected RTO</h2><span className="muted">Not in stock until tagged RTO delivered</span></div>
+              <div className="tablewrap"><table className="sd-table">
+                <thead><tr><th>Order</th><th>Why</th><th>Items</th></tr></thead>
+                <tbody>{d.expectedOrders.map((o) => <tr key={o.name}><td><b>{o.name}</b></td><td>{o.why}</td><td>{o.items}</td></tr>)}</tbody>
+              </table></div>
+            </section>)}
+
+          {d.tags.length > 0 && (
+            <section className="card inv-card">
+              <div className="inv-head"><h2>Shopify status tags</h2><span className="muted">How each tag is read</span></div>
+              <div className="tablewrap"><table className="sd-table">
+                <thead><tr><th>Tag</th><th className="num">Orders</th><th>Read as</th></tr></thead>
+                <tbody>{d.tags.map((t) => <tr key={t.tag}><td>{t.tag}</td><td className="num">{int(t.orders)}</td><td>{({ sent: 'Sent', rto_coming: 'Expected RTO', rto_back: 'Back in stock' })[t.read] || 'Not used'}</td></tr>)}</tbody>
+              </table></div>
+            </section>)}
 
           {(canMove || admin) && <MoveForm items={d.items} onSave={(body) => post('/desk/stock/move', body, 'Saved.')} />}
 

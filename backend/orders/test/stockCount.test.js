@@ -12,15 +12,44 @@ test('matches the real Shopify bracelet titles, and only bracelets', () => {
   assert.equal(S.matchItem('Zodiac Bracelet', 'Virgo'), 'virgo');
 });
 
-test('dispatches come off the office; transfers, receipts and returns add up', () => {
-  const c = S.newCount({ opening: opening() }, 'A');
-  c.moves.push(S.newMove({ type: 'transfer', key: 'aries', qty: 20 }, 'A'), S.newMove({ type: 'received_warehouse', key: 'aries', qty: 5 }, 'A'));
-  const line = (title, quantity) => ({ title, quantity });
-  const r = S.summarise(c, [{ items: [line('Aries Zodiac Bracelet', 2), line('Tarot Deck', 1)] }], [{ items: [line('Aries Zodiac Bracelet', 1)] }]);
-  const aries = r.rows.find((x) => x.key === 'aries');
-  assert.deepEqual([aries.warehouse, aries.office, aries.total], [127, 25, 152]);
-  assert.deepEqual(r.notTracked, [{ title: 'Tarot Deck', qty: 1 }]);
-  assert.deepEqual(r.low.map((x) => x.key), ['pisces', 'cancer', 'aries']);
+const START = new Date('2026-12-27T06:00:00Z');
+const later = new Date('2026-12-28T04:00:00Z');
+const earlier = new Date('2026-12-20T04:00:00Z');
+const order = (orderId, extra = {}) => ({ orderId, createdAt: later, tags: [], items: [{ title: 'Aries Zodiac Bracelet', quantity: 1, orderedQuantity: 1 }], ...extra });
+const run = (orders, extra = {}) => {
+  const c = { ...S.newCount({ opening: opening() }, 'A', START), ...extra };
+  return S.summarise(c, orders, { now: later, todayFrom: new Date('2026-12-27T18:30:00Z') }).rows.find((x) => x.key === 'aries');
+};
+
+test('risk tags are not returns', () => {
+  for (const t of ['rto_prediction_high', 'rto_prediction_very-high', 'High RTO', 'fastrr']) assert.equal(S.readTag(t), null);
+  assert.equal(S.readTag('RTO Initiated'), 'rto_coming');
+  assert.equal(S.readTag('RTO_DELIVERED'), 'rto_back');
+  assert.equal(S.readTag('In Transit'), 'sent');
+});
+
+test('fulfilled after the start comes off; before the start does not', () => {
+  assert.equal(run([order(1, { shipLive: true, shippedAt: later })]).office, 5);
+  assert.equal(run([order(2, { createdAt: earlier, shipLive: true, shippedAt: earlier })]).office, 6);
+  const waiting = run([order(3)]);
+  assert.deepEqual([waiting.office, waiting.today, waiting.waiting], [6, 1, 1]);
+});
+
+test('cancelled: restocked only if it never left', () => {
+  const never = run([order(1, { cancelledAt: later, shipLive: false })]);
+  assert.deepEqual([never.office, never.expected], [6, 0]);
+  const gone = run([order(2, { cancelledAt: later, shipLive: true, shippedAt: later, items: [{ title: 'Aries Zodiac Bracelet', quantity: 0, orderedQuantity: 1 }] })]);
+  assert.deepEqual([gone.office, gone.expected], [5, 1]);
+});
+
+test('RTO: expected until delivered back', () => {
+  const coming = run([order(1, { shippedAt: later, shipLive: true, tags: ['RTO initiated'] })]);
+  assert.deepEqual([coming.office, coming.expected, coming.returned], [5, 1, 0]);
+  const back = run([order(1, { shippedAt: later, shipLive: true, tags: ['RTO initiated', 'RTO delivered'] })]);
+  assert.deepEqual([back.office, back.expected, back.returned], [6, 0, 1]);
+  const oldOne = order(2, { createdAt: earlier, shippedAt: earlier, tags: ['RTO delivered'] });
+  assert.equal(run([oldOne]).office, 7);
+  assert.equal(run([oldOne], { oldReturns: [2] }).office, 6);
 });
 
 test('bad input is refused', () => {

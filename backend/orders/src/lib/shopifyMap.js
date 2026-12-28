@@ -94,6 +94,15 @@ function normalizeTracking(fulfillments) {
   return out;
 }
 
+// When the order was first fulfilled, and whether a fulfilment is still in force (not cancelled).
+function normalizeShipping(list) {
+  const all = (list || []).filter((f) => f && f.createdAt);
+  return {
+    shippedAt: all.length ? new Date(Math.min(...all.map((f) => Date.parse(f.createdAt)))) : null,
+    shipLive: all.some((f) => !['CANCELLED', 'ERROR', 'FAILURE'].includes(f.status)),
+  };
+}
+
 function normalizeOrder(n) {
   const orderId = orderIdFromName(n.name);
   if (orderId === null) return null;
@@ -135,6 +144,7 @@ function normalizeOrder(n) {
     },
     items,
     tracking: normalizeTracking(n.fulfillments),
+    ...normalizeShipping(n.fulfillments),
     marketing: normalizeMarketing(n.customAttributes),
     attrsV: ATTRS_V,
     itemsSummary: items.filter((i) => i.quantity > 0).map((i) => `${i.title}${i.variantTitle ? ` (${i.variantTitle})` : ''} ×${i.quantity}`).join(', '),
