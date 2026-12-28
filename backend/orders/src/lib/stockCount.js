@@ -35,14 +35,16 @@ const FREE = [
 ].map(([key, name, re]) => ({ key, name, re, free: true, suggested: { warehouse: 0, office: 0 } }));
 const ALL = [...ITEMS, ...FREE];
 
-// Which item is this order line? Only zodiac bracelets; a line naming no sign or several signs is not guessed.
+// Which item is this order line? A zodiac bracelet comes first: its title may also mention the free gift that comes with it
+// ("... + Selenite Charging Plate"), and that must not turn the bracelet into a plate. A line naming several signs is not guessed.
 function matchItem(title, variant) {
   const text = `${title || ''} ${variant || ''}`;
+  if (/zodiac|bracelet/i.test(text)) {
+    const hits = ITEMS.filter((i) => i.re.test(text));
+    if (hits.length) return hits.length === 1 ? hits[0].key : null;
+  }
   const free = FREE.find((i) => i.re.test(text));
-  if (free) return free.key;
-  if (!/zodiac|bracelet/i.test(text)) return null;
-  const hits = ITEMS.filter((i) => i.re.test(text));
-  return hits.length === 1 ? hits[0].key : null;
+  return free ? free.key : null;
 }
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });

@@ -59,6 +59,12 @@ test('free items: no stock shown until counted, then deducted from that moment',
   assert.equal(S.matchItem('5 Mukhi Rudraksha Pendant - Certified'), 'rudraksha_pendant');
 });
 
+test('a bracelet that mentions the free gift is still a bracelet', () => {
+  assert.equal(S.matchItem('Aquarius Zodiac Bracelet + Free Selenite Charging Plate'), 'aquarius');
+  assert.equal(S.matchItem('Leo Zodiac Bracelet', 'With 5 Mukhi Rudraksha Pendant'), 'leo');
+  assert.equal(S.matchItem('Raw Selenite Charging Plate – Natural Moroccan Selenite'), 'selenite_plate');
+});
+
 test('cancelled: restocked only if it never left', () => {
   const never = run([order(1, { cancelledAt: later, shipLive: false })]);
   assert.deepEqual([never.office, never.expected], [6, 0]);
