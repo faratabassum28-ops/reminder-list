@@ -272,7 +272,7 @@ export async function sendTestDay1({ phone, name = "Test", callerName = "Team", 
 }
 
 // ---- Day 2 call connected -> "Day 3 is live, join now" WhatsApp (template ut_utw_day3_live_ft) ------------------------
-//   • Fires when a call in the Day 2 attendee track (d2Fus) is saved as Connected. Once per lead (waD2At).
+//   • Fires when a call in the Day 2 attendee track (d2Fus) is saved as Connected. Once per lead per Day 3 date (waD2At).
 //   • The template says "Day 3 … has started … join now", so it is only sent ON the Day 3 date (Settings) and INSIDE the
 //     live window (from → cutoff). Outside it nothing is sent and the reason is logged.
 //   • 2 variables: {{1}} first name · {{2}} the "Join Session:" line (text or link, set in Settings).
@@ -298,11 +298,16 @@ export function d2Problems(cfg) {
   if (!d.campaignName) out.push("Day 3 AiSensy campaign name is empty");
   if (!d.day3Date) out.push("Day 3 date is not set — nothing is sent until it is");
   if (!d.sessionText) out.push("“Join Session” text / link ({{2}}) is empty");
+  if (!d.preCampaignName) out.push(`Day 3 reminder campaign name is empty — calls connected before ${d.from} send nothing`);
   return out;
 }
 export const d2Params = ({ name, d }) => [firstName(name), d.sessionText];
 export const d2PreParams = ({ name }) => [firstName(name)];
 const d2Media = (d) => (d.mediaUrl ? { url: d.mediaUrl, filename: "day3-live" } : undefined);
+
+// "Already sent" counts for THIS launch only: a returning lead who got it on an earlier Day 3 must get it again.
+export const day2Sent = (lead, d) => !!lead?.waD2At && (!d.day3Date || istNow(lead.waD2At).date >= d.day3Date);
+const day2Unsent = (d) => (d.day3Date ? [{ waD2At: null }, { waD2At: { $lt: new Date(`${d.day3Date}T00:00:00+05:30`) } }] : [{ waD2At: null }]);
 
 export async function sendDay2(leadId, { callerName = "", by = "System", force = false, now = new Date() } = {}) {
   const a = aiCfg(await S.getCfg()), d = d2Cfg({ aisensy: a });
@@ -318,12 +323,12 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
     return { status: "skipped", reason };
   };
 
-  if (!force && lead.waD2At) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
+  if (!force && day2Sent(lead, d)) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
   if (!force) {
     const t = istNow(now);
     if (!d.day3Date) return skip("Skipped — set the Day 3 date in Settings (the message says Day 3 “has started”, so it only goes out on Day 3)");
     if (t.date !== d.day3Date) return skip(`Skipped — today is not the Day 3 date (${d.day3Date}); the message says Day 3 has started`);
-    if (t.hhmm < d.from && !pre) return skip(`Skipped — Day 3 is not live yet (the message goes out from ${d.from})`);
+    if (t.hhmm < d.from && !pre) return skip(`Skipped — the Day 3 reminder campaign name is empty in Settings, so nothing is sent before ${d.from}`);
     if (t.hhmm >= d.cutoff) return skip(`Skipped — connected after ${d.cutoff}; the Day 3 session is over`);
   }
   const params = pre ? d2PreParams({ name: lead.name }) : d2Params({ name: lead.name, d });
@@ -331,7 +336,7 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
   if (destinationFor(lead.phone).length < 11) return skip("Skipped — this lead has no valid phone number");
 
   const before = lead.waD2At || null;
-  const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, waD2At: null }, { $set: { waD2At: new Date() } });
+  const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, $or: day2Unsent(d) }, { $set: { waD2At: now } });
   if (!claimed) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
 
   const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
@@ -353,7 +358,7 @@ export async function catchUpDay2({ by = "Admin", now = new Date() } = {}) {
   if (t.date !== d.day3Date) throw fail(`Today is not the Day 3 date (${d.day3Date}). The message is for Day 3, so it can only be sent on that day`);
   if (t.hhmm < d.from && !pre) throw fail(`Day 3 is not live yet — the message goes out from ${d.from}`);
   if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the Day 3 session is over and nothing is sent`);
-  const leads = await Lead.find({ d2Fus: { $elemMatch: { status: "Connected" } }, waD2At: null }).select("_id d2Assigned assignedTo").limit(3000).lean();
+  const leads = await Lead.find({ d2Fus: { $elemMatch: { status: "Connected" } }, $or: day2Unsent(d) }).select("_id d2Assigned assignedTo").limit(3000).lean();
   for (const l of leads) day2Soon(l._id, { callerName: l.d2Assigned || l.assignedTo || "", by });
   return { queued: leads.length };
 }
