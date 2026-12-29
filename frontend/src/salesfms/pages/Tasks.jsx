@@ -5,6 +5,7 @@ import PageLoader from "../../components/PageLoader.jsx";
 import SearchInput from "../../components/SearchInput.jsx";
 import { useAuth } from "../auth.jsx";
 import { useLeads } from "../LeadsContext.jsx";
+import { api } from "../api.js";
 import { Stats, Pill, TrafficLegend } from "../ui.jsx";
 import WorkshopBar from "../WorkshopBar.jsx";
 import TeamRace from "../TeamRace.jsx";
@@ -96,10 +97,43 @@ function TaskColumn({ id, label, sub, items, tone, lim, onMore, step, calm, empt
   );
 }
 
+// A caller was on leave: move the calls they missed that day to another day.
+const ymd = (d) => new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function MoveMissed({ callers, load, toast }) {
+  const [caller, setCaller] = useState("");
+  const [from, setFrom] = useState(() => ymd(new Date(Date.now() - 864e5)));
+  const [to, setTo] = useState(() => ymd(new Date()));
+  const [busy, setBusy] = useState(false);
+  const move = async () => {
+    setBusy(true);
+    try {
+      const found = await api.ldMoveMissed({ caller, from, to, preview: true });
+      if (!found.calls) toast(`${caller} has no missed calls on ${from}`, "bad");
+      else if (window.confirm(`Move ${found.calls} call(s) of ${found.leads} lead(s) that ${caller} missed on ${from} to ${to}?`)) {
+        const r = await api.ldMoveMissed({ caller, from, to });
+        await load();
+        toast(`${r.calls} call(s) moved to ${to}`, "good");
+      }
+    } catch (e) { toast(e.message, "bad"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="filter-row" style={{ marginTop: 12 }}>
+      <span className="ld-small">On leave?</span>
+      <select value={caller} onChange={(e) => setCaller(e.target.value)} aria-label="Caller who was on leave">
+        <option value="">Pick caller</option>{callers.map((c) => <option key={c}>{c}</option>)}
+      </select>
+      <label className="ld-small">Missed on <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label className="ld-small">Move to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      <button type="button" className="ld-btn" disabled={!caller || busy} onClick={move}>{busy ? "Working…" : "Move calls"}</button>
+    </div>
+  );
+}
+
 // The working lists. view = "today" (everything planned for today), "followups" (Delayed: planned on an earlier day and
 // still pending) or "attendees" (Day 1 / Day 2 calls). Each is laid out as one column per follow-up step.
 export default function Tasks({ view = "today", day: dayProp = 0 }) {
-  const { leads, loaded, cfg, now, who, admin, setModal, inWs, openLead, callers } = useLeads();
+  const { leads, loaded, cfg, now, who, admin, setModal, inWs, openLead, callers, load, toast } = useLeads();
   const { user } = useAuth();
   const [lims, setLims] = useState({}); // how many cards each column shows
   const [day, setDay] = useState(1); // attendee follow-ups: which Day tab
@@ -174,6 +208,7 @@ export default function Tasks({ view = "today", day: dayProp = 0 }) {
       <Stats items={stats} />
       <WorkshopBar items={[...new Map(poolAll.map((t) => [t.l._id, t.l])).values()]} />
       {!calm && <TrafficLegend />}
+      {delayed && admin && <MoveMissed callers={callers} load={load} toast={toast} />}
       {attendees && !dayProp && (
         <div className="range-pills" role="tablist" aria-label="Workshop day" style={{ margin: "12px 0 0" }}>
           {Array.from({ length: nDays }, (_, i) => i + 1).map((d) => (

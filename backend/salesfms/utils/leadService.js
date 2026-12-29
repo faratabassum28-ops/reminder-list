@@ -1047,6 +1047,48 @@ export async function freshStartOnce() {
   console.log(`[leads] fresh start: closed ${r.leads} old pending calls`);
 }
 
+// A caller was on leave: move the calls planned for one day and never made to another day, so they are not "Delayed".
+// Only that caller's calls of that day. The time is 18:30, so none of them shows as overdue while the day is still running.
+export const callerOf = (l, set) => String((set === "fus" ? "" : l[ownerField(set)]) || l.assignedTo || "").toLowerCase();
+export function missedMoves(lead, caller, from, to) {
+  const who = String(caller).toLowerCase(), a = +startOfDay(from), b = +endOfDay(from), at = new Date(+startOfDay(to) + 18.5 * 36e5), $set = {};
+  for (const set of ALLSETS) {
+    if (callerOf(lead, set) !== who) continue;
+    (lead[set] || []).forEach((f, i) => {
+      if (!f.planned || f.actual || f.skipped || +new Date(f.planned) < a || +new Date(f.planned) > b) return;
+      $set[`${set}.${i}.planned`] = at;
+      if (f.fixed) $set[`${set}.${i}.fixed`] = false;
+    });
+  }
+  return $set;
+}
+const dayOfYmd = (v, what) => {
+  const d = new Date(`${v}T12:00:00+05:30`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || Number.isNaN(+d)) throw Object.assign(new Error(`${what}: pick a date`), { status: 400 });
+  return d;
+};
+export async function moveMissed({ caller, from, to, preview }, by) {
+  if (!String(caller || "").trim()) throw Object.assign(new Error("Pick the caller"), { status: 400 });
+  const f = dayOfYmd(from, "Missed on"), t = dayOfYmd(to, "Move to");
+  if (+startOfDay(f) >= +startOfDay()) throw Object.assign(new Error("Missed on: pick an earlier day"), { status: 400 });
+  if (+startOfDay(t) < +startOfDay()) throw Object.assign(new Error("Move to: pick today or a later day"), { status: 400 });
+  const inDay = { actual: null, skipped: { $ne: true }, planned: { $gte: startOfDay(f), $lte: endOfDay(f) } };
+  const leads = await Lead.find({ $or: ALLSETS.map((s) => ({ [s]: { $elemMatch: inDay } })) }, `assignedTo d1Assigned d2Assigned d3Assigned ${ALLSETS.join(" ")}`).lean();
+  const ops = [];
+  let calls = 0;
+  for (const l of leads) {
+    const $set = missedMoves(l, caller, f, t), n = Object.keys($set).filter((k) => k.endsWith(".planned")).length;
+    if (!n) continue;
+    calls += n;
+    ops.push({ updateOne: { filter: { _id: l._id }, update: { $set, $push: { trail: trailOp("edit", `${n} call(s) missed on ${from} moved to ${to} (by ${by})`, by) } } } });
+  }
+  if (!preview && ops.length) {
+    for (let i = 0; i < ops.length; i += 500) await Lead.bulkWrite(ops.slice(i, i + 500));
+    bustProgress();
+  }
+  return { leads: ops.length, calls, moved: !preview };
+}
+
 // ---------------------------------------------------------------------------
 // "Share today's calls equally": every call still to be made today is dealt out evenly among the people who are working today.
 // Someone who already holds their fair share keeps their calls; the extra calls (and those of people who are off today) move

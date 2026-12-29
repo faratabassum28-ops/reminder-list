@@ -87,6 +87,8 @@ router.get("/performance", adminOnly, wrap(async (req, res) => res.json(await S.
 // Team Hub: assignments + calls + on-time work per person, per day or per week (Tue → Mon), with the previous period alongside
 router.get("/team-hub", adminOnly, wrap(async (req, res) => res.json(await S.teamHub(String(req.query.from || ""), String(req.query.to || ""), req.query.gran === "week" ? "week" : "day"))));
 router.post("/clear-delayed", adminOnly, wrap(async (_req, res) => res.json(await S.clearDelayed())));
+// a caller was on leave: move that day's missed calls (preview: true only counts them)
+router.post("/move-missed", adminOnly, wrap(async (req, res) => res.json(await S.moveMissed(req.body || {}, req.user.name))));
 router.get("/progress", wrap(async (_req, res) => res.json(await S.progress())));
 // "Share out again" in Settings -> Automatic assignment
 router.get("/share", adminOnly, wrap(async (_req, res) => res.json(await S.getShare())));

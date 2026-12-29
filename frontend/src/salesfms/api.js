@@ -68,6 +68,7 @@ export const api = {
   ldSnapshot: () => request("/snapshot", { method: "POST" }),
   ldReports: (months) => request(`/reports?months=${months}`),
   ldCallers: () => request("/callers"),
+  ldMoveMissed: (body) => request("/move-missed", { method: "POST", body: JSON.stringify(body) }),
   ldClearDelayed: () => request("/clear-delayed", { method: "POST" }),
   ldProgress: () => request("/progress"),
   ldAssignments: (from, to) => request(`/assignments?from=${from || ""}&to=${to || ""}`),
