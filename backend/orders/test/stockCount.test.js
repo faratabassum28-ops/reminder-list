@@ -26,6 +26,10 @@ test('risk tags are not returns', () => {
   assert.equal(S.readTag('RTO Initiated'), 'rto_coming');
   assert.equal(S.readTag('RTO_DELIVERED'), 'rto_back');
   assert.equal(S.readTag('In Transit'), 'sent');
+  assert.equal(S.readTag('shiprocket-rto'), 'rto_coming');
+  assert.equal(S.readTag('RTO Initiated via Shiprocket'), 'rto_coming');
+  assert.equal(S.readTag('RTO Delivered via Shiprocket'), 'rto_back');
+  assert.equal(S.readTag('RTO Rejected via Shiprocket'), null);
 });
 
 test('fulfilled after the start comes off; before the start does not', () => {

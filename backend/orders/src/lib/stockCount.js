@@ -95,6 +95,7 @@ const plain = (t) => String(t || '').toLowerCase().replace(/[^a-z]/g, '');
 function readTag(tag) {
   const t = plain(tag);
   if (/prediction|risk|^(high|low|medium)rto/.test(t)) return null;
+  if (t === 'shiprocketrto') return 'rto_coming'; // confirmed: on its way back to us
   if (/^rto.*(initiat|intransit|ofd|outfordelivery|pending|undelivered)/.test(t) || t === 'rto') return 'rto_coming';
   if (/^rto.*(delivered|received)/.test(t)) return 'rto_back';
   if (/^(intransit|shipped|pickedup|outfordelivery|delivered|undelivered|ndr)/.test(t)) return 'sent';
