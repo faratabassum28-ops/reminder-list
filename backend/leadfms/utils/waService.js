@@ -303,6 +303,14 @@ export function d2Problems(cfg) {
 }
 export const d2Params = ({ name, d }) => [firstName(name), d.sessionText];
 export const d2PreParams = ({ name }) => [firstName(name)];
+// The Day 3 reminder template may have no {{1}} at all ("Hi dear," typed into it). AiSensy then refuses the name with
+// "Template params does not match the campaign", so the same message is sent once more without any value.
+const PARAM_MISMATCH = /Template params does not match/i;
+async function deliverReminder({ campaignName, phone, name, params }) {
+  const r = await deliver({ a: { campaignName }, phone, name, params });
+  if (r.ok || !PARAM_MISMATCH.test(r.error || "")) return { ...r, params };
+  return { ...(await deliver({ a: { campaignName }, phone, name, params: [] })), params: [] };
+}
 const d2Media = (d) => (d.mediaUrl ? { url: d.mediaUrl, filename: "day3-live" } : undefined);
 
 // "Already sent" counts for THIS launch only: a returning lead who got it on an earlier Day 3 must get it again.
@@ -339,7 +347,9 @@ export async function sendDay2(leadId, { callerName = "", by = "System", force =
   const claimed = await Lead.findOneAndUpdate(force ? { _id: lead._id } : { _id: lead._id, $or: day2Unsent(d) }, { $set: { waD2At: now } });
   if (!claimed) return { status: "skipped", reason: "Day 3 live message already sent to this lead" };
 
-  const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
+  const r = pre
+    ? await deliverReminder({ campaignName: d.preCampaignName, phone: lead.phone, name: lead.name, params })
+    : await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone: lead.phone, name: lead.name, params });
   if (r.ok) {
     await record({ ...base, status: "sent", params, response: r.response });
     await Lead.updateOne({ _id: lead._id }, { $push: { trail: S.trailOp("whatsapp", `${pre ? "Day 3 reminder (today at 4 PM)" : "Day 3 live"} WhatsApp sent via AiSensy (by ${by})`, "AiSensy") } });
@@ -371,7 +381,9 @@ export async function sendTestDay2({ phone, name = "Test", callerName = "Team", 
   const params = pre ? d2PreParams({ name }) : d2Params({ name, d: { sessionText: d.sessionText || "https://example.com/zoom" } });
   const base = { kind: "day2-test", name, phone: String(phone || ""), campaign: pre ? d.preCampaignName : d.campaignName, by };
   if (String(phone || "").replace(/\D/g, "").length < 10) throw fail("Enter the phone number to send the test to");
-  const r = await deliver({ a: pre ? { campaignName: d.preCampaignName } : { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
+  const r = pre
+    ? await deliverReminder({ campaignName: d.preCampaignName, phone, name, params })
+    : await deliver({ a: { campaignName: d.campaignName, media: d2Media(d) }, phone, name, params });
   await record({ ...base, status: r.ok ? "sent" : "failed", params, response: r.response, error: r.error });
   return r.ok ? { status: "sent" } : { status: "failed", reason: r.error };
 }
