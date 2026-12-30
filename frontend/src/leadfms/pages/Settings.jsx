@@ -401,7 +401,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
   // catch-up: send to everyone whose call is ALREADY saved as Connected but who never got the message (window rules still apply)
   const [catching, setCatching] = useState("");
   const catchUp = async (day) => {
-    const what = day === 1 ? "the Day 2 invitation + replay to every Day 1 lead already marked Connected" : "the Day 3 live message to every Day 2 lead already marked Connected";
+    const what = day === 1 ? "the Day 2 invitation + replay to every lead whose Day 1 call was marked Connected in this launch" : "the Day 3 live message to every lead whose Day 2 call was marked Connected in this launch";
     if (!window.confirm(`Send ${what} who has not received it yet?\n\nThis uses the saved settings, so press Save settings first.`)) return;
     setCatching("d" + day);
     try {
@@ -581,6 +581,7 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
         <span className="ld-small">Uses the <b>saved</b> settings — press Save settings first.</span>
       </div>
       <div className="ld-subhead">Message log <span className="ld-small">(latest 100)</span> <button type="button" className="ld-btn" onClick={loadLog}>↻</button></div>
+      <p className="ld-small" style={{ marginTop: 0 }}><b>Accepted</b> means AiSensy took the request. It does not confirm delivery on WhatsApp — check AiSensy for delivery failures.</p>
       <div className="table-wrap">
         <table className="table">
           <thead><tr><th>When</th><th>Lead</th><th>Phone</th><th>Result</th><th>Detail</th><th>By</th></tr></thead>
@@ -588,8 +589,8 @@ function WhatsAppPanel({ c, setC, cfg, statuses, toast, saving }) {
             {(log || []).map((m) => (
               <tr key={m._id}>
                 <td>{fmt(m.at)}</td><td><b>{m.name || "—"}</b>{m.kind === "test" && <span className="ld-small"> · test</span>}{m.kind === "day1" && <span className="ld-small"> · Day 2 invite</span>}{m.kind === "day2" && <span className="ld-small"> · Day 3 live</span>}{m.kind === "day2-test" && <span className="ld-small"> · Day 3 live test</span>}{m.kind === "day1-test" && <span className="ld-small"> · Day 2 invite test</span>}{m.kind === "tmr" && <span className="ld-small"> · Retreat invite</span>}{m.kind === "tmr-test" && <span className="ld-small"> · Retreat test</span>}</td><td>{m.phone || "—"}</td>
-                <td><span className={"ld-pill " + (WA_PILL[m.status] || "")}>{m.status}</span></td>
-                <td className="ld-small">{m.error || (m.params?.length ? (String(m.kind).startsWith("tmr") ? `Hi ${m.params[0]} · ${m.params[1]}` : `Hi ${m.params[0]} · caller ${m.params[1]}`) : "")}</td><td>{m.by || "—"}</td>
+                <td><span className={"ld-pill " + (WA_PILL[m.status] || "")}>{m.status === "sent" ? "accepted" : m.status}</span></td>
+                <td className="ld-small">{m.error || (m.params?.length ? [`Hi ${m.params[0]}`, m.params[1] && (["welcome", "test", "day1", "day1-test"].includes(m.kind) ? `caller ${m.params[1]}` : m.params[1])].filter(Boolean).join(" · ") : "")}</td><td>{m.by || "—"}</td>
               </tr>
             ))}
             {log && !log.length && <tr><td colSpan={6} className="empty-state">No messages yet.</td></tr>}

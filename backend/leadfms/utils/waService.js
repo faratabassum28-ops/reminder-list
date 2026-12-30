@@ -242,6 +242,9 @@ export async function sendDay1(leadId, { callerName = "", by = "System", force =
   await record({ ...base, status: "failed", params, error: r.error });
   return { status: "failed", reason: r.error };
 }
+// "Connected" for THIS launch only: the call was made on the day before the message date (India time) or later.
+// Without this, everyone ever marked Connected in an earlier launch is picked up too.
+const connectedSince = (date) => ({ $elemMatch: { status: "Connected", actual: { $gte: new Date(+new Date(`${date}T00:00:00+05:30`) - 864e5) } } });
 // Catch-up: callers saved Day 1 calls as Connected BEFORE the settings were ready (or the message was off), so those leads got nothing.
 // This queues the message for every lead whose Day 1 call is already Connected and who has not received it. The date / cutoff
 // rules still apply, so nothing goes out on the wrong day — if the window is closed the admin is told why and nothing is queued.
@@ -252,7 +255,7 @@ export async function catchUpDay1({ by = "Admin", now = new Date() } = {}) {
   if (!d.day2Date) throw fail("Set the Day 2 date and press Save settings first");
   if (t.date !== d.day2Date) throw fail(`Today is not the Day 2 date (${d.day2Date}). The message says “today at 4:00 PM”, so it can only be sent on that day`);
   if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the recording link has expired and nothing is sent`);
-  const leads = await Lead.find({ d1Fus: { $elemMatch: { status: "Connected" } }, waD1At: null }).select("_id d1Assigned assignedTo").limit(3000).lean();
+  const leads = await Lead.find({ d1Fus: connectedSince(d.day2Date), waD1At: null }).select("_id d1Assigned assignedTo").limit(3000).lean();
   for (const l of leads) day1Soon(l._id, { callerName: l.d1Assigned || l.assignedTo || "", by });
   return { queued: leads.length };
 }
@@ -368,7 +371,7 @@ export async function catchUpDay2({ by = "Admin", now = new Date() } = {}) {
   if (t.date !== d.day3Date) throw fail(`Today is not the Day 3 date (${d.day3Date}). The message is for Day 3, so it can only be sent on that day`);
   if (t.hhmm < d.from && !pre) throw fail(`Day 3 is not live yet — the message goes out from ${d.from}`);
   if (t.hhmm >= d.cutoff) throw fail(`It is already past ${d.cutoff}, so the Day 3 session is over and nothing is sent`);
-  const leads = await Lead.find({ d2Fus: { $elemMatch: { status: "Connected" } }, $or: day2Unsent(d) }).select("_id d2Assigned assignedTo").limit(3000).lean();
+  const leads = await Lead.find({ d2Fus: connectedSince(d.day3Date), $or: day2Unsent(d) }).select("_id d2Assigned assignedTo").limit(3000).lean();
   for (const l of leads) day2Soon(l._id, { callerName: l.d2Assigned || l.assignedTo || "", by });
   return { queued: leads.length };
 }
