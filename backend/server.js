@@ -32,6 +32,7 @@ import emi from "./emi/index.js";
 import leadfms from "./leadfms/index.js";
 import salesfms from "./salesfms/index.js";
 import attendance from "./attendance/index.js";
+import neworder from "./neworder/index.js";
 import * as quizcert from "./quizcert/index.js";
 import razorpaySlackRoutes from "./routes/razorpaySlack.js";
 import { syncOrdersTeam } from "./utils/ordersTeam.js";
@@ -257,6 +258,8 @@ app.use("/api/sales-fms", requireAuth, requireApp("salesfms"), salesfms.router);
 // Attendance — the 10th app, living in ./attendance (replaces the Attendance Sheet tab). Uses the hub's login; data in att_* collections of the hub's own
 // database. Hub admins are the Attendance Admin; "Coordinator" / "Team Leader" are picked per person on the Users page; everyone else is a team member.
 app.use("/api/attendance", requireAuth, requireApp("attendance"), attendance.router);
+// New Order FMS — the 11th app, living in ./neworder (replaces the workflow tabs of the "New Order FMS" sheet). Data: nofms_* collections.
+app.use("/api/new-order", requireAuth, requireApp("neworder"), neworder.router);
 
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/reminder_list";
@@ -361,6 +364,8 @@ mongoose
     if (process.env.SALESFMS_SYNC !== "0") salesfms.start();
     // Attendance: seed the department list + starter Work Timelines (only when there are none yet).
     attendance.start();
+    // New Order FMS: pulls new bookings from the sheet every minute. NEWORDER_SYNC=0 switches it off (e.g. on a second instance).
+    if (process.env.NEWORDER_SYNC !== "0") neworder.start();
   })
   .catch((err) => {
     console.error("MongoDB connection error:", err.message);

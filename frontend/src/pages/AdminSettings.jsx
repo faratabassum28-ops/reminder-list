@@ -15,6 +15,7 @@ import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
 import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
 import AttendanceLogo from "../components/AttendanceLogo.jsx";
+import NewOrderLogo from "../components/NewOrderLogo.jsx";
 import ToggleSwitch from "../components/ToggleSwitch.jsx";
 import PageLoader from "../components/PageLoader.jsx";
 import { lazyRetry } from "../utils/lazyRetry.js";
@@ -25,7 +26,7 @@ import "./admin.css";
 
 const ReminderSettings = lazyRetry(() => import("./Settings.jsx"));
 
-// Everything an admin controls across ALL NINE apps, in one place: which apps exist for people, who gets which app and which role
+// Everything an admin controls across all apps, in one place: which apps exist for people, who gets which app and which role
 // inside it, each app's own settings, and the light/dark choice people made. Admins only (the server enforces it as well).
 const APPS = [
   {
@@ -79,6 +80,11 @@ const APPS = [
     id: "attendance", name: "Attendance", tone: "#c21f63", Logo: AttendanceLogo, home: "/attendance", settings: null,
     blurb: "Daily attendance grid, leave requests with approvals, company holidays and the monthly salary sheet.",
     roles: [["Admin", "Team members, Work Timelines, holidays, Lock Month and the salary download (hub admins are always admins)"], ["Coordinator", "Marks the daily grid, adds leave for someone, and (at launch) approves every request"], ["Team Leader", "Approves the leave of the people they lead"], ["Team member", "Raises their own leave and sees their own calendar and balance"]],
+  },
+  {
+    id: "neworder", name: "New Order FMS", tone: "#a65a08", Logo: NewOrderLogo, home: "/new-order", settings: "/new-order/settings",
+    blurb: "New bookings: onboarding, due and old payments, batch shifting, referrals and accountability calls.",
+    roles: [["Admin", "Booking sync, step doers, holidays, editing and deleting (hub admins)"], ["Member", "Works the calls and checks of the steps open to them"]],
   },
 ];
 

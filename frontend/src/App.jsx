@@ -21,6 +21,7 @@ const LeadFmsApp = lazyRetry(() => import("./leadfms/LeadsApp.jsx"));
 const SalesFmsApp = lazyRetry(() => import("./salesfms/LeadsApp.jsx"));
 const HelpSlipApp = lazyRetry(() => import("./helpslip/HelpSlipApp.jsx"));
 const AttendanceApp = lazyRetry(() => import("./attendance/AttendanceApp.jsx"));
+const NewOrderApp = lazyRetry(() => import("./neworder/NewOrderApp.jsx"));
 import Login from "./pages/Login.jsx";
 import ShortcutsHelp from "./components/ShortcutsHelp.jsx";
 import Logo from "./components/Logo.jsx";
@@ -83,7 +84,7 @@ const prefetchPages = () => {
 };
 
 export default function App() {
-  const { user, loading, slow, logout, isAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance, canRequestWorkshops } = useAuth();
+  const { user, loading, slow, logout, isAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance, hasNewOrder, canRequestWorkshops } = useAuth();
   const { pathname } = useLocation();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -138,6 +139,7 @@ export default function App() {
       if (hasSalesFms) import("./salesfms/LeadsApp.jsx");
       if (hasHelpSlip) import("./helpslip/HelpSlipApp.jsx");
       if (hasAttendance) import("./attendance/AttendanceApp.jsx");
+      if (hasNewOrder) import("./neworder/NewOrderApp.jsx");
     });
   }, [user]);
 
@@ -148,10 +150,10 @@ export default function App() {
   // Order Analytics, Certificate Studio, EMI Manager, Lead FMS, Sales FMS, Help Slip and Attendance are ten independent apps. A person only ever sees the ones their
   // account was given; someone with a single app goes straight into it and
   // never sees the chooser, everyone else picks from the chooser (/hub).
-  const apps = { reminder: hasReminder, workshop: hasWorkshop, tickets: hasTickets, orders: hasOrders, certificates: hasCertificates, emi: hasEmi, leadfms: hasLeadFms, salesfms: hasSalesFms, helpslip: hasHelpSlip, attendance: hasAttendance };
+  const apps = { reminder: hasReminder, workshop: hasWorkshop, tickets: hasTickets, orders: hasOrders, certificates: hasCertificates, emi: hasEmi, leadfms: hasLeadFms, salesfms: hasSalesFms, helpslip: hasHelpSlip, attendance: hasAttendance, neworder: hasNewOrder };
   const appCount = Object.values(apps).filter(Boolean).length;
   const onlyApp = appCount === 1 ? Object.keys(apps).find((k) => apps[k]) : null;
-  const homeOf = { reminder: "/", workshop: canRequestWorkshops ? "/workshops/new" : "/workshops", tickets: "/tickets", orders: "/orders", certificates: "/certificates", emi: "/emi", leadfms: "/lead-fms", salesfms: "/sales-fms", helpslip: "/help-slip", attendance: "/attendance" };
+  const homeOf = { reminder: "/", workshop: canRequestWorkshops ? "/workshops/new" : "/workshops", tickets: "/tickets", orders: "/orders", certificates: "/certificates", emi: "/emi", leadfms: "/lead-fms", salesfms: "/sales-fms", helpslip: "/help-slip", attendance: "/attendance", neworder: "/new-order" };
   const inWorkshops = pathname === "/workshops" || pathname.startsWith("/workshops/");
   const inTickets = pathname === "/tickets" || pathname.startsWith("/tickets/");
   const inOrders = pathname === "/orders" || pathname.startsWith("/orders/");
@@ -161,8 +163,9 @@ export default function App() {
   const inSalesFms = pathname === "/sales-fms" || pathname.startsWith("/sales-fms/");
   const inHelpSlip = pathname === "/help-slip" || pathname.startsWith("/help-slip/");
   const inAttendance = pathname === "/attendance" || pathname.startsWith("/attendance/");
+  const inNewOrder = pathname === "/new-order" || pathname.startsWith("/new-order/");
   const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-  const currentApp = inWorkshops ? "workshop" : inTickets ? "tickets" : inOrders ? "orders" : inCertificates ? "certificates" : inEmi ? "emi" : inLeadFms ? "leadfms" : inSalesFms ? "salesfms" : inHelpSlip ? "helpslip" : inAttendance ? "attendance" : "reminder";
+  const currentApp = inWorkshops ? "workshop" : inTickets ? "tickets" : inOrders ? "orders" : inCertificates ? "certificates" : inEmi ? "emi" : inLeadFms ? "leadfms" : inSalesFms ? "salesfms" : inHelpSlip ? "helpslip" : inAttendance ? "attendance" : inNewOrder ? "neworder" : "reminder";
 
   // Admin Settings: overall settings for all ten apps. Admins only; anyone else is sent back to their apps.
   if (inAdmin) {
@@ -283,6 +286,16 @@ export default function App() {
       <Suspense fallback={<LoadingScreen app="attendance" message="Opening Attendance" />}>
         <Routes>
           <Route path="/attendance/*" element={<AttendanceApp />} />
+        </Routes>
+      </Suspense>
+    );
+  }
+  // New Order FMS (11th app): booking → onboarding → payments. Its screens live in ./neworder.
+  if (inNewOrder) {
+    return (
+      <Suspense fallback={<LoadingScreen message="Opening New Order FMS" />}>
+        <Routes>
+          <Route path="/new-order/*" element={<NewOrderApp />} />
         </Routes>
       </Suspense>
     );

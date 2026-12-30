@@ -17,6 +17,7 @@ import LeadFmsLogo from "../components/LeadFmsLogo.jsx";
 import SalesFmsLogo from "../components/SalesFmsLogo.jsx";
 import HelpSlipLogo from "../components/HelpSlipLogo.jsx";
 import AttendanceLogo from "../components/AttendanceLogo.jsx";
+import NewOrderLogo from "../components/NewOrderLogo.jsx";
 import CompanyPulse from "./CompanyPulse.jsx";
 import { canViewCompany } from "../utils/companyView.js";
 import "./hub.css";
@@ -27,7 +28,7 @@ const greeting = () => {
 };
 
 export default function Hub() {
-  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance } = useAuth();
+  const { user, logout, isAdmin, isCertAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasAttendance, hasNewOrder } = useAuth();
   const navigate = useNavigate();
   const [wsStats, setWsStats] = useState(null);
   const [remStats, setRemStats] = useState(null);
@@ -68,7 +69,7 @@ export default function Hub() {
           <span className="hub-user-name">{user?.name}</span>
           <span className="hub-user-role">{isAdmin ? "Admin" : "Member"}</span>
         </div>
-        {isAdmin && <button type="button" className="hub-ghost" onClick={() => navigate("/admin/apps")} title="Apps, people, roles and settings for all nine apps (admins only)">⚙ Admin settings</button>}
+        {isAdmin && <button type="button" className="hub-ghost" onClick={() => navigate("/admin/apps")} title="Apps, people, roles and settings for all apps (admins only)">⚙ Admin settings</button>}
         <button type="button" className="hub-ghost" onClick={toggleTheme} aria-label="Toggle theme">
           {theme === "dark" ? "☀ Light" : "☾ Dark"}
         </button>
@@ -272,6 +273,20 @@ export default function Hub() {
               {atCount && !atCount.pending && !atCount.toMark && !atCount.balance?.eligible && <span className="hub-pill">Nothing waiting on you</span>}
               {!atCount && <span className="hub-pill hub-pill-quiet">Open</span>}
             </div>
+          </button>}
+          {hasNewOrder && <button type="button" className="hub-card hub-card-neworder" onClick={() => open("/new-order")}>
+            <div className="hub-card-head">
+              <NewOrderLogo size={54} />
+              <span className="hub-card-arrow" aria-hidden="true">→</span>
+            </div>
+            <h2>New Order FMS</h2>
+            <p>Every new booking, from onboarding calls to payment verification and balance follow-ups.</p>
+            <ul className="hub-card-points">
+              <li>Today's and overdue calls per step</li>
+              <li>Due, old payment and batch shifting</li>
+              <li>Referrals and accountability calls</li>
+            </ul>
+            <div className="hub-card-foot"><span className="hub-pill hub-pill-quiet">Open</span></div>
           </button>}
         </div>
       </main>

@@ -32,7 +32,7 @@ const userSchema = new mongoose.Schema(
     // and/or "certificates" (Certificate Studio) and/or "emi" (EMI Manager) and/or "leadfms" (Lead FMS) and/or "salesfms" (Sales FMS) and/or "helpslip" (Help Slip) and/or "attendance" (Attendance). Accounts created before this field existed
     // have no value and are treated as having the first three (see utils/access.js), so
     // nothing changes for existing people. Admins always get both.
-    apps: { type: [String], enum: ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance"], default: undefined },
+    apps: { type: [String], enum: ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance", "neworder"], default: undefined },
     // Order Analytics ("orders" app): which desk team(s) this person works in. Admins see the whole dashboard and
     // need none. Everyone else needs at least one: "confirmation" (calls and confirms new orders) and/or
     // "packing" (the dispatch desk: slips, packing, handover).

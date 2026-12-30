@@ -39,7 +39,7 @@ const I = {
 // The Attendance app (10th app): its own sidebar + routes (mounted at /attendance/*).
 // Who sees what comes from /attendance/me (Admin = hub admin; Coordinator / Team Leader are set on the Users page).
 export default function AttendanceApp() {
-  const { user, logout, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip } = useAuth();
+  const { user, logout, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasHelpSlip, hasNewOrder } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("at-sidebar-collapsed") === "1");
@@ -110,7 +110,7 @@ export default function AttendanceApp() {
                 {l.badge > 0 && !collapsed && <span className="nav-badge">{l.badge > 9 ? "9+" : l.badge}</span>}
               </NavLink>
             ))}
-            {(hasReminder || hasWorkshop || hasTickets || hasOrders || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasHelpSlip) && (
+            {(hasReminder || hasWorkshop || hasTickets || hasOrders || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasHelpSlip || hasNewOrder) && (
               <button type="button" className="nav-link at-switch" onClick={backToHub} title="Switch app">
                 <span className="nav-icon-wrap">
                   <svg className="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></svg>

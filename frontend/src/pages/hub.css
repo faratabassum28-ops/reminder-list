@@ -71,3 +71,4 @@
 /* the managers also get the company Team Performance on top, which wants more room */
 .hub-main.hub-main-wide { width: min(1180px, 100%); }
 .hub-main.hub-main-wide .hub-grid { margin-top: 8px; }
+.hub-card-neworder { --tone: #a65a08; animation-delay: 0.78s; }

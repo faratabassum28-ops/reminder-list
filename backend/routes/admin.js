@@ -48,6 +48,7 @@ router.get("/overview", async (req, res) => {
     const coord = att.filter((u) => attRolesOf(u).includes("coordinator")).length;
     const lead = att.filter((u) => attRolesOf(u).includes("leader")).length;
     apps.attendance.roles = { Admin: apps.attendance.admins, Coordinator: coord, "Team Leader": lead, "Team member": att.filter((u) => !attRolesOf(u).length).length };
+    apps.neworder.roles = { Admin: apps.neworder.admins, Member: members("neworder").length };
     const themes = { dark: 0, light: 0, notAsked: 0 };
     for (const u of active) themes[u.theme === "dark" ? "dark" : u.theme === "light" ? "light" : "notAsked"] += 1;
     res.json({ totalPeople: users.length, activePeople: active.length, apps, themes });

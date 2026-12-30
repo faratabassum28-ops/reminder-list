@@ -26,7 +26,7 @@ const I = {
 // other doer; the server only shows a slip to the person it was raised to, the person who
 // submitted it, and admins (see backend/routes/helpSlips.js).
 export default function HelpSlipApp() {
-  const { user, logout, isAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasAttendance } = useAuth();
+  const { user, logout, isAdmin, hasReminder, hasWorkshop, hasTickets, hasOrders, hasCertificates, hasEmi, hasLeadFms, hasSalesFms, hasAttendance, hasNewOrder } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("hs-sidebar-collapsed") === "1");
@@ -98,7 +98,7 @@ export default function HelpSlipApp() {
               {l.badge > 0 && !collapsed && <span className="nav-badge">{l.badge > 9 ? "9+" : l.badge}</span>}
             </NavLink>
           ))}
-          {(hasReminder || hasWorkshop || hasTickets || hasOrders || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasAttendance) && (
+          {(hasReminder || hasWorkshop || hasTickets || hasOrders || hasCertificates || hasEmi || hasLeadFms || hasSalesFms || hasAttendance || hasNewOrder) && (
             <button type="button" className="nav-link hs-switch" onClick={backToHub} title="Switch app">
               <span className="nav-icon-wrap">
                 <svg className="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

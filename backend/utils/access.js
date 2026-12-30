@@ -2,7 +2,7 @@
 // first three so nothing breaks for existing people. Order Analytics ("orders"), Certificate Studio
 // ("certificates"), EMI Manager ("emi"), Lead FMS ("leadfms"), Sales FMS ("salesfms"), Help Slip ("helpslip") and Attendance ("attendance") are NEVER implied: a non-admin only has them
 // when an admin ticked them on the Users page (Order Analytics also needs a desk team).
-export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance"];
+export const ALL_APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance", "neworder"];
 const LEGACY_APPS = ["reminder", "workshop", "tickets"];
 
 // The desk teams inside Order Analytics. Admins see everything there; everyone else needs one or both.

@@ -1,8 +1,8 @@
 // Shared facts for the People & access screen: what each app is called, which roles it has, how people are grouped in its tab.
 // Nothing here changes a role or a permission — it only describes the roles the apps already have (see backend/utils/access.js).
 
-export const APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance"];
-export const APP_LABEL = { reminder: "Reminder List", workshop: "Workshop PMS", tickets: "Help Tickets", orders: "Order Analytics", certificates: "Certificate Studio", emi: "EMI Manager", leadfms: "Lead FMS", salesfms: "Sales FMS", helpslip: "Help Slip", attendance: "Attendance" };
+export const APPS = ["reminder", "workshop", "tickets", "orders", "certificates", "emi", "leadfms", "salesfms", "helpslip", "attendance", "neworder"];
+export const APP_LABEL = { reminder: "Reminder List", workshop: "Workshop PMS", tickets: "Help Tickets", orders: "Order Analytics", certificates: "Certificate Studio", emi: "EMI Manager", leadfms: "Lead FMS", salesfms: "Sales FMS", helpslip: "Help Slip", attendance: "Attendance", neworder: "New Order FMS" };
 // Everyone has these two: nothing to assign.
 export const ON_FOR_ALL = ["tickets", "helpslip"];
 export const ASSIGNABLE = APPS.filter((a) => !ON_FOR_ALL.includes(a));
@@ -23,6 +23,7 @@ export const FMS_FIELDS = { leadfms: { role: "leadFmsRole", name: "leadFmsName" 
 
 // One plain line at the top of each app tab.
 export const APP_HINT = {
+  neworder: "New Order FMS: people with access work the booking follow-ups; which steps each person does is set inside the app, under Settings.",
   reminder: "Reminder List: people with access can open it and work on their tasks.",
   workshop: "Workshop PMS: Task owners work on their assigned tasks; Coordinators can also add new workshops; Admins approve every request.",
   tickets: "Help Tickets: everyone can raise and follow tickets.",
