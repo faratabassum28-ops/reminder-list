@@ -29,6 +29,12 @@ function rowStatus(e) {
   return { label: e.status, cls: statusClass(e.status) };
 }
 
+// True when the row belongs to a later India (IST) calendar day than today.
+function isFutureDay(planned) {
+  const day = (d) => new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10);
+  return day(planned) > day(Date.now());
+}
+
 function statusClass(s) {
   if (s === "On Time") return "badge badge-good";
   if (s === "Delayed") return "badge badge-bad";
@@ -426,7 +432,11 @@ export default function Master() {
                     <td><span className={rowStatus(e).cls}>{rowStatus(e).label}</span></td>
                     <td>
                       {!e.actual && (
-                        isOwnRow ? (
+                        isOwnRow && isFutureDay(e.planned) ? (
+                          <span className="admin-only-hint" title="You can mark this done on its own date">
+                            🗓 Upcoming
+                          </span>
+                        ) : isOwnRow ? (
                           <button className="btn-pill" onClick={() => setModal({ mode: "submit", row: e })}>
                             ✔ Mark as done
                           </button>

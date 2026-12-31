@@ -1,4 +1,5 @@
 import { withTrackingFloor } from "../utils/trackingStart.js";
+import { isBeforeTaskDay } from "../utils/taskDay.js";
 import express from "express";
 import mongoose from "mongoose";
 import TaskInstance from "../models/TaskInstance.js";
@@ -511,6 +512,14 @@ router.post(
         });
       }
 
+      // A future day's task can't be completed in advance, otherwise it
+      // already shows as done when that day arrives.
+      if (isBeforeTaskDay(new Date(), entry.planned)) {
+        return res.status(400).json({
+          error: "This task is for a later date. You can mark it done on that day."
+        });
+      }
+
       const note = String(
         req.body.note || ""
       ).trim();
@@ -565,9 +574,8 @@ router.post(
         image
       };
 
-      entry.actual = req.body.actual
-        ? new Date(req.body.actual)
-        : at;
+      // Always the server time: a doer cannot send their own completion date.
+      entry.actual = at;
 
       await entry.save();
 
