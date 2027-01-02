@@ -31,3 +31,6 @@ backend/*.csv
 backend/*.txt
 backend/move-back-backup-*.json
 backend/tag-onhold-orders.mjs
+
+# Sheet export (student details)
+new-order-history.json

@@ -1,7 +1,7 @@
 import express from "express";
 import User from "../models/User.js";
 import { appsOf } from "../utils/access.js";
-import { NoRecord, NoConfig } from "./models.js";
+import { NoRecord, NoConfig, NoSheetRow } from "./models.js";
 import { PIPELINES, pipeline } from "./pipelines.js";
 import { logStep, FlowError } from "./engine.js";
 import { atTime } from "./rules.js";
@@ -68,6 +68,24 @@ router.get("/records/:id", wrap(async (req, res) => {
   const or = [rec.email && { email: rec.email }, rec.phone && { phone: rec.phone }].filter(Boolean);
   const related = or.length ? await NoRecord.find({ _id: { $ne: rec._id }, $or: or }).select("code pipeline state step").limit(20).lean() : [];
   res.json({ record: rec, related, canLog: canLog(req, await getCfg(), rec) });
+}));
+
+// The person's rows in the imported Google Sheet, from every tab.
+router.get("/records/:id/sheet", wrap(async (req, res) => {
+  const rec = await NoRecord.findById(req.params.id).lean();
+  if (!rec) throw new FlowError("Record not found", 404);
+  const phone = String(rec.phone || "").slice(-10);
+  const or = [rec.email && { emails: rec.email }, phone.length === 10 && { phones: phone }].filter(Boolean);
+  const rows = or.length ? await NoSheetRow.find({ $or: or }).sort({ tab: 1, row: 1 }).limit(300).lean() : [];
+  const heads = {};
+  for (const tab of new Set(rows.map((r) => r.tab))) {
+    const top = await NoSheetRow.find({ tab, row: { $lte: 7 } }).sort({ row: 1 }).lean();
+    heads[tab] = (top.find((r) => r.cells.includes("Timestamp")) || top[0])?.cells || [];
+  }
+  res.json(rows.map((r) => ({
+    tab: r.tab, row: r.row,
+    fields: r.cells.map((v, i) => [String(heads[r.tab][i] || `Column ${i + 1}`), v]).filter(([, v]) => v !== "" && v !== null && v !== false),
+  })));
 }));
 
 router.post("/records", wrap(async (req, res) => {

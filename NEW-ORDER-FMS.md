@@ -21,6 +21,13 @@ Replaces the workflow tabs of the "New Order FMS" Google Sheet. The sheet keeps 
 6. New Order FMS > Settings: paste the booking web app link and secret key (same as Lead FMS), set who does each step, Save, then "Check now".
 7. Stop editing the workflow tabs. Delete the exported file (it has student details).
 
+## What the import keeps
+- One record per workflow row, with every step that has a date or status (a blank step no longer hides later ones). The latest step with a status decides the current step.
+- The call response tabs (caller, status, note) are added to each person's history.
+- A raw copy of every non-empty row of every tab (`nofms_sheet_rows`), shown under "Google Sheet records" on a person.
+- Cell comments, formulas and formatting are not exported, so keep the Google Sheet read-only.
+- Check afterwards with `node neworder/check-history.mjs /path/new-order-history.json`.
+
 ## Where it differs from the sheet (please confirm with the team)
 - Follow-up timing is counted from when the call is logged (onboarding, referral, accountability). The sheet mixed planned and actual times.
 - Holidays apply to every step. In the sheet, some columns pointed at empty holiday ranges, and referral tabs ignored holidays.

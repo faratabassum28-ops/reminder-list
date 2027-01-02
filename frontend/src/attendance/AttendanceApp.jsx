@@ -9,7 +9,7 @@ import { avatarStyleFromString, initials } from "../utils/colorFromString.js";
 import { lazyRetry } from "../utils/lazyRetry.js";
 import PageLoader from "../components/PageLoader.jsx";
 import RouteBoundary from "../components/RouteBoundary.jsx";
-import { AttContext } from "./ui.jsx";
+import { AttContext, Empty } from "./ui.jsx";
 import "./attendance.css";
 
 const GridPage = lazyRetry(() => import("./GridPage.jsx"));
@@ -58,7 +58,8 @@ export default function AttendanceApp() {
   if (!me) return <PageLoader />;
 
   const r = me.roles;
-  const links = [
+  const limited = !r.canMark; // everyone except Admin and Coordinator
+  const allLinks = [
     ...(r.canMark ? [{ to: "/attendance/grid", label: "Attendance Grid", icon: "grid" }] : []),
     ...(me.profile || !r.canMark ? [{ to: "/attendance/calendar", label: "My Calendar", icon: "cal" }] : []),
     ...(me.profile || r.canMark ? [{ to: "/attendance/leave", label: "Raise Leave", icon: "leave" }] : []),
@@ -68,7 +69,14 @@ export default function AttendanceApp() {
     ...(r.admin ? [{ to: "/attendance/timelines", label: "Work Timelines", icon: "clock" }, { to: "/attendance/month", label: "Month Close", icon: "lock" }, { to: "/attendance/approval-settings", label: "Approval Settings", icon: "check" }] : []),
     { to: "/attendance/notices", label: "Notifications", icon: "bell", badge: count.unread },
   ];
-  const home = r.canMark ? "grid" : "calendar";
+  const links = limited
+    ? [
+        { to: "/attendance/leave", label: "Raise Leave", icon: "leave" },
+        { to: "/attendance/approvals", label: "Leave Approval", icon: "check", badge: count.pending },
+        { to: "/attendance/notices", label: "Notifications", icon: "bell", badge: count.unread },
+      ]
+    : allLinks;
+  const home = limited ? "leave" : "grid";
   const roleText = r.admin ? "Admin" : [r.coordinator && "Coordinator", r.leader && "Team Leader"].filter(Boolean).join(" + ") || "Team member";
   const backToHub = () => { sessionStorage.removeItem("hubChosen"); navigate("/hub"); };
 
@@ -86,7 +94,7 @@ export default function AttendanceApp() {
               <AttendanceLogo size={36} />
               {!collapsed && (
                 <div className="brand-text">
-                  <div className="brand-title">Attendance</div>
+                  <div className="brand-title">{limited ? "Raise Leave Dashboard" : "Attendance"}</div>
                   <div className="brand-sub">Days, leave, salary</div>
                 </div>
               )}
@@ -143,11 +151,11 @@ export default function AttendanceApp() {
               <Routes>
                 <Route index element={<Navigate to={home} replace />} />
                 <Route path="grid" element={r.canMark ? <GridPage /> : <Navigate to="/attendance" replace />} />
-                <Route path="calendar" element={<CalendarPage />} />
+                <Route path="calendar" element={limited ? <Navigate to="/attendance/leave" replace /> : <CalendarPage />} />
                 <Route path="leave" element={<RaiseLeavePage />} />
-                <Route path="approvals" element={r.canApprove ? <ApprovalsPage onChanged={loadCount} /> : <Navigate to="/attendance" replace />} />
+                <Route path="approvals" element={r.canApprove ? <ApprovalsPage onChanged={loadCount} /> : <Empty>You are not a leave approver.</Empty>} />
                 <Route path="approval-settings" element={r.admin ? <ApprovalSettingsPage /> : <Navigate to="/attendance" replace />} />
-                <Route path="holidays" element={<HolidaysPage />} />
+                <Route path="holidays" element={limited ? <Navigate to="/attendance/leave" replace /> : <HolidaysPage />} />
                 <Route path="members" element={r.canMark ? <MembersPage /> : <Navigate to="/attendance" replace />} />
                 <Route path="timelines" element={r.admin ? <TimelinesPage /> : <Navigate to="/attendance" replace />} />
                 <Route path="month" element={r.admin ? <MonthClosePage /> : <Navigate to="/attendance" replace />} />

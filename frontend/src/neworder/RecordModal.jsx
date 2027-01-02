@@ -13,9 +13,10 @@ export default function RecordModal({ id, pipelines, onClose, onChanged, onOpen 
   const [checks, setChecks] = useState([]);
   const [busy, setBusy] = useState(false);
   const [join, setJoin] = useState("");
+  const [sheet, setSheet] = useState(null);
 
   const load = () => noApi.get(`/records/${id}`).then((d) => { setData(d); setStatus(""); setNext(""); setNote(""); setChecks(d.record.checks || []); }).catch((e) => setError(e.message));
-  useEffect(() => { setData(null); setError(""); load(); }, [id]);
+  useEffect(() => { setData(null); setSheet(null); setError(""); load(); }, [id]);
   useEffect(() => {
     const esc = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", esc);
@@ -106,6 +107,20 @@ export default function RecordModal({ id, pipelines, onClose, onChanged, onOpen 
                 <button type="button" key={r._id} className="link-btn" onClick={() => onOpen(r._id)}>{pipelines.find((x) => x.id === r.pipeline)?.name} ({r.code}, {r.state})</button>
               ))}</p>
             )}
+
+            <h4>Google Sheet records</h4>
+            {!sheet && <button type="button" className="btn-ghost" onClick={() => noApi.get(`/records/${id}/sheet`).then(setSheet).catch((e) => setError(e.message))}>Show all sheet rows</button>}
+            {sheet && !sheet.length && <p className="muted">No sheet rows found for this person.</p>}
+            {sheet?.map((s) => (
+              <details key={`${s.tab}:${s.row}`}>
+                <summary>{s.tab} · row {s.row}</summary>
+                <dl className="no-facts">
+                  {s.fields.map(([k, v], i) => (
+                    <div key={i}><dt>{k}</dt><dd>{typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? fmtDate(v) : String(v)}</dd></div>
+                  ))}
+                </dl>
+              </details>
+            ))}
 
             <h4>History</h4>
             {!rec.log.length && <p className="muted">Nothing logged yet.</p>}

@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
 const logSchema = new mongoose.Schema(
-  { at: Date, by: String, step: String, status: String, note: String, due: Date, next: Date, checks: [String] },
+  { at: Date, by: String, step: String, status: String, note: String, due: Date, next: Date, checks: [String], src: String },
   { _id: false }
 );
 
@@ -31,5 +31,13 @@ recordSchema.index({ pipeline: 1, state: 1, due: 1 });
 
 const configSchema = new mongoose.Schema({ _id: String, v: mongoose.Schema.Types.Mixed }, { collection: "nofms_config", minimize: false });
 
+// Raw copy of the Google Sheet: one document per row of every tab.
+const sheetRowSchema = new mongoose.Schema(
+  { tab: String, row: Number, cells: [mongoose.Schema.Types.Mixed], emails: { type: [String], index: true }, phones: { type: [String], index: true } },
+  { collection: "nofms_sheet_rows", versionKey: false }
+);
+sheetRowSchema.index({ tab: 1, row: 1 }, { unique: true });
+
+export const NoSheetRow = mongoose.model("NoSheetRow", sheetRowSchema);
 export const NoRecord = mongoose.model("NoRecord", recordSchema);
 export const NoConfig = mongoose.model("NoConfig", configSchema);

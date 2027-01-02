@@ -259,7 +259,7 @@ export default function Hub() {
               <AttendanceLogo size={54} />
               <span className="hub-card-arrow" aria-hidden="true">→</span>
             </div>
-            <h2>Attendance</h2>
+            <h2>{user.role === "admin" || user.attendanceRoles?.includes("coordinator") ? "Attendance" : "Raise Leave Dashboard"}</h2>
             <p>Daily attendance, leave requests and approvals, company holidays, and the monthly salary sheet, in one place.</p>
             <ul className="hub-card-points">
               <li>Raise leave and see your Extra Holiday and Short Leave balance</li>
